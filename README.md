@@ -1,64 +1,48 @@
 # SmoothDeck
 
-A **Windows 11** fullscreen iPhone-style app entry manager built in Rust directly on top of the MIT/Apache-2.0 rendering, animation, and color crates from [`fursonek/smooth`](https://github.com/fursonek/smooth) (`smooth-compose`, `smooth-motion`, `smooth-shapes`, pinned to rev `f8599a83c7216d11eca02cb884f4af203839281f`).
+A **Windows 11** fullscreen app entry manager built in Rust directly on top of the MIT/Apache-2.0 rendering, animation, and color crates from [`fursonek/smooth`](https://github.com/fursonek/smooth) (`smooth-compose`, `smooth-motion`, `smooth-shapes`, pinned to rev `f8599a83c7216d11eca02cb884f4af203839281f`).
 
 ## Features
 
-### Core Launcher (SpringBoard-style)
-- **Global Hotkey & System Tray**: Press `Alt + Space` (customizable in Settings) or left-click the tray icon to summon SmoothDeck fullscreen on the monitor under your cursor. Right-click the tray icon for quick background switching, layout editing, rescanning apps, startup toggle, and Settings.
-- **Fluid Windows Compositor Animations**: Driven by `Windows.UI.Composition` springs via `smooth-compose` and exact interruptible spring physics from `smooth-motion` — zero stutter even when busy, zero idle CPU usage when hidden.
-- **Freeform Grid Editing**:
-  - Long-press (~450ms), press `F2`, or click **Edit** to enter **Jiggle Edit Mode** with staggered organic wobbling and red delete badges (`−`).
-  - Drag and drop icons to reorder with silky spring neighbor reflow.
-  - Drag near the left/right screen edges to flip pages (or automatically create a new page on the right).
-  - **Folders**: Drag one app onto the center of another to create a frosted glass folder; drag apps in/out of folders (folders automatically dissolve back to a single app when one item remains). Click a folder to morph it open; click its title to rename inline.
-  - **Bottom Dock**: Pin up to 8 favorite apps across all pages.
-- **Instant Spotlight Search**: Start typing anywhere while SmoothDeck is open to fuzzy-search across dock, pages, folders, and all installed Windows apps; press `Enter` to launch the top hit.
-- **External Drag-and-Drop**: Drop `.exe`, `.lnk`, `.url`, or folder items directly onto SmoothDeck to add them.
-- **Persistent Atomic Storage**: Saved atomically to `%LOCALAPPDATA%\SmoothDeck\board.json` (override with `SMOOTHDECK_HOME`).
+### Same-Screen Multi-Folder Bento Grid
+- **Higher Information Density**: Apps are automatically organized into frosted glass **Bento folder cards** directly on Page 1 — launch apps inside folders with a single click without opening a modal first.
+- **5 Resizable Folder Sizes** (cycle via the resize pill in Edit Mode or pick directly from the right-click menu):
+  - `1×1 Compact` — classic icon folder
+  - `2×1 Strip` — horizontal 3-app strip
+  - `2×2 Card` — default 6-app card (3×2)
+  - `3×2 Wide` — 8-app card (4×2)
+  - `4×2 Large` — 12-app card (6×2)
+  - Overflow apps show a compact `+N more` 2×2 cluster tile that opens the morphing full folder modal.
+- **Cross-Folder Drag & Drop**:
+  - Drag apps straight from one folder card into another, onto empty grid space to extract as a loose app (folders auto-dissolve at 1 remaining item), onto another loose app to merge into a new `2×2` card, or into the bottom Dock (up to 8 pinned apps).
+  - Drag near left/right screen edges to flip pages (or append a new page on the right).
+- **One-Click Smart Group & New Folder**: Available in **Add & Organize** drawer and right-click context menu.
+- **Safe Background Clicks**: Clicking empty space never accidentally closes SmoothDeck — it only dismisses open popups/drawers. Close cleanly via the top-right `×` button, `Esc`, global hotkey (`Alt + Space`), or tray icon.
+
+### Windows 11 Screen Scaling (PerMonitorV2)
+- Embedded `PerMonitorV2` DPI-awareness manifest ([`smoothdeck.manifest`](crates/deck-win/res/smoothdeck.manifest)) + `WM_DPICHANGED` handling + `GetDpiForWindow`.
+- Pixel-snapped layout coordinates and responsive spacing for 100% / 125% / 150% / 175% / 200% monitors.
+- Optional **UI Scale** multiplier (`85%`, `100%`, `115%`, `125%`) on top of Windows DPI in Settings.
+- Icons extracted and cached at `160px` for crisp HiDPI rendering.
 
 ### Background Studio (Mini Wallpaper Engine)
-Open via the palette icon in the top-right bar or from the tray menu:
-- **Live Desktop Blur**: Windows 11 Acrylic `HostBackdropBrush` blur + saturation.
-- **4 Built-in Animated HLSL / 3D Scenes** (rendered on Direct3D 11 + `DXGISwapChain1` composition surface, with subtle mouse & page parallax):
-  - **Aurora Silk** — flowing northern lights ribbons and twinkling stars
-  - **Liquid Nebula** — domain-warped iridescent silk plasma
-  - **Cyber Grid 3D** — infinite perspective synthwave neon grid and retro sun
-  - **Crystal Warp 3D** — raymarched glass octahedron with orbiting light rings
-- **Custom Uploads** (copied into `%LOCALAPPDATA%\SmoothDeck\backgrounds\`, or drag-and-drop directly while Background Studio is open):
-  - **Images**: `.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.gif` (with automatic dominant accent color extraction via `smooth_shapes::color::accent`)
-  - **Videos**: `.mp4`, `.webm`, `.mov`, `.m4v`, `.wmv`, `.mkv` (looping hardware-decoded WinRT `MediaPlayerSurface`, paused when hidden)
-  - **3D Models**: `.obj` (pure-Rust Wavefront parser with fan triangulation, automatic normals, bounding-sphere normalization, three-point studio Blinn-Phong lighting, and mouse-controlled orbital rotation)
-  - **Custom HLSL Pixel Shaders**: `.hlsl`, `.ps` (dynamically compiled via `d3dcompiler_47.dll`; receives `cbuffer FrameCB : register(b0) { float iTime; float iPage; float2 iResolution; float2 iMouse; float2 iPad; };`)
-- **Dim Scrim Slider & Parallax Toggle**: Keep icon labels readable over bright backgrounds.
+- **Transparent Glass** (`FrostedGlass`): Luminous airy frosted glass over the live Windows 11 blurred desktop (`HostBackdropBrush` + saturation + diagonal sheen gradient).
+- **Deep Desktop Blur** (`LiveDesktopBlur`): Richer Windows 11 Acrylic veil.
+- **4 Built-in Animated HLSL / 3D Scenes** (`Aurora Silk`, `Liquid Nebula`, `Cyber Grid 3D`, `Crystal Warp 3D`) — stationary across page flips with subtle mouse parallax and **Render Quality** selector (`Eco` / `Balanced` / `High`).
+- **Custom Uploads** (copied into `%LOCALAPPDATA%\SmoothDeck\backgrounds\`):
+  - Images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.gif`)
+  - Videos (`.mp4`, `.webm`, `.mov`, `.m4v`, `.wmv`, `.mkv` via looping WinRT `MediaPlayerSurface`, paused when hidden)
+  - 3D Models (`.obj` via pure-Rust parser + three-point Blinn-Phong lighting)
+  - Custom HLSL Pixel Shaders (`.hlsl`, `.ps`)
 
-## Workspace Layout
-
-```text
-Cargo.toml
-.github/workflows/build.yml   # Native windows-latest MSVC build + test workflow
-crates/
-  deck-core/                  # Pure Rust (tested on Linux & Windows)
-    src/model.rs              # Board, Page, Slot, AppItem, FolderItem, Settings, Backgrounds
-    src/layout.rs             # ScreenLayout math & drag intent resolver
-    src/edit.rs               # Reorder, folder merge/extract/dissolve, dock, initial population
-    src/search.rs             # Fuzzy search scorer & deduplication
-    src/obj.rs                # Pure-Rust Wavefront .obj parser & normalizer
-    src/store.rs              # Atomic JSON persistence & hotkey formatting
-    tests/core_tests.rs       # Unit tests
-  deck-win/                   # Windows 11 app (`smoothdeck.exe`)
-    src/main.rs               # WinRT init, DispatcherQueue, DPI awareness, single-instance guard
-    src/app.rs                # Controller & GetMessageW event loop
-    src/scene.rs              # smooth-compose visual tree, glass panels, jiggle, drag/FX
-    src/background.rs         # D3D11 SwapChain / MediaPlayer / WIC / LiveBlur engine
-    src/shaders.rs            # Embedded HLSL shaders
-    src/window.rs             # Win32 host/overlay windows & non-reentrant event queue
-    src/apps.rs               # shell:AppsFolder discovery, icon extraction, shortcuts, launch
-    src/icons.rs              # Async disk-cached icon store
-    src/tray.rs               # System tray icon & native popup menu
-    src/hotkey.rs             # Global hotkey registration
-    src/win_util.rs           # Monitor DPI, registry theme/startup, file dialogs
-```
+### Performance Architecture
+- **Off-Thread VSync-Paced D3D11 Renderer**: Shaders/3D scenes render on a dedicated `"smoothdeck-gpu"` thread paced by `DwmFlush()` (sleeping on a `Condvar` at 0% CPU/GPU while hidden), using `DXGI_SWAP_EFFECT_FLIP_DISCARD` and adaptive render resolution scaled by DWM.
+- **Shader Optimizations**: Analytic bounding-sphere early exit in `Crystal Warp 3D` and 4-octave FBM in `Liquid Nebula`.
+- **Single-Pass Translucent Chrome**: Top bar pills, dots, dock, and folder cards use cheap single-pass glass tints (0 redundant `HostBackdropBrush` passes); only hidden-by-default modals (`folder`, `drawer`, `menu`) enable in-window backdrop blur.
+- **Per-Visual Dirty Caching**: `TrackedGlass` + 64-bit `paint_sig` hashing ensures unchanged layers, chrome pills, and tiles are never re-rasterized.
+- **Coalesced Async Icon Store**: Bursts of loaded icons coalesce into a single `WM_ICON_READY` message, with monotonic per-icon versions so only updated tiles repaint.
+- **Lock-Free Mouse Parallax**: Mouse moves update shader parallax atomically without triggering D2D repaints.
+- **Lazy Adjacent Pages**: Only `current_page ± 1` stay materialized in the compositor tree.
 
 ## Controls & Shortcuts
 
@@ -66,16 +50,14 @@ crates/
 |---|---|
 | `Alt + Space` (default) | Toggle SmoothDeck overlay |
 | Left-click Tray Icon | Toggle SmoothDeck overlay |
-| Right-click Tray Icon | Quick menu (backgrounds, edit, rescan, startup, settings, quit) |
-| Type anywhere | Instant Spotlight search (`Enter` launches top result) |
-| `Left` / `Right` or Mouse Wheel | Slide between pages |
+| Right-click Tray Icon | Quick menu (backgrounds incl. Transparent Glass, edit, rescan, startup, settings, quit) |
+| Top-right `×` / `Esc` | Close SmoothDeck (after dismissing menu/search/drawer/folder/edit mode) |
+| Type anywhere | Instant Spotlight fuzzy search (`Enter` launches top result) |
+| `Left` / `Right` or Mouse Wheel | Slide between pages (scrolls right drawer when hovering over it) |
 | `F2` / Long-press / **Edit** | Toggle Jiggle Edit Mode |
-| Drag App → App center | Create new folder |
-| Drag App → Folder | Add into folder |
-| Drag App outside open Folder | Extract back to page (auto-dissolves at 1 remaining item) |
-| Drag App → Dock | Pin/reorder dock (max 8 items) |
-| Right-click Icon / Space | Context menu |
-| `Esc` | Step back (menu → search → drawer → folder → edit mode → close) |
+| Click app inside folder card | Launch app immediately |
+| Drag App → Folder card / App / Dock | Move across folders, merge into new `2×2` card, or pin to Dock |
+| Right-click Folder Card | Open full view, rename, resize (`1×1`–`4×2`), remove |
 
 ## Building & Testing
 

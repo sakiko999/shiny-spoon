@@ -3,19 +3,20 @@ use crate::hotkey::HotkeyManager;
 use crate::icons::IconStore;
 use crate::scene::{ContextCmd, ContextMenuState, DrawerMode, HitAction, Scene};
 use crate::tray::{
-    TrayIcon, CMD_BG_AURORA, CMD_BG_CRYSTAL, CMD_BG_CYBER, CMD_BG_LIVE, CMD_BG_NEBULA,
-    CMD_BG_STUDIO, CMD_EDIT, CMD_QUIT, CMD_RESCAN, CMD_SETTINGS, CMD_STARTUP, CMD_TOGGLE,
+    TrayIcon, CMD_BG_AURORA, CMD_BG_CRYSTAL, CMD_BG_CYBER, CMD_BG_GLASS, CMD_BG_LIVE,
+    CMD_BG_NEBULA, CMD_BG_STUDIO, CMD_EDIT, CMD_QUIT, CMD_RESCAN, CMD_SETTINGS, CMD_STARTUP,
+    CMD_TOGGLE,
 };
 use crate::win_util::{
-    board_path, copy_to_backgrounds, monitor_under_cursor, open_file_dialog, reduced_motion,
-    set_startup, startup_enabled, system_dark_theme, MonitorInfo,
+    board_path, copy_to_backgrounds, monitor_for_window, monitor_under_cursor, open_file_dialog,
+    reduced_motion, set_startup, startup_enabled, system_dark_theme, MonitorInfo,
 };
 use crate::window::{
     create_host_window, create_overlay_window, kill_timer, move_overlay, next_event, set_timer,
     show_overlay, MouseBtn, WinEvent, TIMER_EDGE_FLIP, TIMER_FRAME, TIMER_HIDE, TIMER_LONG_PRESS,
 };
 use deck_core::edit::*;
-use deck_core::layout::{resolve_drag_intent, DragIntent};
+use deck_core::layout::{pack_page_slots, resolve_drag_intent, DragIntent};
 use deck_core::model::*;
 use deck_core::search::{search_apps, SearchResult};
 use deck_core::store::{format_hotkey, load_board, save_board};
@@ -32,15 +33,18 @@ struct DragState {
     last_x: f32,
     last_time: Instant,
     edge_dir: i32,
-    preview_slot: Option<(usize, usize)>,
+}
+
+enum PressKind {
+    Item { loc: ItemLocation, item_id: String, on_delete_badge: bool },
+    FolderHeader { page: usize, slot: usize, on_delete: bool, on_resize: bool },
+    FolderOverflow { page: usize, slot: usize },
+    SearchItem { idx: usize },
 }
 
 struct PendingPress {
-    loc: Option<ItemLocation>,
-    item_id: Option<String>,
+    kind: PressKind,
     start_dip: (f32, f32),
-    on_delete_badge: bool,
-    search_idx: Option<usize>,
 }
 
 pub struct App {
@@ -62,17 +66,18 @@ pub struct App {
     search_focused: bool,
     search_results: Vec<SearchResult>,
     open_folder: Option<(usize, usize)>,
+    editing_folder_card: Option<(usize, usize)>,
     folder_editing_title: bool,
     folder_title_draft: String,
     drawer: Option<DrawerMode>,
+    drawer_scroll: f32,
     context_menu: Option<ContextMenuState>,
     context_target: Option<ItemLocation>,
 
     pending_press: Option<PendingPress>,
     dragging: Option<DragState>,
     dim_dragging: bool,
-    mouse_norm: (f32, f32),
-    last_frame: Instant,
+    last_cursor_dip: (f32, f32),
     dirty: bool,
     should_quit: bool,
 }
@@ -116,16 +121,17 @@ impl App {
             search_focused: false,
             search_results: Vec::new(),
             open_folder: None,
+            editing_folder_card: None,
             folder_editing_title: false,
             folder_title_draft: String::new(),
             drawer: None,
+            drawer_scroll: 0.0,
             context_menu: None,
             context_target: None,
             pending_press: None,
             dragging: None,
             dim_dragging: false,
-            mouse_norm: (0.5, 0.5),
-            last_frame: Instant::now(),
+            last_cursor_dip: (0.0, 0.0),
             dirty: true,
             should_quit: false,
         };
@@ -179,7 +185,6 @@ impl App {
             self.current_page = self.board.pages.len().saturating_sub(1);
         }
         let dragging_id = self.dragging.as_ref().map(|d| d.item_id.clone());
-        let drag_preview = self.dragging.as_ref().and_then(|d| d.preview_slot);
         let motion = self.motion();
         self.scene.sync_all(
             &self.board,
@@ -190,13 +195,14 @@ impl App {
             self.search_focused,
             &self.search_results,
             self.open_folder,
+            self.editing_folder_card,
             self.folder_editing_title,
             &self.folder_title_draft,
             self.drawer.as_ref(),
+            self.drawer_scroll,
             &self.catalog,
             self.context_menu.as_ref(),
             dragging_id.as_deref(),
-            drag_preview,
             motion,
         );
         self.update_frame_timer();
@@ -220,7 +226,6 @@ impl App {
         self.sync_scene();
         let motion = self.motion();
         self.scene.animate_open(motion);
-        self.last_frame = Instant::now();
         self.update_frame_timer();
     }
 
@@ -230,13 +235,13 @@ impl App {
         }
         self.cancel_drag();
         self.context_menu = None;
-        self.folder_editing_title = false;
+        self.commit_active_title_edit();
         self.closing = true;
         kill_timer(self.host, TIMER_FRAME);
         kill_timer(self.host, TIMER_LONG_PRESS);
         kill_timer(self.host, TIMER_EDGE_FLIP);
         let d = self.scene.animate_close(self.motion());
-        set_timer(self.host, TIMER_HIDE, d.as_millis().max(120) as u32);
+        set_timer(self.host, TIMER_HIDE, d.as_millis().max(110) as u32);
     }
 
     fn finish_hide(&mut self) {
@@ -256,11 +261,10 @@ impl App {
         }
     }
 
+    /// UI timer runs ONLY while ephemeral bloom FX or pop-out glass ticks remain.
+    /// Background shaders run on their own VSync-paced GPU thread!
     fn update_frame_timer(&self) {
-        if self.visible
-            && !self.closing
-            && (self.scene.bg.is_animated() || self.scene.has_pending_fx())
-        {
+        if self.visible && !self.closing && self.scene.has_pending_fx() {
             set_timer(self.host, TIMER_FRAME, 16);
         } else {
             kill_timer(self.host, TIMER_FRAME);
@@ -292,12 +296,14 @@ impl App {
             WinEvent::Char(ch) => self.on_char(ch),
             WinEvent::DropFiles(paths) => self.on_drop_files(paths),
             WinEvent::Timer(id) => self.on_timer(id),
-            WinEvent::DisplayChanged => {
-                let m = monitor_under_cursor();
-                self.monitor = m;
-                move_overlay(self.overlay, &m);
-                self.scene.resize(m, &self.board, effective_dark(&self.board.settings));
-                self.dirty = true;
+            WinEvent::DpiChanged | WinEvent::DisplayChanged => {
+                let m = monitor_for_window(self.overlay);
+                if m != self.monitor {
+                    self.monitor = m;
+                    let dark = effective_dark(&self.board.settings);
+                    self.scene.resize(m, &self.board, dark);
+                    self.dirty = true;
+                }
             }
             WinEvent::Quit => self.should_quit = true,
         }
@@ -327,24 +333,21 @@ impl App {
                 self.dirty = true;
             }
             CMD_SETTINGS => {
-                self.drawer = Some(DrawerMode::Settings);
+                self.open_drawer(DrawerMode::Settings);
                 if !self.visible {
                     self.show();
-                } else {
-                    self.dirty = true;
                 }
             }
+            CMD_BG_GLASS => self.set_background(BackgroundKind::FrostedGlass),
             CMD_BG_LIVE => self.set_background(BackgroundKind::LiveDesktopBlur),
             CMD_BG_AURORA => self.set_background(BackgroundKind::BuiltinShader(BuiltinPreset::AuroraSilk)),
             CMD_BG_NEBULA => self.set_background(BackgroundKind::BuiltinShader(BuiltinPreset::LiquidNebula)),
             CMD_BG_CYBER => self.set_background(BackgroundKind::BuiltinShader(BuiltinPreset::CyberGrid3D)),
             CMD_BG_CRYSTAL => self.set_background(BackgroundKind::BuiltinShader(BuiltinPreset::CrystalWarp3D)),
             CMD_BG_STUDIO => {
-                self.drawer = Some(DrawerMode::BackgroundStudio);
+                self.open_drawer(DrawerMode::BackgroundStudio);
                 if !self.visible {
                     self.show();
-                } else {
-                    self.dirty = true;
                 }
             }
             CMD_QUIT => self.should_quit = true,
@@ -352,12 +355,18 @@ impl App {
         }
     }
 
+    fn open_drawer(&mut self, mode: DrawerMode) {
+        self.drawer = Some(mode);
+        self.drawer_scroll = 0.0;
+        self.dirty = true;
+    }
+
     fn set_background(&mut self, kind: BackgroundKind) {
         self.board.background.active = kind;
         self.save();
         let dark = effective_dark(&self.board.settings);
-        self.scene.apply_background(&self.board.background, dark);
-        self.update_frame_timer();
+        self.scene
+            .apply_background(&self.board.background, self.board.settings.bg_quality, dark);
         self.dirty = true;
     }
 
@@ -367,29 +376,42 @@ impl App {
 
     fn on_move(&mut self, x: i32, y: i32) {
         let (dx, dy) = self.dip(x, y);
-        let (dw, dh) = self.monitor.dip_size();
-        self.mouse_norm = ((dx / dw).clamp(0.0, 1.0), (dy / dh).clamp(0.0, 1.0));
+        self.last_cursor_dip = (dx, dy);
+        let (dw, dh) = self.monitor.dip_size_with_ui(self.board.settings.ui_scale);
+        let mx = (dx / dw).clamp(0.0, 1.0);
+        let my = (dy / dh).clamp(0.0, 1.0);
+        // Lock-free atomic parallax update — zero D2D repaint on mouse move!
+        self.scene.bg.set_mouse_norm(mx, my);
 
         if self.dim_dragging {
             if let Some(sr) = self.scene.dim_slider_rect {
                 let frac = ((dx - sr.x) / sr.w.max(1.0)).clamp(0.0, 1.0);
-                self.board.background.dim_opacity = frac * 0.78;
-                self.scene.bg.set_dim(self.board.background.dim_opacity);
-                self.dirty = true;
+                let next = frac * 0.78;
+                if (next - self.board.background.dim_opacity).abs() > 0.008 {
+                    self.board.background.dim_opacity = next;
+                    self.scene.bg.set_dim(next);
+                    self.dirty = true;
+                }
             }
             return;
         }
 
-        // Upgrade pending press to drag if cursor moves > 6 DIPs
+        // Upgrade pending press to drag when cursor moves > 6 DIPs
         if self.dragging.is_none() {
-            if let Some(ref p) = self.pending_press {
-                if !p.on_delete_badge {
-                    if let Some(loc) = p.loc {
-                        if (dx - p.start_dip.0).hypot(dy - p.start_dip.1) > 6.0 {
-                            self.begin_drag(loc, (dx, dy));
-                        }
-                    }
+            let start_drag = self.pending_press.as_ref().and_then(|p| {
+                if (dx - p.start_dip.0).hypot(dy - p.start_dip.1) <= 6.0 {
+                    return None;
                 }
+                match p.kind {
+                    PressKind::Item { loc, on_delete_badge: false, .. } => Some(loc),
+                    PressKind::FolderHeader { page, slot, on_delete: false, on_resize: false } => {
+                        Some(ItemLocation::PageSlot { page, slot })
+                    }
+                    _ => None,
+                }
+            });
+            if let Some(loc) = start_drag {
+                self.begin_drag(loc, (dx, dy));
             }
         }
 
@@ -407,15 +429,13 @@ impl App {
                 &self.scene.layout,
                 &self.board,
                 d.is_folder,
+                Some(d.from),
                 self.open_folder,
                 self.current_page,
                 (dx, dy),
             );
             match intent {
                 DragIntent::EdgePageFlip { dir } => {
-                    if d.preview_slot.take().is_some() {
-                        self.dirty = true;
-                    }
                     if d.edge_dir != dir {
                         d.edge_dir = dir;
                         set_timer(self.host, TIMER_EDGE_FLIP, 520);
@@ -423,9 +443,6 @@ impl App {
                     self.scene.set_merge_target(None, m);
                 }
                 DragIntent::MergeIntoSlot { page, slot } | DragIntent::InsertIntoFolder { page, slot } => {
-                    if d.preview_slot.take().is_some() {
-                        self.dirty = true;
-                    }
                     d.edge_dir = 0;
                     kill_timer(self.host, TIMER_EDGE_FLIP);
                     let target_id = self
@@ -437,19 +454,7 @@ impl App {
                         .filter(|id| id != &d.item_id);
                     self.scene.set_merge_target(target_id, m);
                 }
-                DragIntent::ReorderInPage { page, index } => {
-                    d.edge_dir = 0;
-                    kill_timer(self.host, TIMER_EDGE_FLIP);
-                    self.scene.set_merge_target(None, m);
-                    if d.preview_slot != Some((page, index)) {
-                        d.preview_slot = Some((page, index));
-                        self.dirty = true;
-                    }
-                }
                 _ => {
-                    if d.preview_slot.take().is_some() {
-                        self.dirty = true;
-                    }
                     d.edge_dir = 0;
                     kill_timer(self.host, TIMER_EDGE_FLIP);
                     self.scene.set_merge_target(None, m);
@@ -458,17 +463,20 @@ impl App {
             return;
         }
 
-        // Update hover scale feedback
-        let m = self.motion();
-        let hover_id = self.hit_item_at((dx, dy)).and_then(|(loc, _, _)| self.item_id_at(loc));
+        // Update hover scale feedback (pure compositor animation, no D2D repaint!)
+        let hover_id = match self.hit_test_board((dx, dy)) {
+            Some(HitTarget::Item { item_id, .. }) => Some(item_id),
+            _ => None,
+        };
         self.scene.set_hover(hover_id, m);
     }
 
     fn on_press(&mut self, btn: MouseBtn, x: i32, y: i32) {
         let (dx, dy) = self.dip(x, y);
+        self.last_cursor_dip = (dx, dy);
         let motion = self.motion();
 
-        // Dismiss open context menu on any press outside it
+        // Context menu takes priority
         if self.context_menu.is_some() {
             if let Some(action) = self.hit_ui_action((dx, dy)) {
                 if matches!(action, HitAction::ContextAction(_)) {
@@ -485,25 +493,33 @@ impl App {
         }
 
         if btn == MouseBtn::Right {
-            if let Some((loc, _, _)) = self.hit_item_at((dx, dy)) {
-                self.open_item_context_menu(loc, (dx, dy));
-            } else {
-                self.context_target = None;
-                self.context_menu = Some(ContextMenuState {
-                    origin_dip: (dx, dy),
-                    items: vec![
-                        (
-                            if self.edit_mode { "Exit Edit Mode".into() } else { "Edit Layout".into() },
-                            ContextCmd::ToggleEditMode,
-                            false,
-                        ),
-                        ("New Page".into(), ContextCmd::NewPage, false),
-                        ("Background Studio...".into(), ContextCmd::OpenBgStudio, false),
-                        ("Rescan Installed Apps".into(), ContextCmd::RescanApps, false),
-                        ("Settings...".into(), ContextCmd::OpenSettings, false),
-                    ],
-                });
-                self.dirty = true;
+            match self.hit_test_board((dx, dy)) {
+                Some(HitTarget::Item { loc, .. }) => self.open_item_context_menu(loc, (dx, dy)),
+                Some(HitTarget::FolderHeader { page, slot, .. })
+                | Some(HitTarget::FolderEmpty { page, slot })
+                | Some(HitTarget::FolderOverflow { page, slot }) => {
+                    self.open_item_context_menu(ItemLocation::PageSlot { page, slot }, (dx, dy));
+                }
+                None => {
+                    self.context_target = None;
+                    self.context_menu = Some(ContextMenuState {
+                        origin_dip: (dx, dy),
+                        items: vec![
+                            ("New Folder Card".into(), ContextCmd::NewFolderCard, false),
+                            ("Smart Group into Folders".into(), ContextCmd::SmartGroupFolders, false),
+                            (
+                                if self.edit_mode { "Exit Edit Mode".into() } else { "Edit Layout".into() },
+                                ContextCmd::ToggleEditMode,
+                                false,
+                            ),
+                            ("New Page".into(), ContextCmd::NewPage, false),
+                            ("Background Studio...".into(), ContextCmd::OpenBgStudio, false),
+                            ("Rescan Installed Apps".into(), ContextCmd::RescanApps, false),
+                            ("Settings...".into(), ContextCmd::OpenSettings, false),
+                        ],
+                    });
+                    self.dirty = true;
+                }
             }
             return;
         }
@@ -524,14 +540,15 @@ impl App {
             }
         }
 
-        // Check immediate UI HitZones (reverse order so topmost overlays win)
+        // Topmost UI hit zones (chrome, dots, folder modal title, drawer controls, menu)
         if let Some(action) = self.hit_ui_action((dx, dy)) {
-            self.scene.spawn_bloom(rect(dx - 32.0, dy - 32.0, 64.0, 64.0), 32.0, (dx, dy), motion);
+            self.scene.spawn_bloom(rect(dx - 28.0, dy - 28.0, 56.0, 56.0), 28.0, (dx, dy), motion);
+            self.update_frame_timer();
             self.execute_action(action);
             return;
         }
 
-        // Clicking inside drawer background swallows the click
+        // Inside drawer background swallows clicks
         if self.drawer.is_some() && self.scene.layout.drawer_rect.contains(dx, dy) {
             return;
         }
@@ -541,11 +558,7 @@ impl App {
             let count = get_folder(&self.board, fp, fs).map_or(0, |f| f.items.len());
             let modal = self.scene.layout.folder_modal_rect(count);
             if !modal.contains(dx, dy) {
-                if self.folder_editing_title {
-                    rename_folder(&mut self.board, fp, fs, &self.folder_title_draft);
-                    self.folder_editing_title = false;
-                    self.save();
-                }
+                self.commit_active_title_edit();
                 self.open_folder = None;
                 self.dirty = true;
                 return;
@@ -557,11 +570,8 @@ impl App {
             for (i, _) in self.search_results.iter().take(24).enumerate() {
                 if self.scene.layout.search_tile_rect(i).contains(dx, dy) {
                     self.pending_press = Some(PendingPress {
-                        loc: None,
-                        item_id: None,
+                        kind: PressKind::SearchItem { idx: i },
                         start_dip: (dx, dy),
-                        on_delete_badge: false,
-                        search_idx: Some(i),
                     });
                     return;
                 }
@@ -569,30 +579,55 @@ impl App {
             return;
         }
 
-        // Board/dock/folder item hit
-        if let Some((loc, on_delete, _icon_rect)) = self.hit_item_at((dx, dy)) {
-            let id = self.item_id_at(loc);
-            if let Some(ref k) = id {
-                self.scene.set_pressed(k, true, motion);
+        // If user clicked outside an active inline card title edit, commit it.
+        if self.editing_folder_card.is_some() {
+            self.commit_active_title_edit();
+            self.dirty = true;
+        }
+
+        // Board / Dock / Folder Card hit testing
+        if let Some(target) = self.hit_test_board((dx, dy)) {
+            match target {
+                HitTarget::Item { loc, item_id, on_delete_badge } => {
+                    self.scene.set_pressed(&item_id, true, motion);
+                    self.pending_press = Some(PendingPress {
+                        kind: PressKind::Item { loc, item_id, on_delete_badge },
+                        start_dip: (dx, dy),
+                    });
+                    if !self.edit_mode && !on_delete_badge {
+                        set_timer(self.host, TIMER_LONG_PRESS, 450);
+                    }
+                }
+                HitTarget::FolderHeader { page, slot, on_delete, on_resize } => {
+                    self.pending_press = Some(PendingPress {
+                        kind: PressKind::FolderHeader { page, slot, on_delete, on_resize },
+                        start_dip: (dx, dy),
+                    });
+                }
+                HitTarget::FolderOverflow { page, slot } => {
+                    self.pending_press = Some(PendingPress {
+                        kind: PressKind::FolderOverflow { page, slot },
+                        start_dip: (dx, dy),
+                    });
+                }
+                HitTarget::FolderEmpty { page, slot } => {
+                    // Clicking empty space inside a folder card lets user drag the card in edit mode,
+                    // otherwise does nothing (never exits SmoothDeck!).
+                    if self.edit_mode {
+                        self.pending_press = Some(PendingPress {
+                            kind: PressKind::FolderHeader { page, slot, on_delete: false, on_resize: false },
+                            start_dip: (dx, dy),
+                        });
+                    }
+                }
             }
-            self.pending_press = Some(PendingPress {
-                loc: Some(loc),
-                item_id: id,
-                start_dip: (dx, dy),
-                on_delete_badge: on_delete,
-                search_idx: None,
-            });
-            if !self.edit_mode && !on_delete {
-                set_timer(self.host, TIMER_LONG_PRESS, 450);
-            }
-        } else if self.drawer.is_some() {
+            return;
+        }
+
+        // Clicking empty background ONLY dismisses an open drawer (never exits SmoothDeck!).
+        if self.drawer.is_some() {
             self.drawer = None;
             self.dirty = true;
-        } else if self.edit_mode {
-            self.edit_mode = false;
-            self.dirty = true;
-        } else {
-            self.hide();
         }
     }
 
@@ -619,6 +654,7 @@ impl App {
                 &self.scene.layout,
                 &self.board,
                 drag.is_folder,
+                Some(drag.from),
                 self.open_folder,
                 self.current_page,
                 (dx, dy),
@@ -631,64 +667,87 @@ impl App {
         let Some(p) = self.pending_press.take() else {
             return;
         };
-        if let Some(ref k) = p.item_id {
-            self.scene.set_pressed(k, false, motion);
-        }
 
-        if let Some(si) = p.search_idx {
-            if let Some(res) = self.search_results.get(si).cloned() {
-                self.launch_and_maybe_hide(&res.item);
-            }
-            return;
-        }
-
-        let Some(loc) = p.loc else { return };
-
-        if self.edit_mode && p.on_delete_badge {
-            if let Some(ref k) = p.item_id {
-                self.scene.trigger_dip(k, motion);
-            }
-            remove_item(&mut self.board, loc);
-            if let Some((fp, fs)) = self.open_folder {
-                if get_folder(&self.board, fp, fs).is_none() {
-                    self.open_folder = None;
+        match p.kind {
+            PressKind::SearchItem { idx } => {
+                if let Some(res) = self.search_results.get(idx).cloned() {
+                    self.launch_and_maybe_hide(&res.item);
                 }
             }
-            self.save();
-            self.dirty = true;
-            return;
-        }
-
-        if self.edit_mode {
-            return;
-        }
-
-        // Normal click: open folder or launch app
-        match loc {
-            ItemLocation::PageSlot { page, slot } => {
-                match self.board.pages.get(page).and_then(|p| p.slots.get(slot)).cloned() {
-                    Some(Slot::Folder(_)) => {
-                        self.open_folder = Some((page, slot));
-                        self.folder_editing_title = false;
+            PressKind::FolderOverflow { page, slot } => {
+                self.open_folder = Some((page, slot));
+                self.folder_editing_title = false;
+                self.dirty = true;
+            }
+            PressKind::FolderHeader { page, slot, on_delete, on_resize } => {
+                if self.edit_mode && on_delete {
+                    remove_item(&mut self.board, ItemLocation::PageSlot { page, slot });
+                    self.save();
+                    self.dirty = true;
+                } else if self.edit_mode && on_resize {
+                    if cycle_folder_size(&mut self.board, page, slot) {
+                        self.save();
                         self.dirty = true;
                     }
-                    Some(Slot::App(app)) => {
-                        self.scene.trigger_hop(&app.id, motion);
-                        self.launch_and_maybe_hide(&app);
+                } else if self.edit_mode {
+                    if let Some(f) = get_folder(&self.board, page, slot) {
+                        self.editing_folder_card = Some((page, slot));
+                        self.folder_title_draft = f.name.clone();
+                        self.dirty = true;
                     }
-                    None => {}
+                } else {
+                    self.open_folder = Some((page, slot));
+                    self.folder_editing_title = false;
+                    self.dirty = true;
                 }
             }
-            ItemLocation::FolderItem { page, folder, item } => {
-                if let Some(app) = get_app(&self.board, ItemLocation::FolderItem { page, folder, item }).cloned() {
-                    self.scene.trigger_hop(&app.id, motion);
-                    self.launch_and_maybe_hide(&app);
+            PressKind::Item { loc, item_id, on_delete_badge } => {
+                self.scene.set_pressed(&item_id, false, motion);
+                if self.edit_mode && on_delete_badge {
+                    self.scene.trigger_dip(&item_id, motion);
+                    remove_item(&mut self.board, loc);
+                    if let Some((fp, fs)) = self.open_folder {
+                        if get_folder(&self.board, fp, fs).is_none() {
+                            self.open_folder = None;
+                        }
+                    }
+                    self.save();
+                    self.dirty = true;
+                    return;
                 }
-            }
-            ItemLocation::Dock { index } => {
-                if let Some(app) = self.board.dock.get(index).cloned() {
-                    self.scene.trigger_hop(&app.id, motion);
-                    self.launch_and_maybe_hide(&app);
+                if self.edit_mode {
+                    return;
+                }
+                match loc {
+                    ItemLocation::PageSlot { page, slot } => {
+                        match self.board.pages.get(page).and_then(|p| p.slots.get(slot)).cloned() {
+                            Some(Slot::Folder(_)) => {
+                                self.open_folder = Some((page, slot));
+                                self.folder_editing_title = false;
+                                self.dirty = true;
+                            }
+                            Some(Slot::App(app)) => {
+                                self.scene.trigger_hop(&app.id, motion);
+                                self.launch_and_maybe_hide(&app);
+                            }
+                            None => {}
+                        }
+                    }
+                    ItemLocation::FolderItem { page, folder, item } => {
+                        if let Some(app) =
+                            get_app(&self.board, ItemLocation::FolderItem { page, folder, item })
+                                .cloned()
+                        {
+                            self.scene.trigger_hop(&app.id, motion);
+                            self.launch_and_maybe_hide(&app);
+                        }
+                    }
+                    ItemLocation::Dock { index } => {
+                        if let Some(app) = self.board.dock.get(index).cloned() {
+                            self.scene.trigger_hop(&app.id, motion);
+                            self.launch_and_maybe_hide(&app);
+                        }
+                    }
                 }
             }
         }
@@ -709,7 +768,6 @@ impl App {
             last_x: cursor_dip.0,
             last_time: Instant::now(),
             edge_dir: 0,
-            preview_slot: None,
         });
         self.dirty = true;
     }
@@ -777,11 +835,21 @@ impl App {
     }
 
     fn on_wheel(&mut self, delta: i32, _horizontal: bool) {
-        if let Some(DrawerMode::AddApp { ref mut scroll, .. }) = self.drawer {
-            let step: i32 = if delta > 0 { -2 } else { 2 };
-            let next = (*scroll as i32 + step).max(0) as usize;
-            *scroll = next.min(self.catalog.len().saturating_sub(1));
-            self.dirty = true;
+        // Scroll inside right drawer when cursor is over it.
+        if self.drawer.is_some() && self.scene.layout.drawer_rect.contains(self.last_cursor_dip.0, self.last_cursor_dip.1) {
+            if let Some(DrawerMode::AddApp { ref mut scroll, .. }) = self.drawer {
+                let step: i32 = if delta > 0 { -2 } else { 2 };
+                let next = (*scroll as i32 + step).max(0) as usize;
+                *scroll = next.min(self.catalog.len().saturating_sub(1));
+                self.dirty = true;
+                return;
+            }
+            let step = if delta > 0 { -48.0 } else { 48.0 };
+            let next = (self.drawer_scroll + step).clamp(0.0, self.scene.drawer_max_scroll);
+            if (next - self.drawer_scroll).abs() > 0.5 {
+                self.drawer_scroll = next;
+                self.dirty = true;
+            }
             return;
         }
         if self.open_folder.is_some() || !self.search_query.trim().is_empty() {
@@ -796,14 +864,29 @@ impl App {
         }
     }
 
+    fn commit_active_title_edit(&mut self) {
+        if self.folder_editing_title {
+            if let Some((fp, fs)) = self.open_folder {
+                rename_folder(&mut self.board, fp, fs, &self.folder_title_draft);
+                self.save();
+            }
+            self.folder_editing_title = false;
+        }
+        if let Some((fp, fs)) = self.editing_folder_card.take() {
+            rename_folder(&mut self.board, fp, fs, &self.folder_title_draft);
+            self.save();
+        }
+    }
+
     fn on_key(&mut self, vk: u16) {
         match vk {
             // VK_ESCAPE
             0x1B => {
                 if self.context_menu.is_some() {
                     self.context_menu = None;
-                } else if self.folder_editing_title {
+                } else if self.folder_editing_title || self.editing_folder_card.is_some() {
                     self.folder_editing_title = false;
+                    self.editing_folder_card = None;
                 } else if !self.search_query.is_empty() {
                     self.search_query.clear();
                     self.search_focused = false;
@@ -827,12 +910,8 @@ impl App {
             }
             // VK_RETURN
             0x0D => {
-                if self.folder_editing_title {
-                    if let Some((fp, fs)) = self.open_folder {
-                        rename_folder(&mut self.board, fp, fs, &self.folder_title_draft);
-                        self.save();
-                    }
-                    self.folder_editing_title = false;
+                if self.folder_editing_title || self.editing_folder_card.is_some() {
+                    self.commit_active_title_edit();
                     self.dirty = true;
                 } else if matches!(self.drawer, Some(DrawerMode::EditItem { .. })) {
                     self.execute_action(HitAction::SaveItemEdit);
@@ -844,7 +923,7 @@ impl App {
             }
             // VK_BACK
             0x08 => {
-                if self.folder_editing_title {
+                if self.folder_editing_title || self.editing_folder_card.is_some() {
                     self.folder_title_draft.pop();
                     self.dirty = true;
                 } else if let Some(DrawerMode::EditItem { ref mut name, .. }) = self.drawer {
@@ -873,7 +952,7 @@ impl App {
         if ch.is_control() {
             return;
         }
-        if self.folder_editing_title {
+        if self.folder_editing_title || self.editing_folder_card.is_some() {
             if self.folder_title_draft.chars().count() < 28 {
                 self.folder_title_draft.push(ch);
                 self.dirty = true;
@@ -897,7 +976,6 @@ impl App {
     }
 
     fn on_drop_files(&mut self, paths: Vec<PathBuf>) {
-        // If Background Studio is open and a dropped file matches a background format, import it!
         if matches!(self.drawer, Some(DrawerMode::BackgroundStudio)) {
             for p in &paths {
                 let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -945,18 +1023,14 @@ impl App {
     fn on_timer(&mut self, id: usize) {
         match id {
             TIMER_FRAME => {
-                let now = Instant::now();
-                let dt = now.saturating_duration_since(self.last_frame).as_secs_f32();
-                self.last_frame = now;
-                self.scene.bg.tick(dt, self.mouse_norm, self.current_page as f32);
-                self.scene.gc_fx(now);
+                self.scene.gc_fx(Instant::now());
                 self.update_frame_timer();
             }
             TIMER_HIDE => self.finish_hide(),
             TIMER_LONG_PRESS => {
                 kill_timer(self.host, TIMER_LONG_PRESS);
                 if let Some(ref p) = self.pending_press {
-                    if let Some(loc) = p.loc {
+                    if let PressKind::Item { loc, .. } = p.kind {
                         self.edit_mode = true;
                         self.begin_drag(loc, p.start_dip);
                     }
@@ -986,29 +1060,34 @@ impl App {
         match action {
             HitAction::ToggleEdit => {
                 self.edit_mode = !self.edit_mode;
+                self.commit_active_title_edit();
                 self.dirty = true;
             }
             HitAction::OpenAddDrawer => {
-                self.drawer = match self.drawer {
-                    Some(DrawerMode::AddApp { .. }) => None,
-                    _ => Some(DrawerMode::AddApp { filter: String::new(), scroll: 0 }),
-                };
+                if matches!(self.drawer, Some(DrawerMode::AddApp { .. })) {
+                    self.drawer = None;
+                } else {
+                    self.open_drawer(DrawerMode::AddApp { filter: String::new(), scroll: 0 });
+                }
                 self.dirty = true;
             }
             HitAction::OpenBgDrawer => {
-                self.drawer = match self.drawer {
-                    Some(DrawerMode::BackgroundStudio) => None,
-                    _ => Some(DrawerMode::BackgroundStudio),
-                };
+                if matches!(self.drawer, Some(DrawerMode::BackgroundStudio)) {
+                    self.drawer = None;
+                } else {
+                    self.open_drawer(DrawerMode::BackgroundStudio);
+                }
                 self.dirty = true;
             }
             HitAction::OpenSettingsDrawer => {
-                self.drawer = match self.drawer {
-                    Some(DrawerMode::Settings) => None,
-                    _ => Some(DrawerMode::Settings),
-                };
+                if matches!(self.drawer, Some(DrawerMode::Settings)) {
+                    self.drawer = None;
+                } else {
+                    self.open_drawer(DrawerMode::Settings);
+                }
                 self.dirty = true;
             }
+            HitAction::CloseOverlay => self.hide(),
             HitAction::CloseDrawer => {
                 self.drawer = None;
                 self.dirty = true;
@@ -1029,6 +1108,15 @@ impl App {
                 }
             }
             HitAction::SelectBg(kind) => self.set_background(kind),
+            HitAction::SetBgQuality(q) => {
+                if self.board.settings.bg_quality != q {
+                    self.board.settings.bg_quality = q;
+                    self.save();
+                    let dark = effective_dark(&self.board.settings);
+                    self.scene.apply_background(&self.board.background, q, dark);
+                    self.dirty = true;
+                }
+            }
             HitAction::UploadBg(kind) => {
                 let filters: &[(&str, &str)] = match kind {
                     CustomBgType::Image => &[("Images", "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif")],
@@ -1053,7 +1141,8 @@ impl App {
                 self.board.background.parallax = !self.board.background.parallax;
                 self.save();
                 let dark = effective_dark(&self.board.settings);
-                self.scene.apply_background(&self.board.background, dark);
+                self.scene
+                    .apply_background(&self.board.background, self.board.settings.bg_quality, dark);
                 self.dirty = true;
             }
             HitAction::AddCatalogApp(idx) => {
@@ -1076,6 +1165,19 @@ impl App {
                     }
                 }
             }
+            HitAction::NewFolderCard => {
+                let (fp, _) = create_empty_folder(&mut self.board, self.current_page, "New Folder", FolderSize::Medium);
+                self.current_page = fp;
+                self.save();
+                self.dirty = true;
+            }
+            HitAction::SmartGroupFolders => {
+                regroup_board_into_folders(&mut self.board);
+                self.current_page = 0;
+                self.open_folder = None;
+                self.save();
+                self.dirty = true;
+            }
             HitAction::NewEmptyPage => {
                 self.current_page = add_empty_page(&mut self.board);
                 self.save();
@@ -1095,6 +1197,13 @@ impl App {
                 self.save();
                 self.dirty = true;
             }
+            HitAction::SetUiScale(sc) => {
+                self.board.settings.ui_scale = sc.clamp(0.75, 1.50);
+                self.save();
+                let dark = effective_dark(&self.board.settings);
+                self.scene.resize(self.monitor, &self.board, dark);
+                self.dirty = true;
+            }
             HitAction::SetMotionStyle(st) => {
                 self.board.settings.motion_style = st;
                 self.save();
@@ -1108,7 +1217,8 @@ impl App {
             HitAction::SetTheme(tm) => {
                 self.board.settings.theme = tm;
                 self.save();
-                self.scene.refresh_palette(effective_dark(&self.board.settings));
+                let dark = effective_dark(&self.board.settings);
+                self.scene.apply_background(&self.board.background, self.board.settings.bg_quality, dark);
                 self.dirty = true;
             }
             HitAction::ToggleCloseOnLaunch => {
@@ -1214,10 +1324,16 @@ impl App {
                     }
                 }
             }
+            ContextCmd::OpenFolderModal => {
+                if let Some(ItemLocation::PageSlot { page, slot }) = target {
+                    self.open_folder = Some((page, slot));
+                    self.folder_editing_title = false;
+                }
+            }
             ContextCmd::EditItem => {
                 if let Some(loc) = target {
                     if let Some(app) = get_app(&self.board, loc).cloned() {
-                        self.drawer = Some(DrawerMode::EditItem {
+                        self.open_drawer(DrawerMode::EditItem {
                             loc,
                             name: app.name,
                             target_summary: app.target.display_summary(),
@@ -1225,15 +1341,33 @@ impl App {
                         });
                     } else if let ItemLocation::PageSlot { page, slot } = loc {
                         if let Some(f) = get_folder(&self.board, page, slot) {
-                            self.drawer = Some(DrawerMode::EditItem {
+                            self.open_drawer(DrawerMode::EditItem {
                                 loc,
                                 name: f.name.clone(),
-                                target_summary: format!("Folder ({} items)", f.items.len()),
+                                target_summary: format!("Folder ({}, {} items)", f.size.label(), f.items.len()),
                                 icon_path: None,
                             });
                         }
                     }
                 }
+            }
+            ContextCmd::SetFolderSize(sz) => {
+                if let Some(ItemLocation::PageSlot { page, slot }) = target {
+                    if set_folder_size(&mut self.board, page, slot, sz) {
+                        self.save();
+                    }
+                }
+            }
+            ContextCmd::NewFolderCard => {
+                let (fp, _) = create_empty_folder(&mut self.board, self.current_page, "New Folder", FolderSize::Medium);
+                self.current_page = fp;
+                self.save();
+            }
+            ContextCmd::SmartGroupFolders => {
+                regroup_board_into_folders(&mut self.board);
+                self.current_page = 0;
+                self.open_folder = None;
+                self.save();
             }
             ContextCmd::ToggleEditMode => self.edit_mode = !self.edit_mode,
             ContextCmd::RemoveItem => {
@@ -1253,8 +1387,8 @@ impl App {
                 self.current_page = add_empty_page(&mut self.board);
                 self.save();
             }
-            ContextCmd::OpenBgStudio => self.drawer = Some(DrawerMode::BackgroundStudio),
-            ContextCmd::OpenSettings => self.drawer = Some(DrawerMode::Settings),
+            ContextCmd::OpenBgStudio => self.open_drawer(DrawerMode::BackgroundStudio),
+            ContextCmd::OpenSettings => self.open_drawer(DrawerMode::Settings),
             ContextCmd::RescanApps => {
                 self.catalog = discover_installed_apps();
                 self.update_search();
@@ -1265,23 +1399,39 @@ impl App {
 
     fn open_item_context_menu(&mut self, loc: ItemLocation, at_dip: (f32, f32)) {
         self.context_target = Some(loc);
-        let is_folder = matches!(loc, ItemLocation::PageSlot { page, slot } if get_folder(&self.board, page, slot).is_some());
+        let folder_opt = match loc {
+            ItemLocation::PageSlot { page, slot } => get_folder(&self.board, page, slot).map(|f| f.size),
+            _ => None,
+        };
         let in_dock = matches!(loc, ItemLocation::Dock { .. });
         let mut items = Vec::new();
-        if !is_folder {
+        if let Some(cur_size) = folder_opt {
+            items.push(("Open Full View".into(), ContextCmd::OpenFolderModal, false));
+            items.push(("Rename Folder...".into(), ContextCmd::EditItem, false));
+            for sz in FolderSize::ALL {
+                let prefix = if sz == cur_size { "● " } else { "   " };
+                items.push((format!("{prefix}Size: {}", sz.label()), ContextCmd::SetFolderSize(sz), false));
+            }
+            items.push((
+                if self.edit_mode { "Exit Edit Mode".into() } else { "Edit Layout".into() },
+                ContextCmd::ToggleEditMode,
+                false,
+            ));
+            items.push(("Remove Folder".into(), ContextCmd::RemoveItem, true));
+        } else {
             items.push(("Open".into(), ContextCmd::Open, false));
             items.push(("Run as Administrator".into(), ContextCmd::OpenAdmin, false));
+            items.push(("Edit Entry...".into(), ContextCmd::EditItem, false));
+            if !in_dock {
+                items.push(("Pin to Dock".into(), ContextCmd::MoveToDock, false));
+            }
+            items.push((
+                if self.edit_mode { "Exit Edit Mode".into() } else { "Edit Layout".into() },
+                ContextCmd::ToggleEditMode,
+                false,
+            ));
+            items.push(("Remove".into(), ContextCmd::RemoveItem, true));
         }
-        items.push(("Edit Entry...".into(), ContextCmd::EditItem, false));
-        if !is_folder && !in_dock {
-            items.push(("Pin to Dock".into(), ContextCmd::MoveToDock, false));
-        }
-        items.push((
-            if self.edit_mode { "Exit Edit Mode".into() } else { "Edit Layout".into() },
-            ContextCmd::ToggleEditMode,
-            false,
-        ));
-        items.push(("Remove".into(), ContextCmd::RemoveItem, true));
 
         self.context_menu = Some(ContextMenuState { origin_dip: at_dip, items });
         self.dirty = true;
@@ -1303,23 +1453,23 @@ impl App {
         None
     }
 
-    fn hit_item_at(&self, pt: (f32, f32)) -> Option<(ItemLocation, bool, deck_core::Rect)> {
+    fn hit_test_board(&self, pt: (f32, f32)) -> Option<HitTarget> {
         let l = &self.scene.layout;
 
-        // Open folder modal takes priority
+        // Open folder modal takes top priority.
         if let Some((fp, fs)) = self.open_folder {
             if let Some(f) = get_folder(&self.board, fp, fs) {
                 let modal = l.folder_modal_rect(f.items.len());
-                for i in 0..f.items.len() {
+                for (i, item) in f.items.iter().enumerate() {
                     let r = l.folder_item_rect(modal, i, f.items.len());
                     if r.contains(pt.0, pt.1) {
-                        let icon_r = rect(r.cx() - l.icon_size * 0.5, r.y + 8.0, l.icon_size, l.icon_size);
-                        let del_hit = (pt.0 - (icon_r.x + 8.0)).hypot(pt.1 - (icon_r.y + 8.0)) <= 13.0;
-                        return Some((
-                            ItemLocation::FolderItem { page: fp, folder: fs, item: i },
-                            del_hit,
-                            icon_r,
-                        ));
+                        let icon_r = rect(r.cx() - l.icon_size * 0.5, r.y + 6.0, l.icon_size, l.icon_size);
+                        let del_hit = (pt.0 - (icon_r.x + 8.0)).hypot(pt.1 - (icon_r.y + 8.0)) <= 12.0;
+                        return Some(HitTarget::Item {
+                            loc: ItemLocation::FolderItem { page: fp, folder: fs, item: i },
+                            item_id: item.id.clone(),
+                            on_delete_badge: del_hit,
+                        });
                     }
                 }
             }
@@ -1327,42 +1477,99 @@ impl App {
         }
 
         // Dock items
-        for i in 0..self.board.dock.len() {
+        for (i, item) in self.board.dock.iter().enumerate() {
             let r = l.dock_slot_rect(i);
             if r.inset(-4.0, -4.0).contains(pt.0, pt.1) {
-                let del_hit = (pt.0 - (r.x + 8.0)).hypot(pt.1 - (r.y + 8.0)) <= 13.0;
-                return Some((ItemLocation::Dock { index: i }, del_hit, r));
+                let del_hit = (pt.0 - (r.x + 8.0)).hypot(pt.1 - (r.y + 8.0)) <= 12.0;
+                return Some(HitTarget::Item {
+                    loc: ItemLocation::Dock { index: i },
+                    item_id: item.id.clone(),
+                    on_delete_badge: del_hit,
+                });
             }
         }
 
-        // Current page grid slots
+        // Current page Bento-packed slots
         if let Some(page) = self.board.pages.get(self.current_page) {
-            for i in 0..page.slots.len() {
-                let r = l.tile_rect(i);
-                if r.contains(pt.0, pt.1) {
-                    let icon_r = l.slot_icon_rect(i);
-                    let del_hit = (pt.0 - (icon_r.x + 8.0)).hypot(pt.1 - (icon_r.y + 8.0)) <= 13.0;
-                    return Some((
-                        ItemLocation::PageSlot { page: self.current_page, slot: i },
-                        del_hit,
-                        icon_r,
-                    ));
+            let placed = pack_page_slots(&page.slots, l.cols, l.rows);
+            for p in placed {
+                let slot = &page.slots[p.slot_idx];
+                match slot {
+                    Slot::Folder(folder) if folder.size.is_expanded() => {
+                        let card = l.card_rect(&p);
+                        if !card.contains(pt.0, pt.1) {
+                            continue;
+                        }
+                        let hdr = l.card_header_rect(card, folder.size);
+                        if hdr.contains(pt.0, pt.1) {
+                            let del_hit = self.edit_mode
+                                && (pt.0 - (card.x + 13.0)).hypot(pt.1 - hdr.cy()) <= 12.0;
+                            let resize_hit = self.edit_mode && pt.0 >= card.right() - 68.0;
+                            return Some(HitTarget::FolderHeader {
+                                page: self.current_page,
+                                slot: p.slot_idx,
+                                on_delete: del_hit,
+                                on_resize: resize_hit,
+                            });
+                        }
+
+                        // Direct inner child tiles!
+                        let cap = folder.size.direct_capacity();
+                        let has_overflow = folder.items.len() > cap;
+                        let direct_count = if has_overflow { cap.saturating_sub(1) } else { folder.items.len() };
+                        for idx in 0..direct_count {
+                            let tr = l.card_inner_tile_rect(card, folder.size, idx);
+                            if tr.contains(pt.0, pt.1) {
+                                let icon_sz = l.card_inner_icon_size(card, folder.size);
+                                let ix = tr.cx() - icon_sz * 0.5;
+                                let iy = if tr.h >= 54.0 { tr.y + 4.0 } else { tr.cy() - icon_sz * 0.5 };
+                                let del_hit = self.edit_mode
+                                    && (pt.0 - (ix + 6.0)).hypot(pt.1 - (iy + 6.0)) <= 10.0;
+                                return Some(HitTarget::Item {
+                                    loc: ItemLocation::FolderItem {
+                                        page: self.current_page,
+                                        folder: p.slot_idx,
+                                        item: idx,
+                                    },
+                                    item_id: folder.items[idx].id.clone(),
+                                    on_delete_badge: del_hit,
+                                });
+                            }
+                        }
+                        if has_overflow {
+                            let tr = l.card_inner_tile_rect(card, folder.size, direct_count);
+                            if tr.contains(pt.0, pt.1) {
+                                return Some(HitTarget::FolderOverflow {
+                                    page: self.current_page,
+                                    slot: p.slot_idx,
+                                });
+                            }
+                        }
+                        return Some(HitTarget::FolderEmpty {
+                            page: self.current_page,
+                            slot: p.slot_idx,
+                        });
+                    }
+                    _ => {
+                        let cell = l.placed_rect(&p);
+                        let tr = l.tile_rect_in(cell);
+                        if tr.contains(pt.0, pt.1) {
+                            let icon_r = l.slot_icon_rect_in(cell);
+                            let del_hit = (pt.0 - (icon_r.x + 8.0)).hypot(pt.1 - (icon_r.y + 8.0)) <= 12.0;
+                            return Some(HitTarget::Item {
+                                loc: ItemLocation::PageSlot {
+                                    page: self.current_page,
+                                    slot: p.slot_idx,
+                                },
+                                item_id: slot.id().to_string(),
+                                on_delete_badge: del_hit,
+                            });
+                        }
+                    }
                 }
             }
         }
         None
-    }
-
-    fn item_id_at(&self, loc: ItemLocation) -> Option<String> {
-        match loc {
-            ItemLocation::PageSlot { page, slot } => {
-                self.board.pages.get(page)?.slots.get(slot).map(|s| s.id().to_string())
-            }
-            ItemLocation::FolderItem { page, folder, item } => {
-                get_app(&self.board, ItemLocation::FolderItem { page, folder, item }).map(|a| a.id.clone())
-            }
-            ItemLocation::Dock { index } => self.board.dock.get(index).map(|a| a.id.clone()),
-        }
     }
 
     fn slot_copy_at(&self, loc: ItemLocation) -> Option<Slot> {
@@ -1381,9 +1588,17 @@ impl App {
 
     fn is_typing(&self) -> bool {
         self.folder_editing_title
+            || self.editing_folder_card.is_some()
             || matches!(self.drawer, Some(DrawerMode::EditItem { .. }))
             || !self.search_query.is_empty()
     }
+}
+
+enum HitTarget {
+    Item { loc: ItemLocation, item_id: String, on_delete_badge: bool },
+    FolderHeader { page: usize, slot: usize, on_delete: bool, on_resize: bool },
+    FolderOverflow { page: usize, slot: usize },
+    FolderEmpty { page: usize, slot: usize },
 }
 
 fn effective_dark(settings: &Settings) -> bool {

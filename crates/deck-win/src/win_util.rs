@@ -15,9 +15,9 @@ use windows::Win32::System::Registry::{
 use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OPENFILENAMEW,
 };
-use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION,
+    GetClientRect, GetCursorPos, SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -30,8 +30,9 @@ pub struct MonitorInfo {
 }
 
 impl MonitorInfo {
-    pub fn dip_size(&self) -> (f32, f32) {
-        (self.w as f32 / self.scale, self.h as f32 / self.scale)
+    pub fn dip_size_with_ui(&self, ui_scale: f32) -> (f32, f32) {
+        let eff = (self.scale * ui_scale).clamp(0.75, 4.5);
+        (self.w as f32 / eff, self.h as f32 / eff)
     }
 }
 
@@ -67,27 +68,55 @@ pub fn monitor_under_cursor() -> MonitorInfo {
         let mut pt = POINT { x: 0, y: 0 };
         let _ = GetCursorPos(&mut pt);
         let mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            rcMonitor: RECT::default(),
-            rcWork: RECT::default(),
-            dwFlags: 0,
-        };
-        if GetMonitorInfoW(mon, &mut info).as_bool() {
-            let mut dpi_x = 96u32;
-            let mut dpi_y = 96u32;
-            let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
-            let scale = (dpi_x as f32 / 96.0).clamp(1.0, 3.0);
-            MonitorInfo {
-                x: info.rcMonitor.left,
-                y: info.rcMonitor.top,
-                w: (info.rcMonitor.right - info.rcMonitor.left).max(640),
-                h: (info.rcMonitor.bottom - info.rcMonitor.top).max(480),
-                scale,
-            }
-        } else {
-            MonitorInfo { x: 0, y: 0, w: 1920, h: 1080, scale: 1.0 }
+        monitor_info_from_hmonitor(mon, None)
+    }
+}
+
+pub fn monitor_for_window(h: isize) -> MonitorInfo {
+    unsafe {
+        let hw = hwnd(h);
+        let mon = windows::Win32::Graphics::Gdi::MonitorFromWindow(hw, MONITOR_DEFAULTTONEAREST);
+        let dpi = GetDpiForWindow(hw);
+        let mut info = monitor_info_from_hmonitor(mon, (dpi > 0).then_some(dpi));
+        let mut rc = RECT::default();
+        if GetClientRect(hw, &mut rc).is_ok() && rc.right - rc.left >= 640 && rc.bottom - rc.top >= 460 {
+            info.w = rc.right - rc.left;
+            info.h = rc.bottom - rc.top;
         }
+        info
+    }
+}
+
+unsafe fn monitor_info_from_hmonitor(
+    mon: windows::Win32::Graphics::Gdi::HMONITOR,
+    dpi_override: Option<u32>,
+) -> MonitorInfo {
+    let mut info = MONITORINFO {
+        cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+        rcMonitor: RECT::default(),
+        rcWork: RECT::default(),
+        dwFlags: 0,
+    };
+    if GetMonitorInfoW(mon, &mut info).as_bool() {
+        let dpi = match dpi_override {
+            Some(d) => d,
+            None => {
+                let mut dpi_x = 96u32;
+                let mut dpi_y = 96u32;
+                let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
+                dpi_x
+            }
+        };
+        let scale = (dpi as f32 / 96.0).clamp(1.0, 3.5);
+        MonitorInfo {
+            x: info.rcMonitor.left,
+            y: info.rcMonitor.top,
+            w: (info.rcMonitor.right - info.rcMonitor.left).max(640),
+            h: (info.rcMonitor.bottom - info.rcMonitor.top).max(460),
+            scale,
+        }
+    } else {
+        MonitorInfo { x: 0, y: 0, w: 1920, h: 1080, scale: 1.0 }
     }
 }
 

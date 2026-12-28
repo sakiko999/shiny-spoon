@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use smooth_motion::{Speed, Style};
 
-pub const BOARD_VERSION: u32 = 1;
+pub const BOARD_VERSION: u32 = 2;
 pub const MAX_DOCK_ITEMS: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -73,6 +73,12 @@ impl Slot {
     pub fn is_folder(&self) -> bool {
         matches!(self, Slot::Folder(_))
     }
+    pub fn span(&self) -> (usize, usize) {
+        match self {
+            Slot::App(_) => (1, 1),
+            Slot::Folder(f) => f.size.span(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -139,10 +145,95 @@ impl AppTarget {
     }
 }
 
+/// Visual span & direct app-launch capacity for a folder on the Bento grid.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FolderSize {
+    Compact,
+    Strip,
+    #[default]
+    Medium,
+    Wide,
+    Large,
+}
+
+impl FolderSize {
+    pub const ALL: [FolderSize; 5] = [
+        FolderSize::Compact,
+        FolderSize::Strip,
+        FolderSize::Medium,
+        FolderSize::Wide,
+        FolderSize::Large,
+    ];
+
+    /// `(cols_span, rows_span)` in the page grid.
+    pub const fn span(self) -> (usize, usize) {
+        match self {
+            FolderSize::Compact => (1, 1),
+            FolderSize::Strip => (2, 1),
+            FolderSize::Medium => (2, 2),
+            FolderSize::Wide => (3, 2),
+            FolderSize::Large => (4, 2),
+        }
+    }
+
+    /// `(inner_cols, inner_rows)` for directly clickable icons inside the folder card.
+    pub const fn inner_grid(self) -> (usize, usize) {
+        match self {
+            FolderSize::Compact => (0, 0),
+            FolderSize::Strip => (3, 1),
+            FolderSize::Medium => (3, 2),
+            FolderSize::Wide => (4, 2),
+            FolderSize::Large => (6, 2),
+        }
+    }
+
+    pub const fn direct_capacity(self) -> usize {
+        let (c, r) = self.inner_grid();
+        c * r
+    }
+
+    pub const fn is_expanded(self) -> bool {
+        !matches!(self, FolderSize::Compact)
+    }
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            FolderSize::Compact => "1×1 Compact",
+            FolderSize::Strip => "2×1 Strip",
+            FolderSize::Medium => "2×2 Card",
+            FolderSize::Wide => "3×2 Wide",
+            FolderSize::Large => "4×2 Large",
+        }
+    }
+
+    pub const fn short_label(self) -> &'static str {
+        match self {
+            FolderSize::Compact => "1×1",
+            FolderSize::Strip => "2×1",
+            FolderSize::Medium => "2×2",
+            FolderSize::Wide => "3×2",
+            FolderSize::Large => "4×2",
+        }
+    }
+
+    pub const fn next(self) -> Self {
+        match self {
+            FolderSize::Compact => FolderSize::Strip,
+            FolderSize::Strip => FolderSize::Medium,
+            FolderSize::Medium => FolderSize::Wide,
+            FolderSize::Wide => FolderSize::Large,
+            FolderSize::Large => FolderSize::Compact,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FolderItem {
     pub id: String,
     pub name: String,
+    #[serde(default)]
+    pub size: FolderSize,
     #[serde(default)]
     pub items: Vec<AppItem>,
 }
@@ -227,6 +318,39 @@ pub enum ThemeMode {
     Light,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BgQuality {
+    Eco,
+    #[default]
+    Balanced,
+    High,
+}
+
+impl BgQuality {
+    pub const ALL: [BgQuality; 3] = [BgQuality::Eco, BgQuality::Balanced, BgQuality::High];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            BgQuality::Eco => "Eco",
+            BgQuality::Balanced => "Balanced",
+            BgQuality::High => "High",
+        }
+    }
+
+    /// Returns `(scale_ratio, max_w, max_h, target_fps)` for shader/3D backgrounds.
+    pub const fn shader_scale_cap(self, is_soft: bool) -> (f32, u32, u32, u32) {
+        match (self, is_soft) {
+            (BgQuality::Eco, true) => (0.45, 960, 540, 30),
+            (BgQuality::Eco, false) => (0.55, 1280, 720, 30),
+            (BgQuality::Balanced, true) => (0.55, 1280, 720, 60),
+            (BgQuality::Balanced, false) => (0.70, 1600, 900, 60),
+            (BgQuality::High, true) => (0.85, 2560, 1440, 60),
+            (BgQuality::High, false) => (0.90, 2560, 1440, 60),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     #[serde(default)]
@@ -237,6 +361,10 @@ pub struct Settings {
     pub rows: usize,
     #[serde(default = "default_icon_size")]
     pub icon_size: f32,
+    #[serde(default = "default_ui_scale")]
+    pub ui_scale: f32,
+    #[serde(default)]
+    pub bg_quality: BgQuality,
     #[serde(default)]
     pub motion_style: MotionStylePref,
     #[serde(default)]
@@ -250,13 +378,16 @@ pub struct Settings {
 }
 
 fn default_cols() -> usize {
-    6
+    8
 }
 fn default_rows() -> usize {
     4
 }
 fn default_icon_size() -> f32 {
-    68.0
+    56.0
+}
+fn default_ui_scale() -> f32 {
+    1.0
 }
 fn default_true() -> bool {
     true
@@ -269,6 +400,8 @@ impl Default for Settings {
             cols: default_cols(),
             rows: default_rows(),
             icon_size: default_icon_size(),
+            ui_scale: default_ui_scale(),
+            bg_quality: BgQuality::default(),
             motion_style: MotionStylePref::default(),
             motion_speed: MotionSpeedPref::default(),
             theme: ThemeMode::default(),
@@ -280,7 +413,7 @@ impl Default for Settings {
 
 impl Settings {
     pub fn capacity(&self) -> usize {
-        self.cols.clamp(4, 10) * self.rows.clamp(3, 7)
+        self.cols.clamp(4, 12) * self.rows.clamp(3, 8)
     }
 
     pub fn motion(&self, reduced: bool) -> smooth_motion::Motion {
@@ -292,9 +425,10 @@ impl Settings {
     }
 
     pub fn sanitize(&mut self) {
-        self.cols = self.cols.clamp(4, 10);
-        self.rows = self.rows.clamp(3, 7);
-        self.icon_size = self.icon_size.clamp(48.0, 96.0);
+        self.cols = self.cols.clamp(4, 12);
+        self.rows = self.rows.clamp(3, 8);
+        self.icon_size = self.icon_size.clamp(44.0, 92.0);
+        self.ui_scale = self.ui_scale.clamp(0.75, 1.50);
     }
 }
 
@@ -325,6 +459,7 @@ impl Default for BackgroundConfig {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum BackgroundKind {
+    FrostedGlass,
     LiveDesktopBlur,
     BuiltinShader(BuiltinPreset),
     CustomImage { id: String, path: String },
@@ -342,7 +477,8 @@ impl Default for BackgroundKind {
 impl BackgroundKind {
     pub fn label(&self) -> &'static str {
         match self {
-            BackgroundKind::LiveDesktopBlur => "Live Desktop Blur",
+            BackgroundKind::FrostedGlass => "Transparent Glass",
+            BackgroundKind::LiveDesktopBlur => "Deep Desktop Blur",
             BackgroundKind::BuiltinShader(p) => p.label(),
             BackgroundKind::CustomImage { .. } => "Custom Image",
             BackgroundKind::CustomVideo { .. } => "Custom Video",
@@ -404,6 +540,10 @@ impl BuiltinPreset {
             BuiltinPreset::CyberGrid3D => "Synthwave horizon grid",
             BuiltinPreset::CrystalWarp3D => "Raymarched glass prism",
         }
+    }
+
+    pub const fn is_soft(self) -> bool {
+        matches!(self, BuiltinPreset::AuroraSilk | BuiltinPreset::LiquidNebula)
     }
 }
 

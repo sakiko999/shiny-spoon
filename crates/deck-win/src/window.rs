@@ -47,6 +47,7 @@ pub enum WinEvent {
     Char(char),
     DropFiles(Vec<PathBuf>),
     Timer(usize),
+    DpiChanged,
     DisplayChanged,
     Quit,
 }
@@ -358,7 +359,24 @@ unsafe extern "system" fn wnd_proc(
             push_event(WinEvent::Timer(w.0));
             LRESULT(0)
         }
-        WM_DISPLAYCHANGE | WM_DPICHANGED => {
+        WM_DPICHANGED => {
+            let suggested = l.0 as *const windows::Win32::Foundation::RECT;
+            if !suggested.is_null() {
+                let r = *suggested;
+                let _ = SetWindowPos(
+                    h,
+                    Some(HWND_TOPMOST),
+                    r.left,
+                    r.top,
+                    r.right - r.left,
+                    r.bottom - r.top,
+                    SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                );
+            }
+            push_event(WinEvent::DpiChanged);
+            LRESULT(0)
+        }
+        WM_DISPLAYCHANGE => {
             push_event(WinEvent::DisplayChanged);
             LRESULT(0)
         }

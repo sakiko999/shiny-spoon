@@ -27,6 +27,7 @@ pub const CMD_STARTUP: usize = 1004;
 pub const CMD_SETTINGS: usize = 1005;
 pub const CMD_QUIT: usize = 1006;
 
+pub const CMD_BG_GLASS: usize = 1099;
 pub const CMD_BG_LIVE: usize = 1100;
 pub const CMD_BG_AURORA: usize = 1101;
 pub const CMD_BG_NEBULA: usize = 1102;
@@ -92,9 +93,15 @@ impl TrayIcon {
                 let mark = |on: bool| if on { MF_STRING | MF_CHECKED } else { MF_STRING | MF_UNCHECKED };
                 let _ = AppendMenuW(
                     bg_menu,
+                    mark(matches!(active_bg, BackgroundKind::FrostedGlass)),
+                    CMD_BG_GLASS,
+                    w!("Transparent Glass"),
+                );
+                let _ = AppendMenuW(
+                    bg_menu,
                     mark(matches!(active_bg, BackgroundKind::LiveDesktopBlur)),
                     CMD_BG_LIVE,
-                    w!("Live Desktop Blur"),
+                    w!("Deep Desktop Blur"),
                 );
                 for (cmd, preset) in [
                     (CMD_BG_AURORA, BuiltinPreset::AuroraSilk),

@@ -1,5 +1,6 @@
+use crate::layout::pack_page_slots;
 use crate::model::{
-    make_id, AppItem, Board, FolderItem, ItemLocation, Page, Slot, MAX_DOCK_ITEMS,
+    make_id, AppItem, Board, FolderItem, FolderSize, ItemLocation, Page, Slot, MAX_DOCK_ITEMS,
 };
 use std::collections::HashSet;
 
@@ -23,10 +24,12 @@ pub fn get_app(board: &Board, loc: ItemLocation) -> Option<&AppItem> {
             Slot::App(a) => Some(a),
             Slot::Folder(_) => None,
         },
-        ItemLocation::FolderItem { page, folder, item } => match board.pages.get(page)?.slots.get(folder)? {
-            Slot::Folder(f) => f.items.get(item),
-            Slot::App(_) => None,
-        },
+        ItemLocation::FolderItem { page, folder, item } => {
+            match board.pages.get(page)?.slots.get(folder)? {
+                Slot::Folder(f) => f.items.get(item),
+                Slot::App(_) => None,
+            }
+        }
         ItemLocation::Dock { index } => board.dock.get(index),
     }
 }
@@ -44,18 +47,29 @@ fn push_slot_with_overflow(board: &mut Board, page_idx: usize, slot_idx: usize, 
     let idx = slot_idx.min(board.pages[page_idx].slots.len());
     board.pages[page_idx].slots.insert(idx, slot);
 
-    // Cascade overflow items to subsequent pages so no page exceeds grid capacity.
+    // Cascade overflow slots to subsequent pages using actual Bento cell occupancy.
     let mut cur = page_idx;
-    while board.pages[cur].slots.len() > cap {
-        let overflow = board.pages[cur].slots.pop().expect("len > cap");
+    while page_exceeds_rows(&board.pages[cur].slots, board.settings.cols, board.settings.rows, cap)
+        && board.pages[cur].slots.len() > 1
+    {
+        let overflow = board.pages[cur].slots.pop().expect("len > 1");
         cur += 1;
         ensure_page(board, cur);
         board.pages[cur].slots.insert(0, overflow);
     }
 }
 
-/// Take an `AppItem` out of `loc`. Returns `(item, Option<folder_dissolved_slot>)`.
-/// Note: removing from a folder automatically dissolves the folder when 1 item remains!
+fn page_exceeds_rows(slots: &[Slot], cols: usize, rows: usize, cap: usize) -> bool {
+    let total_cells: usize = slots.iter().map(|s| s.span().0 * s.span().1).sum();
+    if total_cells > cap {
+        return true;
+    }
+    let placed = pack_page_slots(slots, cols, rows);
+    placed.iter().any(|p| p.row + p.span_h > rows)
+}
+
+/// Take an `AppItem` out of `loc`.
+/// Removing from a folder automatically dissolves the folder when 1 item remains (or deletes it at 0).
 fn take_app_item(board: &mut Board, loc: ItemLocation) -> Option<AppItem> {
     match loc {
         ItemLocation::PageSlot { page, slot } => {
@@ -122,8 +136,7 @@ pub fn move_slot(
     true
 }
 
-/// Merge `from` app item with the app slot at `(target_page, target_slot)` to create a new folder.
-/// Returns the new folder's `(page, slot)` index.
+/// Merge `from` app item with the app slot at `(target_page, target_slot)` to create a new 2×2 folder card.
 pub fn merge_into_folder(
     board: &mut Board,
     from: ItemLocation,
@@ -140,7 +153,6 @@ pub fn merge_into_folder(
     };
 
     let moving = take_app_item(board, from)?;
-    // Find target slot by ID in case removing `from` shifted indices on the same page.
     let (tp, ts) = find_slot_by_id(board, &target_id)?;
     let Slot::App(target_app) = board.pages[tp].slots[ts].clone() else {
         push_slot_with_overflow(board, tp, ts, Slot::App(moving));
@@ -154,14 +166,26 @@ pub fn merge_into_folder(
         } else {
             default_name.to_string()
         },
+        size: FolderSize::Medium,
         items: vec![target_app, moving],
     };
     board.pages[tp].slots[ts] = Slot::Folder(folder);
+    // Reflow if upgrading 1×1 -> 2×2 pushes past row count.
+    let cap = board.settings.capacity();
+    let mut cur = tp;
+    while page_exceeds_rows(&board.pages[cur].slots, board.settings.cols, board.settings.rows, cap)
+        && board.pages[cur].slots.len() > 1
+    {
+        let overflow = board.pages[cur].slots.pop().expect("len > 1");
+        cur += 1;
+        ensure_page(board, cur);
+        board.pages[cur].slots.insert(0, overflow);
+    }
     prune_empty_pages(board);
-    Some((tp, ts))
+    find_slot_by_id(board, &make_id("folder", &format!("{}-{}", target_id, ""))).or(Some((tp, ts)))
 }
 
-/// Insert `from` app item into an existing folder at `(target_page, target_slot)`.
+/// Insert `from` app item (from a page, dock, OR another folder) into `(target_page, target_slot)`.
 pub fn insert_into_folder(
     board: &mut Board,
     from: ItemLocation,
@@ -221,6 +245,58 @@ pub fn extract_from_folder(
     push_slot_with_overflow(board, dest_page, dest_slot, Slot::App(app));
     prune_empty_pages(board);
     true
+}
+
+pub fn set_folder_size(board: &mut Board, page: usize, slot: usize, size: FolderSize) -> bool {
+    let Some(Slot::Folder(f)) = board.pages.get_mut(page).and_then(|p| p.slots.get_mut(slot))
+    else {
+        return false;
+    };
+    if f.size == size {
+        return false;
+    }
+    f.size = size;
+    // Allow overflow to next page cleanly if resized card exceeds page rows.
+    let cap = board.settings.capacity();
+    let mut cur = page;
+    while page_exceeds_rows(&board.pages[cur].slots, board.settings.cols, board.settings.rows, cap)
+        && board.pages[cur].slots.len() > 1
+    {
+        let overflow = board.pages[cur].slots.pop().expect("len > 1");
+        cur += 1;
+        ensure_page(board, cur);
+        board.pages[cur].slots.insert(0, overflow);
+    }
+    true
+}
+
+pub fn cycle_folder_size(board: &mut Board, page: usize, slot: usize) -> bool {
+    let Some(f) = get_folder(board, page, slot) else {
+        return false;
+    };
+    let next = f.size.next();
+    set_folder_size(board, page, slot, next)
+}
+
+pub fn create_empty_folder(
+    board: &mut Board,
+    page: usize,
+    name: &str,
+    size: FolderSize,
+) -> (usize, usize) {
+    ensure_page(board, page);
+    let seed = format!("{name}-{}-{}", board.pages[page].slots.len(), std::time::SystemTime::now().elapsed().map_or(0, |d| d.as_nanos()));
+    let folder = FolderItem {
+        id: make_id("folder", &seed),
+        name: name.to_string(),
+        size,
+        items: Vec::new(),
+    };
+    let idx = board.pages[page].slots.len();
+    push_slot_with_overflow(board, page, idx, Slot::Folder(folder));
+    let final_page = board.pages.len().saturating_sub(1).min(page);
+    let final_slot = board.pages[final_page].slots.len().saturating_sub(1);
+    (final_page, final_slot)
 }
 
 pub fn move_to_dock(board: &mut Board, from: ItemLocation, dock_index: usize) -> bool {
@@ -384,8 +460,122 @@ pub fn all_board_keys(board: &Board) -> HashSet<String> {
     keys
 }
 
-/// Populate a fresh board with discovered apps: picks up to 6 recognizable everyday apps for the dock,
-/// then lays out the rest across pages respecting `settings.capacity()`.
+/// Automatically group a flat list of apps into readable Bento folder cards.
+pub fn smart_group_apps(apps: Vec<AppItem>) -> Vec<FolderItem> {
+    const CATEGORIES: [(&str, &[&str]); 7] = [
+        ("Web & Browsers", &["edge", "chrome", "firefox", "brave", "opera", "arc", "vivaldi", "browser", "safari"]),
+        ("Dev & Tools", &["code", "studio", "terminal", "powershell", "cmd", "command", "git", "python", "rust", "docker", "postman", "wsl", "node", "jetbrains", "intellij", "pycharm", "rider", "cursor", "vim", "neovim", "wireshark", "putty", "winscp"]),
+        ("Communication", &["discord", "slack", "teams", "zoom", "telegram", "wechat", "qq", "outlook", "mail", "thunderbird", "skype", "whatsapp", "signal"]),
+        ("Media & Design", &["spotify", "music", "vlc", "player", "video", "obs", "blender", "photoshop", "illustrator", "figma", "gimp", "premiere", "davinci", "audacity", "photos", "camera", "paint", "canva", "netflix", "twitch"]),
+        ("Office & Notes", &["word", "excel", "powerpoint", "onenote", "notion", "obsidian", "notepad", "typora", "pdf", "acrobat", "libreoffice", "wps", "todo", "calendar", "calculator", "calc", "sticky", "wordpad"]),
+        ("Games", &["steam", "epic", "xbox", "battle.net", "riot", "ubisoft", "origin", "gog", "minecraft", "genshin", "honkai", "valorant", "league", "game"]),
+        ("System & Utilities", &["settings", "control panel", "task manager", "explorer", "registry", "device", "disk", "resource", "services", "event viewer", "snip", "defender", "security", "store", "backup", "zip", "7-zip", "winrar", "everything", "powertoys", "nvidia", "amd", "intel"]),
+    ];
+
+    let mut buckets: Vec<(&'static str, Vec<AppItem>)> = CATEGORIES
+        .iter()
+        .map(|(name, _)| (*name, Vec::new()))
+        .collect();
+    let mut other: Vec<AppItem> = Vec::new();
+
+    for app in apps {
+        let hay = format!("{} {}", app.name.to_lowercase(), app.target.display_summary().to_lowercase());
+        let mut matched = false;
+        for (idx, (_, keywords)) in CATEGORIES.iter().enumerate() {
+            if keywords.iter().any(|kw| hay.contains(kw)) {
+                buckets[idx].1.push(app.clone());
+                matched = true;
+                break;
+            }
+        }
+        if !matched {
+            other.push(app);
+        }
+    }
+
+    let mut folders = Vec::new();
+    for (cat_name, mut items) in buckets {
+        if items.is_empty() {
+            continue;
+        }
+        items.sort_by_key(|a| a.name.to_lowercase());
+        let size = if items.len() >= 7 {
+            FolderSize::Wide
+        } else {
+            FolderSize::Medium
+        };
+        folders.push(FolderItem {
+            id: make_id("folder", &format!("smart-{cat_name}")),
+            name: cat_name.to_string(),
+            size,
+            items,
+        });
+    }
+
+    if !other.is_empty() {
+        other.sort_by_key(|a| a.name.to_lowercase());
+        for (chunk_idx, chunk) in other.chunks(12).enumerate() {
+            let name = if chunk_idx == 0 {
+                "Apps".to_string()
+            } else {
+                format!("More Apps {}", chunk_idx + 1)
+            };
+            let size = if chunk.len() >= 9 {
+                FolderSize::Large
+            } else if chunk.len() >= 7 {
+                FolderSize::Wide
+            } else {
+                FolderSize::Medium
+            };
+            folders.push(FolderItem {
+                id: make_id("folder", &format!("smart-other-{chunk_idx}")),
+                name,
+                size,
+                items: chunk.to_vec(),
+            });
+        }
+    }
+
+    folders
+}
+
+/// Reorganize all apps currently on pages into smart multi-folder Bento cards (preserving Dock).
+pub fn regroup_board_into_folders(board: &mut Board) {
+    let mut all_apps = Vec::new();
+    let mut seen = HashSet::new();
+    for a in &board.dock {
+        seen.insert(a.dedup_key());
+    }
+    for p in board.pages.drain(..) {
+        for s in p.slots {
+            match s {
+                Slot::App(a) => {
+                    if seen.insert(a.dedup_key()) {
+                        all_apps.push(a);
+                    }
+                }
+                Slot::Folder(f) => {
+                    for a in f.items {
+                        if seen.insert(a.dedup_key()) {
+                            all_apps.push(a);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let folders = smart_group_apps(all_apps);
+    board.pages.push(Page::new("page-1"));
+    for folder in folders {
+        let idx = board.pages.last().unwrap().slots.len();
+        let last_p = board.pages.len() - 1;
+        push_slot_with_overflow(board, last_p, idx, Slot::Folder(folder));
+    }
+    prune_empty_pages(board);
+}
+
+/// Populate a fresh board with discovered apps: up to 6 everyday apps go into Dock,
+/// and the rest are grouped into multi-folder Bento cards so Page 1 fits far more apps.
 pub fn populate_initial_board(board: &mut Board, discovered: Vec<AppItem>) {
     let has_any = !board.dock.is_empty() || board.pages.iter().any(|p| !p.slots.is_empty());
     if has_any || discovered.is_empty() {
@@ -436,19 +626,17 @@ pub fn populate_initial_board(board: &mut Board, discovered: Vec<AppItem>) {
             rest.push(app);
         }
     }
-    rest.sort_by_key(|a| a.name.to_lowercase());
 
-    let cap = board.settings.capacity();
     board.pages.clear();
+    board.pages.push(Page::new("page-1"));
     if rest.is_empty() {
-        board.pages.push(Page::new("page-1"));
         return;
     }
-    for (pi, chunk) in rest.chunks(cap).enumerate() {
-        let mut page = Page::new(format!("page-{}", pi + 1));
-        for app in chunk {
-            page.slots.push(Slot::App(app.clone()));
-        }
-        board.pages.push(page);
+    let folders = smart_group_apps(rest);
+    for folder in folders {
+        let last_p = board.pages.len() - 1;
+        let idx = board.pages[last_p].slots.len();
+        push_slot_with_overflow(board, last_p, idx, Slot::Folder(folder));
     }
+    prune_empty_pages(board);
 }

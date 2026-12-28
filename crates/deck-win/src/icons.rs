@@ -6,12 +6,15 @@ use smooth_shapes::color::Color;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::Arc;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
 pub const WM_ICON_READY: u32 = WM_APP + 20;
+const ICON_SIZE_PX: u32 = 160;
 
 struct IconReq {
     cache_key: String,
@@ -27,8 +30,11 @@ struct IconResp {
 
 pub struct IconStore {
     cache: HashMap<String, Rc<Bitmap>>,
+    versions: HashMap<String, u64>,
+    next_ver: u64,
     pending: HashSet<String>,
     missing: HashSet<String>,
+    wake_posted: Arc<AtomicBool>,
     tx: Sender<IconReq>,
     rx: Receiver<IconResp>,
 }
@@ -37,6 +43,8 @@ impl IconStore {
     pub fn new(host_hwnd: isize) -> Self {
         let (req_tx, req_rx) = channel::<IconReq>();
         let (res_tx, res_rx) = channel::<IconResp>();
+        let wake_posted = Arc::new(AtomicBool::new(false));
+        let wake_worker = wake_posted.clone();
         let dir = icons_dir();
         let _ = std::fs::create_dir_all(&dir);
 
@@ -46,9 +54,9 @@ impl IconStore {
                 let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
                 while let Ok(req) = req_rx.recv() {
                     let pixels = if req.custom_icon.is_none() && req.disk_path.is_file() {
-                        load_image_wic(&req.disk_path.to_string_lossy(), 128)
+                        load_image_wic(&req.disk_path.to_string_lossy(), ICON_SIZE_PX)
                     } else {
-                        let got = extract_app_icon(&req.target, req.custom_icon.as_deref(), 128);
+                        let got = extract_app_icon(&req.target, req.custom_icon.as_deref(), ICON_SIZE_PX);
                         if req.custom_icon.is_none() {
                             if let Some(ref p) = got {
                                 save_png_wic(&req.disk_path, p);
@@ -60,7 +68,10 @@ impl IconStore {
                         cache_key: req.cache_key,
                         pixels,
                     });
-                    let _ = PostMessageW(Some(hwnd(host_hwnd)), WM_ICON_READY, WPARAM(0), LPARAM(0));
+                    // Coalesce bursts of finished icons into a single UI wake message.
+                    if !wake_worker.swap(true, Ordering::AcqRel) {
+                        let _ = PostMessageW(Some(hwnd(host_hwnd)), WM_ICON_READY, WPARAM(0), LPARAM(0));
+                    }
                 }
                 CoUninitialize();
             })
@@ -68,8 +79,11 @@ impl IconStore {
 
         Self {
             cache: HashMap::new(),
+            versions: HashMap::new(),
+            next_ver: 1,
             pending: HashSet::new(),
             missing: HashSet::new(),
+            wake_posted,
             tx: req_tx,
             rx: res_rx,
         }
@@ -80,6 +94,14 @@ impl IconStore {
         self.cache.remove(&key);
         self.pending.remove(&key);
         self.missing.remove(&key);
+        self.next_ver += 1;
+        self.versions.insert(key, self.next_ver);
+    }
+
+    /// Monotonic version number for dirty-checking per-tile icon repaints.
+    pub fn icon_version(&self, item: &AppItem) -> u64 {
+        let key = item_cache_key(item);
+        self.versions.get(&key).copied().unwrap_or(0)
     }
 
     /// Returns cached bitmap if ready, otherwise enqueues background extraction.
@@ -105,13 +127,16 @@ impl IconStore {
 
     /// Drain newly loaded icons. Returns true if any new icon became available.
     pub fn poll(&mut self) -> bool {
+        self.wake_posted.store(false, Ordering::Release);
         let mut changed = false;
         while let Ok(resp) = self.rx.try_recv() {
             self.pending.remove(&resp.cache_key);
             if let Some(px) = resp.pixels {
                 if px.w > 0 && px.h > 0 && px.bgra.len() == (px.w * px.h * 4) as usize {
                     self.cache
-                        .insert(resp.cache_key, Bitmap::new(px.w, px.h, px.bgra));
+                        .insert(resp.cache_key.clone(), Bitmap::new(px.w, px.h, px.bgra));
+                    self.next_ver += 1;
+                    self.versions.insert(resp.cache_key, self.next_ver);
                     changed = true;
                     continue;
                 }

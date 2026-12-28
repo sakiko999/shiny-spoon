@@ -18,3 +18,6 @@ smooth-shapes.workspace = true
 windows.workspace = true
 windows-core.workspace = true
 windows-numerics.workspace = true
+
+[build-dependencies]
+winresource = "0.1"

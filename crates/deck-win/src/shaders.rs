@@ -1,6 +1,7 @@
 //! Built-in HLSL shaders for SmoothDeck's fullscreen background engine.
 //! All pixel shaders receive the shared `FrameCB` constant buffer at register(b0):
 //!   float iTime; float iPage; float2 iResolution; float2 iMouse; float2 iPad;
+//! Note: Built-in presets intentionally keep the background stationary across page flips (`iPage` ignored).
 
 pub const FULLSCREEN_VS: &str = r#"
 struct VSOut {
@@ -58,15 +59,13 @@ float fbm(float2 p) {
 float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_Target {
     float aspect = iResolution.x / max(iResolution.y, 1.0);
     float2 p = (uv - 0.5) * float2(aspect, 1.0);
-    float2 par = (iMouse - 0.5) * 0.14 + float2(iPage * 0.18, 0.0);
+    float2 par = (iMouse - 0.5) * 0.14;
     p += par * 0.35;
 
     float t = iTime * 0.22;
-    // Deep twilight sky gradient
     float3 col = lerp(float3(0.025, 0.032, 0.085), float3(0.06, 0.035, 0.14), smoothstep(0.55, -0.5, p.y));
     col += float3(0.02, 0.08, 0.12) * smoothstep(-0.2, 0.6, p.y) * 0.5;
 
-    // Three layered flowing aurora ribbons
     float3 c1 = float3(0.10, 0.96, 0.72);
     float3 c2 = float3(0.28, 0.56, 1.00);
     float3 c3 = float3(0.76, 0.28, 0.98);
@@ -83,13 +82,11 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_Target {
     float d3 = abs(p.y + 0.20 + w3);
     float band3 = exp(-d3 * 9.0) * (0.45 + 0.55 * noise(float2(p.x * 5.0 + t * 1.5, p.y * 2.0)));
 
-    // Curtain rays upward
     float ray1 = smoothstep(0.0, 0.35, -p.y - w1 + 0.32) * exp(-max(0.0, -p.y - w1 - 0.02) * 3.2);
     col += c1 * (band1 * 0.95 + ray1 * 0.18);
     col += c2 * (band2 * 0.85);
     col += c3 * (band3 * 0.62);
 
-    // Subtle twinkling stars
     float2 sg = floor((uv + par * 0.08) * float2(120.0, 68.0));
     float sr = hash21(sg);
     if (sr > 0.986) {
@@ -99,11 +96,9 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_Target {
         col += float3(0.85, 0.92, 1.0) * star * 0.65;
     }
 
-    // Soft cursor glow
     float cg = exp(-length(uv - iMouse) * 3.6) * 0.10;
     col += float3(0.35, 0.78, 1.0) * cg;
 
-    // Gentle vignette
     float vig = 1.0 - smoothstep(0.45, 1.25, length((uv - 0.5) * float2(1.35, 1.2)));
     col *= 0.82 + 0.25 * vig;
     return float4(saturate(col), 1.0);
@@ -136,11 +131,12 @@ float noise(float2 p) {
     );
 }
 
+// 4-octave FBM: visually silky while cutting per-pixel shader cost significantly.
 float fbm(float2 p) {
     float v = 0.0;
     float a = 0.52;
     float2x2 rot = float2x2(0.82, 0.57, -0.57, 0.82);
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < 4; i++) {
         v += a * noise(p);
         p = mul(rot, p) * 2.02;
         a *= 0.5;
@@ -151,7 +147,7 @@ float fbm(float2 p) {
 float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_Target {
     float aspect = iResolution.x / max(iResolution.y, 1.0);
     float2 p = (uv - 0.5) * float2(aspect, 1.0) * 1.9;
-    float2 par = (iMouse - 0.5) * 0.45 + float2(iPage * 0.35, 0.0);
+    float2 par = (iMouse - 0.5) * 0.45;
     p += par * 0.3;
 
     float t = iTime * 0.14;
@@ -171,7 +167,6 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_Target {
     col = lerp(col, float3(1.00, 0.48, 0.42), saturate(f * f * 1.4 - 0.25));
     col = lerp(col, float3(0.24, 0.92, 0.88), smoothstep(0.55, 0.92, r.y) * 0.55);
 
-    // Subtle sheen contour
     float ridge = smoothstep(0.45, 0.55, abs(frac(f * 3.0) - 0.5));
     col += float3(0.95, 0.85, 1.0) * (1.0 - ridge) * 0.06;
 
@@ -194,15 +189,13 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_Target {
     float aspect = iResolution.x / max(iResolution.y, 1.0);
     float2 p = float2((uv.x - 0.5) * aspect, 0.5 - uv.y);
     float2 tilt = (iMouse - 0.5) * 0.12;
-    p.x -= tilt.x * 0.5 + iPage * 0.12;
+    p.x -= tilt.x * 0.5;
     p.y -= tilt.y * 0.35;
 
     float horizon = 0.04;
-    // Sky gradient
     float3 sky = lerp(float3(0.22, 0.04, 0.34), float3(0.02, 0.02, 0.09), saturate((p.y - horizon) * 2.2));
     float3 col = sky;
 
-    // Retro glowing sun
     float2 sunPos = float2(0.0, horizon + 0.18);
     float sd = length(p - sunPos);
     float sunDisc = smoothstep(0.205, 0.195, sd);
@@ -211,14 +204,12 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_Target {
     col += sunCol * sunDisc * saturate(stripes);
     col += float3(1.0, 0.26, 0.62) * exp(-sd * 4.2) * 0.52;
 
-    // Horizon bloom line
     col += float3(0.28, 0.92, 1.0) * exp(-abs(p.y - horizon) * 36.0) * 0.85;
 
-    // Infinite 3D perspective neon floor
     if (p.y < horizon) {
         float depth = max(horizon - p.y, 0.002);
         float z = 0.38 / depth + iTime * 0.9;
-        float x = p.x / depth * 0.38 + iPage * 0.5;
+        float x = p.x / depth * 0.38;
         float2 g = abs(frac(float2(x, z) - 0.5) - 0.5) / max(fwidth(float2(x, z)), 0.002);
         float lineMask = 1.0 - saturate(min(g.x, g.y));
         float distFade = exp(-depth * 0.6) * saturate(depth * 14.0);
@@ -227,7 +218,6 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_Target {
         col = floorCol + neon * lineMask * distFade * 1.15;
     }
 
-    // Subtle scanlines
     col *= 0.96 + 0.04 * sin(uv.y * iResolution.y * 1.5);
     return float4(saturate(col), 1.0);
 }
@@ -259,7 +249,7 @@ float sdTorus(float3 p, float2 t) {
 
 float map(float3 p, out float mat) {
     float3 q = p;
-    q.xz = mul(rot(iTime * 0.45 + iPage * 0.8), q.xz);
+    q.xz = mul(rot(iTime * 0.45), q.xz);
     q.yz = mul(rot(iTime * 0.28 + (iMouse.y - 0.5) * 1.1), q.yz);
     q.xy = mul(rot((iMouse.x - 0.5) * 1.2), q.xy);
     float dCrystal = sdOctahedron(q, 1.15);
@@ -282,7 +272,7 @@ float map(float3 p, out float mat) {
 }
 
 float3 calcNormal(float3 p) {
-    float2 e = float2(0.002, 0.0);
+    float2 e = float2(0.0025, 0.0);
     float m;
     return normalize(float3(
         map(p + e.xyy, m) - map(p - e.xyy, m),
@@ -298,48 +288,54 @@ float4 main(float4 pos : SV_POSITION, float2 uv : TEXCOORD0) : SV_Target {
     float3 ro = float3(0.0, 0.0, 4.7);
     float3 rd = normalize(float3(p, -1.75));
 
-    // Deep cosmic backdrop
     float3 bg = lerp(float3(0.02, 0.03, 0.09), float3(0.09, 0.03, 0.16), saturate(0.5 + p.y * 0.45));
     bg += float3(0.18, 0.42, 0.95) * exp(-length(p) * 1.9) * 0.32;
     float3 col = bg;
 
-    float t = 0.0;
-    float glow = 0.0;
-    float mat = 0.0;
-    bool hit = false;
-    for (int i = 0; i < 64; i++) {
-        float3 cur = ro + rd * t;
-        float d = map(cur, mat);
-        glow += 0.014 / (0.04 + abs(d));
-        if (d < 0.0025) {
-            hit = true;
-            break;
+    // Analytic bounding-sphere early exit skips raymarch loop for outer background pixels.
+    float b = dot(ro, rd);
+    float c = dot(ro, ro) - 2.65 * 2.65;
+    float disc = b * b - c;
+    if (disc >= 0.0) {
+        float t = max(0.0, -b - sqrt(disc));
+        float tEnd = -b + sqrt(disc);
+        float glow = 0.0;
+        float mat = 0.0;
+        bool hit = false;
+        for (int i = 0; i < 42; i++) {
+            float3 cur = ro + rd * t;
+            float d = map(cur, mat);
+            glow += 0.015 / (0.045 + abs(d));
+            if (d < 0.003) {
+                hit = true;
+                break;
+            }
+            t += d;
+            if (t > tEnd) break;
         }
-        t += d;
-        if (t > 12.0) break;
+
+        if (hit) {
+            float3 hp = ro + rd * t;
+            float3 n = calcNormal(hp);
+            float3 l1 = normalize(float3(0.8, 0.9, 0.7));
+            float3 l2 = normalize(float3(-0.9, -0.3, 0.5));
+            float diff1 = saturate(dot(n, l1));
+            float diff2 = saturate(dot(n, l2));
+            float fres = pow(1.0 - saturate(dot(n, -rd)), 3.2);
+            float3 spec = pow(saturate(dot(reflect(-l1, n), -rd)), 36.0) * float3(1.0, 0.95, 1.0);
+
+            if (mat < 0.5) {
+                float3 irid = 0.5 + 0.5 * cos(float3(0.0, 2.0, 4.0) + fres * 4.5 + iTime * 0.6 + hp.y);
+                col = bg * 0.35 + float3(0.12, 0.25, 0.58) * diff1 + float3(0.68, 0.22, 0.92) * diff2 + irid * fres * 1.15 + spec;
+            } else if (mat < 1.5) {
+                col = float3(0.24, 0.92, 1.0) * (0.45 + 0.65 * fres) + spec * 0.5;
+            } else {
+                col = float3(0.95, 0.32, 0.85) * (0.45 + 0.65 * fres) + spec * 0.5;
+            }
+        }
+        col += float3(0.25, 0.68, 1.0) * min(glow * 0.08, 0.45);
     }
 
-    if (hit) {
-        float3 hp = ro + rd * t;
-        float3 n = calcNormal(hp);
-        float3 l1 = normalize(float3(0.8, 0.9, 0.7));
-        float3 l2 = normalize(float3(-0.9, -0.3, 0.5));
-        float diff1 = saturate(dot(n, l1));
-        float diff2 = saturate(dot(n, l2));
-        float fres = pow(1.0 - saturate(dot(n, -rd)), 3.2);
-        float3 spec = pow(saturate(dot(reflect(-l1, n), -rd)), 36.0) * float3(1.0, 0.95, 1.0);
-
-        if (mat < 0.5) {
-            float3 irid = 0.5 + 0.5 * cos(float3(0.0, 2.0, 4.0) + fres * 4.5 + iTime * 0.6 + hp.y);
-            col = bg * 0.35 + float3(0.12, 0.25, 0.58) * diff1 + float3(0.68, 0.22, 0.92) * diff2 + irid * fres * 1.15 + spec;
-        } else if (mat < 1.5) {
-            col = float3(0.24, 0.92, 1.0) * (0.45 + 0.65 * fres) + spec * 0.5;
-        } else {
-            col = float3(0.95, 0.32, 0.85) * (0.45 + 0.65 * fres) + spec * 0.5;
-        }
-    }
-
-    col += float3(0.25, 0.68, 1.0) * min(glow * 0.08, 0.45);
     return float4(saturate(col), 1.0);
 }
 "#;
@@ -389,7 +385,6 @@ float4 main(PSIn i) : SV_Target {
     float3 n = normalize(i.worldNrm);
     float3 v = normalize(uEyeTime.xyz - i.worldPos);
 
-    // Three-point studio Blinn-Phong lighting
     float3 lKey = normalize(float3(2.2, 2.8, 2.4));
     float3 lFill = normalize(float3(-2.6, 0.6, 1.2));
     float3 lRim = normalize(float3(0.0, 1.4, -2.8));
