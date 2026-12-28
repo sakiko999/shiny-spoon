@@ -1,0 +1,20 @@
+[package]
+name = "deck-win"
+description = "Windows 11 fullscreen iPhone-style app entry manager powered by fursonek/smooth"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "smoothdeck"
+path = "src/main.rs"
+
+[dependencies]
+deck-core = { path = "../deck-core" }
+smooth-compose.workspace = true
+smooth-motion.workspace = true
+smooth-shapes.workspace = true
+windows.workspace = true
+windows-core.workspace = true
+windows-numerics.workspace = true

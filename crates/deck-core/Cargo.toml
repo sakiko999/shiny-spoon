@@ -1,0 +1,13 @@
+[package]
+name = "deck-core"
+description = "Pure Rust data model, layout, drag/folder editing, search, OBJ parser, and persistence for SmoothDeck"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+smooth-shapes.workspace = true
+smooth-motion.workspace = true
+serde.workspace = true
+serde_json.workspace = true
