@@ -1677,6 +1677,23 @@
     "evidence": "新高度和内容长度会修正滚动并在接收下一次输入前重绘。控件、滑块及光标共享裁切边界。测试扫描 266 个控件位置与 261 个指针高度，覆盖内容缩短和正常滚动。Wine 57 项 Windows 单测及 Clippy 通过，待 Win11 视觉验收。"
   },
   {
+    "id": "AGENT-012",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "done",
+    "risk": "L1",
+    "scope": [
+      "scripts/queue_tasks.py",
+      "scripts/test_queue.py",
+      "docs/MAINTENANCE.md"
+    ],
+    "depends": [
+      "AGENT-009"
+    ],
+    "accept": "在清单进入大量待验收项时，生成只读分组审核计划，列出验收标准、风险、证据与依赖。首组严格等于 reviewable，后续组仅为假设前组已验收的次序，不能跳过 ready、blocked 或里程碑门槛。",
+    "evidence": "本地 Python 与 Wine 内 Windows Python 均通过 26 项测试。当前清单共 8 批，首批 26 项与 report 一致，后续仅模拟前组通过。覆盖受阻依赖、跨阶段、优先级和清单只读。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

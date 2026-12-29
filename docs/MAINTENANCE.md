@@ -20,6 +20,8 @@ ready → review → done。blocked 和 review 必须包含 evidence。依赖有
 
 若 next 为空，先查 reviewable 和 blocked。若尚缺 Windows 11 证据，沿[验收手册](../tests/windows/README.md)保存结果。通过交叉编译与在 Wine 下执行单元测试只能提供部分证据。审核前保留对应的 review 状态。
 
+待验收项较多时，用 `python scripts/queue_tasks.py review-plan` 分批查看风险、范围、前置任务、验收条件和已有证据。首批与 report 的 `reviewable` 一致。后续批次假设前面每批全部获准，适合安排复查顺序。用 `review-plan --json` 可取得当前阶段 `stage`、按顺序排列的 `groups` 和即使复核完仍有依赖未满足的 `waiting`。所有批次都限于当前阶段的 review 项，命令不会修改清单或批准任何任务。部分通过或发现问题时，根据实际清单重新生成计划。
+
 ## 候选文件的写入与恢复
 
 `install` 检查清单中的唯一目标、当前分配、UTF-8、长度和目录，使用独占创建写入新测试。已有文件、重定向目录、失效 ID 或重叠的新测试分配会被拒绝。清单使用同目录临时文件替换，替换前核对原始内容。写入失败时，仅在确认候选仍属于本次操作且内容没有被别人改过时清理它。

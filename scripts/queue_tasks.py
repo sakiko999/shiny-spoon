@@ -128,6 +128,46 @@ def show_report(tasks, as_json):
         print(key, "waiting for", ", ".join(missing))
 
 
+def review_plan(tasks):
+    """Simulate accepting complete review batches within the current stage only."""
+    stage = active_stage(tasks)
+    done = {t["id"] for t in tasks if t["status"] == "done"}
+    remaining = sorted((t for t in tasks if t["milestone"] == stage and t["status"] == "review"),
+                       key=lambda t: t["priority"])
+    groups = []
+    while remaining:
+        group = [t for t in remaining if set(t["depends"]) <= done]
+        if not group:
+            break
+        groups.append(group)
+        done.update(t["id"] for t in group)
+        remaining = [t for t in remaining if t["id"] not in done]
+    waiting = {t["id"]: [dep for dep in t["depends"] if dep not in done] for t in remaining}
+    return {"stage": stage, "groups": groups, "waiting": waiting}
+
+
+def show_review_plan(tasks, as_json):
+    plan = review_plan(tasks)
+    if as_json:
+        print(json.dumps(plan, ensure_ascii=True, indent=2))
+        return
+    if not plan["stage"]:
+        print("All milestones complete.")
+        return
+    print("Milestone", plan["stage"], "| review groups", len(plan["groups"]))
+    if plan["groups"]:
+        print("Only group 1 is currently reviewable. Later groups assume earlier approvals.")
+    for index, group in enumerate(plan["groups"], 1):
+        print("\nGroup", index, "|", len(group), "tasks")
+        for task in group:
+            print(task["id"], task["risk"], "| depends on", ", ".join(task["depends"]) or "-")
+            print("  Scope    ", ", ".join(task["scope"]))
+            print("  Accept   ", task["accept"])
+            print("  Evidence ", task["evidence"])
+    for key, missing in plan["waiting"].items():
+        print(key, "still waiting for", ", ".join(missing))
+
+
 def install(task, data):
     if not allowed(task) or not 0 < len(data) <= 24000 or b"#[test]" not in data:
         raise ValueError("invalid test proposal")
@@ -200,6 +240,10 @@ def main(args):
         if rest not in ([], ["--json"]):
             raise ValueError("expected report [--json]")
         show_report(tasks, bool(rest))
+    elif command == "review-plan":
+        if rest not in ([], ["--json"]):
+            raise ValueError("expected review-plan [--json]")
+        show_review_plan(tasks, bool(rest))
     elif command == "list":
         for t in tasks:
             print(t["milestone"], t["id"], t["status"], t["risk"], t["accept"])

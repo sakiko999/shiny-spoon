@@ -192,3 +192,59 @@ class QueueTests(unittest.TestCase):
                 main(["install", self.a["id"], str(proposal)])
             self.assertEqual(target.read_bytes(), b"user changes")
             self.assertEqual(QUEUE.read_bytes(), original)
+
+    def test_review_plan_simulates_only_prior_review_groups_and_preserves_priority(self):
+        from queue_tasks import review_plan
+        from copy import deepcopy
+        tasks = []
+
+        def add(key, status, dependencies=(), priority=1, milestone="M0"):
+            tasks.append(dict(self.a, id=f"R-{key:03d}", risk="L2", status=status,
+                              evidence="checked", depends=[f"R-{d:03d}" for d in dependencies],
+                              priority=priority, milestone=milestone))
+
+        add(1, "done")
+        add(2, "review", [1], priority=2)
+        add(3, "review")
+        add(4, "review", [2, 3], priority=0)
+        add(5, "review", [4])
+        add(6, "ready")
+        add(7, "review", [1, 6])
+        add(8, "blocked")
+        add(9, "review", [8, 3])
+        add(10, "review", [7, 5])
+        add(11, "review", [5], milestone="0.4")
+        validate(tasks)
+        original = deepcopy(tasks)
+        plan = review_plan(tasks)
+        self.assertEqual(plan["stage"], "M0")
+        self.assertEqual([[item["id"] for item in group] for group in plan["groups"]],
+                         [["R-003", "R-002"], ["R-004"], ["R-005"]])
+        self.assertEqual(plan["waiting"], {"R-007": ["R-006"], "R-009": ["R-008"],
+                                          "R-010": ["R-007"]})
+        self.assertEqual(tasks, original)
+        self.assertEqual(pick(tasks)["id"], "R-006")
+        self.assertEqual(review_plan(tasks[:1]), {"stage": None, "groups": [], "waiting": {}})
+        self.assertFalse(review_plan([tasks[5]])["groups"])
+
+    def test_review_plan_cli_matches_actual_candidates_without_editing_the_checkout(self):
+        from queue_tasks import review_plan
+        import subprocess
+        import sys
+
+        original = QUEUE.read_bytes()
+        output = subprocess.check_output([sys.executable, "scripts/queue_tasks.py", "review-plan", "--json"])
+        plan = json.loads(output)
+        self.assertEqual(plan, review_plan(self.tasks))
+        current = queue_report(self.tasks)
+        first = plan["groups"][0] if plan["groups"] else []
+        self.assertEqual([t["id"] for t in first], current["reviewable"])
+        seen = {t["id"] for t in self.tasks if t["status"] == "done"}
+        for group in plan["groups"]:
+            for t in group:
+                self.assertLessEqual(set(t["depends"]), seen)
+                self.assertEqual(t["status"], "review")
+                self.assertEqual(t["milestone"], current["stage"])
+                self.assertTrue(t["evidence"] and t["accept"] and t["risk"] and t["scope"])
+            seen.update(t["id"] for t in group)
+        self.assertEqual(QUEUE.read_bytes(), original)
