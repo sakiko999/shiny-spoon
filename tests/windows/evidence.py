@@ -161,7 +161,10 @@ def review(path, name, digest):
 
 
 def audit(exe, root, suite="recovery"):
-    digest = fingerprint(exe)
+    return audit_records(fingerprint(exe), root, suite)
+
+
+def audit_records(digest, root, suite):
     cases = {name: review(root / name / "observations.jsonl", name, digest) for name in SUITES[suite]}
     runs = {(case["build"], case.pop("run")) for case in cases.values() if case["ok"]}
     if len(runs) > 1:

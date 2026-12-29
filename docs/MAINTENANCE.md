@@ -35,3 +35,7 @@ ready → review → done。blocked 和 review 必须包含 evidence。依赖有
 5. 两个开关改为 false 并取消在途运行即可停机。撤销令牌、关闭未合并 PR，已合并问题使用 revert PR 一并恢复清单。模型不可用时手工执行 next，保留原有 CI。
 
 计划执行依赖 GitHub 默认分支及服务可用性。此设计不向外部模型发送 Issue、PR 评论或用户配置。开启模型会允许其读取仓库源码，启用前确认代码共享范围。自动合并、真实桌面故障注入、自动发版均不属于此调度器。
+
+## 桌面证据交接
+
+收到一次候选构建的虚拟机记录后，先用 `python scripts/review_evidence.py <exe> <目录>` 离线复核。独立输出目录的参数见[整组记录](../tests/windows/README.md#同一程序的整组记录)。保留返回码和脱敏 JSON，结合 `python scripts/queue_tasks.py report --json` 查找可以交给维护者验收的任务。缺少哪组证据就单独补测该组，换过 EXE 则重新采集与该程序对应的记录。脚本不会修改任务状态。手工操作、电源和 GPU 测试、跨机器迁移以及真实桌面可用性仍由维护者结合记录逐项判断。

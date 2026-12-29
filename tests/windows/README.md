@@ -142,3 +142,19 @@ python tests/windows/evidence.py target/release/smoothdeck.exe C:\VMLogs\display
 1. 固定两个条目，打开 A 的编辑器。从任务栏交换顺序或取消固定 A 后，分别尝试保存和删除。必须提示重新打开，B 的名称、图标和固定状态不受影响。未移动时输入空名称，提示后仍能补填，按 Esc 放弃草稿。
 2. 搜索相同名称，选中其中一项。在任务栏更改固定顺序，确认高亮跟随相同启动目标。若取消固定后该目标再无其他来源，焦点应清除，回车不启动其他应用。用方向键重新选中，确认回车只启动这次选择的目标。
 3. 保留查询并打开设置、编辑、背景面板。Backspace、左右键、F2 不应影响底层搜索或页面。Esc 只关闭当前面板。按下删除控件移到相邻项再松开，或在按下期间按 Esc、切屏、锁屏，均不执行删除。重扫应用目录后检查没有保留旧索引对应的待处理点击。
+
+## 同一程序的整组记录
+
+在仓库根目录用 Python 3.11+ 复核四组日志与默认五轮性能记录。命令不调用待测程序，不创建测试目录，也不重放桌面动作。可以直接传入各测试输出的原目录，无需移动配置、图标或崩溃日志。
+
+```powershell
+python scripts/review_evidence.py target/release/smoothdeck.exe C:\VMLogs\recovery-run `
+  --session C:\VMLogs\session-run --display C:\VMLogs\display-run `
+  --shortcut C:\VMLogs\shortcut-run --samples C:\VMLogs\benchmark\samples.json
+```
+
+也可以将每个用例的 `observations.jsonl` 按名称放入同一个目录下的 `trial`、`quit`、`restore`、`early-crash`、`stable-crash`、`tree`、`session`、`display`、`shortcut` 和 `conflict` 子目录，另将 `samples.json` 放在该目录顶层。此时只需给出 EXE 和目录两个参数。
+
+返回 1 时查看 `incomplete` 和各用例的原因。只缺其中一项也会列出其他项目的复核结果。返回 0 代表十个用例和默认性能记录都与同一 EXE 对应，且记录通过一致性检查。各组可分开采集。同一组混用运行标识或系统构建会失败。跨组不同的 Windows 版本会在 `windowsBuilds` 中列出，`sameWindowsBuild` 为假，不能当作单一系统的完整验证。
+
+仍需检查记录来源、任务栏自动隐藏和图标初始状态的组合、截图与键鼠表现、电源和 GPU、布局与素材迁移。程序摘要用于匹配文件，不能鉴定记录真实性。不要上传原始配置目录。

@@ -1603,6 +1603,27 @@
     "evidence": "固定项和目录变化后按启动目标重选，失去原目标时移除焦点并停止回车，刷新时取消旧按压。Wine 53 项 Windows 单测与 GNU Clippy 通过，新测试覆盖同名同 ID 且参数区分大小写、跨来源移动、目标丢失和空结果。待 Windows 11 界面复核。"
   },
   {
+    "id": "EVIDENCE-003",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "scripts/review_evidence.py",
+      "scripts/test_review_evidence.py",
+      "scripts/check_benchmark.py",
+      "tests/windows/evidence.py",
+      "tests/windows/README.md",
+      "docs/MAINTENANCE.md"
+    ],
+    "depends": [
+      "EVIDENCE-002",
+      "PERF-004"
+    ],
+    "accept": "一个只读入口复核同一程序的恢复、会话、快捷键、混合 DPI 和性能记录。缺失、混用构建、预热样本和中途失败不能算通过，原始路径、运行标识和应用数据不得进入报告。允许独立目录，明确仍需人工核验的范围。",
+    "evidence": "四组集成测试覆盖十个用例与默认性能记录、独立目录、换包、截断、缺失、预热和不同系统版本。Linux 和 Wine 中均通过 24 项工程脚本测试。无真实数据时实测返回 1，列出五组缺口，不改状态。待真实 Windows 记录。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

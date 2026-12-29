@@ -106,6 +106,7 @@ def read_samples(exe, source):
     )
     default = (report["rounds"], report["idleSeconds"], report["pairs"]) == (5, 60, 20)
     return (dict(sha256=digest, summary=summary, defaultProtocol=default,
+                 build=int(report["windowsBuild"].split(".")[2]),
                  idleHandleDeltas=[r["idleHandleDelta"] for r in runs]),
             {key: report[key] for key in CONTROLS})
 
