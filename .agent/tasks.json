@@ -588,6 +588,22 @@
     "evidence": "新菜单支持滚轮、方向键、首尾键、回车和分页按钮，独立处理按下和松手。Wine 下 35 项 Windows 测试和全目标 Clippy 通过，含失去捕获、翻页后松手、右中键和空白区。待 Windows 11 图形验收。"
   },
   {
+    "id": "CATALOG-001",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-core/src/layout.rs",
+      "crates/deck-core/tests/catalog_pages.rs"
+    ],
+    "depends": [
+      "QA-001"
+    ],
+    "accept": "小屏和大字号下组织工具与应用目录均完整可见。支持长目录、空目录和短尾页，逐页覆盖每个真实索引，不让翻页器与项目或标题重叠。",
+    "evidence": "复现抽屉高 240 DIP、原第一行底边 283 DIP。工具和列表按逻辑行分页，360 组尺寸、字号、占位与目录长度（含空和 301 项）均验证无漏项或越界。Windows GNU Clippy 通过。"
+  },
+  {
     "id": "LAYOUT-001",
     "milestone": "0.4",
     "priority": 0,

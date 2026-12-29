@@ -265,6 +265,45 @@ impl ContextList {
     }
 }
 
+/// Coordinates local to the Add & Organize drawer. The first two logical
+/// rows are tool pairs, so even a two-row viewport can page to every app.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CatalogPage {
+    pub page: ItemPage,
+    pub footer: Rect,
+    first_row: Rect,
+}
+
+impl CatalogPage {
+    fn row(&self, index: usize) -> Option<Rect> {
+        if !self.page.items.contains(&index) {
+            return None;
+        }
+        let offset = index - self.page.items.start;
+        Some(
+            self.first_row
+                .offset(0., offset as f32 * (self.first_row.h + 4.)),
+        )
+    }
+
+    pub fn tools(&self) -> Option<[Rect; 4]> {
+        let top = self.row(0)?;
+        let bottom = self.row(1)?;
+        let width = (top.w - 8.) * 0.5;
+        let left = |row: Rect| rect(row.x, row.y, width, row.h);
+        let right = |row: Rect| left(row).offset(width + 8., 0.);
+        Some([left(top), right(top), left(bottom), right(bottom)])
+    }
+
+    pub fn apps(&self) -> std::ops::Range<usize> {
+        self.page.items.start.saturating_sub(2)..self.page.items.end.saturating_sub(2)
+    }
+
+    pub fn app_row(&self, index: usize) -> Option<Rect> {
+        self.row(index.checked_add(2)?)
+    }
+}
+
 struct SearchGrid {
     cols: usize,
     capacity: usize,
@@ -567,6 +606,22 @@ impl ScreenLayout {
                 .clamp(42.0, 62.0),
             wrap_grid_presets: t.text_scale >= 1.6,
             menu_row_h: (t.menu_text_size * 1.65 + 10.0).ceil().clamp(32.0, 54.0),
+        }
+    }
+
+    pub fn catalog_page(&self, len: usize, requested: usize) -> CatalogPage {
+        let metrics = self.drawer_metrics();
+        let area = self.drawer_rect;
+        let width = area.w - 2. * metrics.pad;
+        let footer_h = metrics.btn_h.clamp(32., 40.);
+        let footer = rect(metrics.pad, area.h - 14. - footer_h, width, footer_h);
+        let available = footer.y - metrics.body_top - 6.;
+        let row_h = metrics.catalog_row_h.min(((available - 4.) * 0.5).floor());
+        let capacity = (((available + 4.) / (row_h + 4.)).floor() as usize).max(2);
+        CatalogPage {
+            page: ItemPage::new(len.saturating_add(2), capacity, requested),
+            footer,
+            first_row: rect(metrics.pad, metrics.body_top, width, row_h),
         }
     }
 
