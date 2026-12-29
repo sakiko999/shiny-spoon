@@ -2,6 +2,7 @@
 //! and unified UI event queue for SmoothDeck.
 
 use crate::hotkey::{ALTERNATE_ID, EXIT_HOTKEY_ID, HOTKEY_ID};
+use crate::power::Connection;
 use crate::shell_native::{self, DesktopAnchor};
 use crate::taskbar_host::{self, TaskbarWindowPair};
 use crate::tray::WM_TRAY;
@@ -39,10 +40,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES,
     WM_ENDSESSION, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
     WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL,
-    WM_QUERYENDSESSION, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_SYSCOMMAND,
-    WM_SYSKEYDOWN, WM_TIMER, WM_WINDOWPOSCHANGING, WM_WTSSESSION_CHANGE, WNDCLASSEXW,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_POPUP, WTS_SESSION_LOCK,
-    WTS_SESSION_UNLOCK,
+    WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE,
+    WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER, WM_WINDOWPOSCHANGING, WM_WTSSESSION_CHANGE,
+    WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_POPUP,
+    WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT, WTS_REMOTE_CONNECT, WTS_REMOTE_DISCONNECT,
+    WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 
 pub const HOST_CLASS: PCWSTR = w!("SmoothDeckHost");
@@ -109,6 +111,8 @@ pub enum WinEvent {
     AppBarFullscreen(bool),
     SettingChanged,
     SessionLocked(bool),
+    PowerChanged,
+    ConnectionChanged(Connection),
     Move(i32, i32),
     Leave,
     Press(MouseBtn, i32, i32),
@@ -560,11 +564,24 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
             }
             LRESULT(0)
         }
+        WM_POWERBROADCAST if is_host => {
+            push_event(WinEvent::PowerChanged);
+            LRESULT(1)
+        }
         WM_WTSSESSION_CHANGE => {
             if is_host {
                 match w.0 as u32 {
                     WTS_SESSION_LOCK => push_event(WinEvent::SessionLocked(true)),
                     WTS_SESSION_UNLOCK => push_event(WinEvent::SessionLocked(false)),
+                    WTS_CONSOLE_CONNECT => {
+                        push_event(WinEvent::ConnectionChanged(Connection::Local))
+                    }
+                    WTS_REMOTE_CONNECT => {
+                        push_event(WinEvent::ConnectionChanged(Connection::Remote))
+                    }
+                    WTS_CONSOLE_DISCONNECT | WTS_REMOTE_DISCONNECT => {
+                        push_event(WinEvent::ConnectionChanged(Connection::Disconnected));
+                    }
                     _ => {}
                 }
             }

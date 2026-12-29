@@ -6,6 +6,7 @@ mod background;
 mod guard;
 mod hotkey;
 mod icons;
+mod power;
 mod scene;
 mod shaders;
 mod shell_native;

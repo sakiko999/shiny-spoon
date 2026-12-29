@@ -8,6 +8,7 @@ mod taskbar_input;
 use crate::apps::{discover_installed_apps, launch_app, resolve_dropped_path};
 use crate::hotkey::HotkeyManager;
 use crate::icons::IconStore;
+use crate::power::BackgroundPolicy;
 use crate::scene::{ContextCmd, ContextMenuState, DrawerMode, HitAction, Scene};
 use crate::shell_native::{self, WorkAreaStrip};
 use crate::taskbar_host::TaskbarWindowPair;
@@ -157,6 +158,7 @@ pub struct App {
     fullscreen_occluded: bool,
     appbar_fullscreen: bool,
     session_locked: bool,
+    background_policy: BackgroundPolicy,
     zorder_followups_left: u8,
     shell_followups_left: u8,
 
@@ -300,6 +302,7 @@ impl App {
             fullscreen_occluded: false,
             appbar_fullscreen: false,
             session_locked: false,
+            background_policy: BackgroundPolicy::current(),
             zorder_followups_left: 0,
             shell_followups_left: 0,
             current_page: 0,
@@ -555,6 +558,7 @@ impl App {
         );
         self.sync_scene();
         self.dirty = false;
+        self.refresh_fullscreen_and_power();
         self.scene.animate_open(self.motion());
         self.taskbar_dirty = true;
         self.update_frame_timer();
@@ -583,6 +587,7 @@ impl App {
         self.dirty = true;
         self.taskbar_dirty = true;
         self.scene.trim();
+        self.refresh_fullscreen_and_power();
         self.update_frame_timer();
     }
 
@@ -648,8 +653,11 @@ impl App {
             }
             self.update_frame_timer();
         }
-        self.scene
-            .set_background_paused(self.session_locked || self.fullscreen_occluded);
+        let paused = self.background_policy.paused(
+            self.session_locked,
+            self.fullscreen_occluded || self.appbar_fullscreen,
+        );
+        self.scene.set_background_paused(paused);
     }
 
     fn reconcile_taskbar_enabled(&mut self) {

@@ -486,6 +486,26 @@
     "evidence": "scripts/benchmark.ps1 与 docs/performance/README.md。已编译探针并用 200 条合成样本核对汇总，真实 Windows 11 五轮基线待采集。"
   },
   {
+    "id": "PERF-003",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "Cargo.toml",
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app/input.rs",
+      "crates/deck-win/src/scene.rs",
+      "crates/deck-win/src/window.rs",
+      "crates/deck-win/src/power.rs",
+      "crates/deck-win/src/main.rs",
+      "README.md"
+    ],
+    "depends": [],
+    "accept": "接入电池与远程会话信号，统一判断全屏、锁屏、电源和远程状态；覆盖重叠解除及无法读取时的降级，打开浮层不能跳过限制。",
+    "evidence": "电源和 WTS 状态已接入，浮层打开不再直接恢复渲染。Wine 下 24 种组合与状态切换通过。真实电池、RDP 和 GPU 待验。"
+  },
+  {
     "id": "PERF-002",
     "milestone": "0.4",
     "priority": 1,

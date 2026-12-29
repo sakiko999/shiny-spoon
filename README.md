@@ -91,7 +91,7 @@ visibility and taskbar recovery.
 
 ### Background Studio & Performance Architecture
 - **Live Glass & Animated Scenes**: **Transparent Glass** (`FrostedGlass`), **Deep Desktop Blur** (`LiveDesktopBlur`), 4 built-in HLSL/3D scenes (`Aurora Silk`, `Liquid Nebula`, `Cyber Grid 3D`, `Crystal Warp 3D`) with `Eco` / `Balanced` / `High` quality presets, plus custom image, video (`MediaPlayerSurface`), `.obj` 3D model, and `.hlsl` shader uploads copied to `%LOCALAPPDATA%\SmoothDeck\backgrounds\`.
-- **Off-Thread VSync GPU Renderer**: Shaders render on a dedicated `"smoothdeck-gpu"` thread paced by `DwmFlush()`, automatically pausing at 0% GPU when occluded by a fullscreen game/video or when the Windows session is locked.
+- **Off-Thread VSync GPU Renderer**: Shaders render on a dedicated `"smoothdeck-gpu"` thread paced by `DwmFlush()`. Animated backgrounds and video pause on battery power, in remote or disconnected sessions, while locked, and when covered by a fullscreen application. Playback resumes only when every pause condition clears.
 - **Shared Compositor & Zero-Thrash Caching**: Desktop `Scene` and `TaskbarUi` share a single `Rc<Gfx>` (`Compositor` + D2D/WARP device), per-visual `Hasher64` dirty caching, coalesced `WM_ICON_READY` / `WM_TRACKER_EVENT` wakes, and lazy `current_page ± 1` materialization.
 
 ## Controls & Shortcuts

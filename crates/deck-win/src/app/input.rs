@@ -42,9 +42,18 @@ impl App {
                 self.refresh_fullscreen_and_power();
             }
             WinEvent::SettingChanged => self.handle_settings_change(),
+            WinEvent::PowerChanged => {
+                self.background_policy.refresh_power();
+                self.refresh_fullscreen_and_power();
+            }
+            WinEvent::ConnectionChanged(connection) => {
+                self.background_policy.connection = connection;
+                self.refresh_fullscreen_and_power();
+            }
             WinEvent::SessionLocked(locked) => {
                 self.session_locked = locked;
                 if !locked {
+                    self.background_policy.refresh_power();
                     self.reconcile_monitor();
                     self.refresh_shell_surfaces();
                     self.check_work_area_strip();
@@ -271,6 +280,7 @@ impl App {
                 }
             }
             TIMER_SHELL_CHECK => {
+                self.background_policy.refresh_power();
                 if !self.session_locked {
                     // Display notifications can precede a usable primary monitor.
                     self.reconcile_monitor();

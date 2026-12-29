@@ -1319,7 +1319,7 @@ impl Scene {
     }
 
     pub fn animate_open(&mut self, motion: Motion) {
-        self.bg.set_visible(true);
+        // Background activity is controlled exclusively by App's power policy.
         let _ = fade(
             &self.root,
             Some(0.0),
