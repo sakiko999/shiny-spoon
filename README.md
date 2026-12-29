@@ -115,6 +115,7 @@ visibility and taskbar recovery.
 | Search arrows, mouse wheel or `Page Up` / `Page Down` | Change results pages while keeping the desktop page in place |
 | `Left` / `Right` or Mouse Wheel | Slide between Desktop pages (scrolls drawer when hovering over it) |
 | `F2` / Long-press / **Edit** | Toggle Jiggle Edit Mode |
+| Drag to either edge | Preview the adjacent page. A new final page is created only on drop. Press `Esc` or right-click during the drag to cancel. |
 | Drag App → Folder / App / Bottom Taskbar | Move across folders, merge into `2×2` card, or copy-pin to Taskbar |
 
 ## Building & Testing

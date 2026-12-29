@@ -1312,7 +1312,11 @@ impl Scene {
         let _ = put(&self.pages_strip, h!("Offset.X"), self.pages_strip_x);
     }
 
-    pub fn recompute_layout(&mut self, board: &Board) {
+    fn recompute_layout(&mut self, board: &Board) {
+        self.layout_for_pages(board, board.pages.len());
+    }
+
+    fn layout_for_pages(&mut self, board: &Board, page_count: usize) {
         self.scale = (self.monitor.scale * board.settings.ui_scale).clamp(0.75, 4.5);
         let (dw, dh) = self.monitor.dip_size_with_ui(board.settings.ui_scale);
         self.layout = ScreenLayout::compute_with_options(
@@ -1323,7 +1327,7 @@ impl Scene {
                 rows: board.settings.rows,
                 icon_size: board.settings.icon_size,
                 dock_len: board.dock.len(),
-                page_count: board.pages.len(),
+                page_count,
                 text_scale: self.text_scale,
                 bottom_inset: self.bottom_inset,
                 show_dock: self.show_dock,
@@ -1632,7 +1636,8 @@ impl Scene {
         motion: Motion,
     ) {
         self.gc_fx(Instant::now());
-        self.recompute_layout(board);
+        // Dragging past the last real page previews one empty destination.
+        self.layout_for_pages(board, board.pages.len().max(current_page + 1));
         self.hits.clear();
         self.dim_slider_rect = None;
 
@@ -1649,7 +1654,7 @@ impl Scene {
             dragging_id,
             motion,
         );
-        self.sync_dots(board, current_page, searching);
+        self.sync_dots(current_page, searching);
         self.sync_dock(board, icons, edit_mode, dragging_id, motion);
         self.sync_search(
             searching,
@@ -1944,15 +1949,15 @@ impl Scene {
         }
     }
 
-    fn sync_dots(&mut self, board: &Board, current_page: usize, hidden: bool) {
-        if hidden || board.pages.len() <= 1 {
+    fn sync_dots(&mut self, current_page: usize, hidden: bool) {
+        if hidden || self.layout.page_count <= 1 {
             self.dots_glass.hide();
             return;
         }
         let k = self.scale;
         let l = self.layout.clone();
         let pal = self.pal;
-        let count = board.pages.len();
+        let count = l.page_count;
         let dw = snap_dip(l.dots_pill.w, k);
         let dh = snap_dip(l.dots_pill.h, k);
         self.dots_glass

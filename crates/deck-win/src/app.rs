@@ -75,6 +75,8 @@ struct DragState {
     last_x: f32,
     last_time: Instant,
     edge_dir: i32,
+    // May equal board.pages.len() until a successful drop creates this page.
+    preview_page: usize,
 }
 
 enum PressKind {
@@ -182,7 +184,7 @@ pub struct App {
     context_target: Option<ItemLocation>,
     pending_press: Option<PendingPress>,
     dragging: Option<DragState>,
-    dim_dragging: bool,
+    dim_drag_origin: Option<f32>,
     last_cursor_dip: (f32, f32),
 
     // Taskbar interactive state
@@ -329,7 +331,7 @@ impl App {
             context_target: None,
             pending_press: None,
             dragging: None,
-            dim_dragging: false,
+            dim_drag_origin: None,
             last_cursor_dip: (0.0, 0.0),
             taskbar_hovered: None,
             pending_tb_tooltip: None,
@@ -576,7 +578,9 @@ impl App {
         self.scene.sync_all(
             &self.board,
             &mut self.icons,
-            self.current_page,
+            self.dragging
+                .as_ref()
+                .map_or(self.current_page, |d| d.preview_page),
             self.edit_mode,
             &self.search_query,
             self.search_focused,
@@ -628,6 +632,7 @@ impl App {
             }
             return;
         }
+        self.cancel_drag();
         self.desktop_mode = DesktopMode::Overlay;
         self.scene.set_shell_state(
             self.scene.bottom_inset,
@@ -850,8 +855,6 @@ impl App {
 
     fn rebuild_for_monitor(&mut self, next_monitor: MonitorInfo) {
         // In-flight drags and menu hit boxes are in the old monitor's DIP space.
-        kill_timer(self.host, TIMER_LONG_PRESS);
-        kill_timer(self.host, TIMER_EDGE_FLIP);
         self.cancel_drag();
         self.on_taskbar_capture_lost();
         self.on_taskbar_leave();
@@ -925,6 +928,7 @@ impl App {
         }
 
         if ts_changed || theme_changed {
+            self.cancel_drag();
             self.close_taskbar_popovers();
         }
 

@@ -34,6 +34,19 @@ enum HitTarget {
     },
 }
 
+impl DragState {
+    pub(super) fn flip_preview(&mut self, pages: usize) -> bool {
+        let direction = std::mem::take(&mut self.edge_dir).signum();
+        let next = self
+            .preview_page
+            .saturating_add_signed(direction as isize)
+            .min(pages);
+        let changed = next != self.preview_page;
+        self.preview_page = next;
+        changed
+    }
+}
+
 impl App {
     fn dip(&self, x: i32, y: i32) -> (f32, f32) {
         (x as f32 / self.scene.scale, y as f32 / self.scene.scale)
@@ -48,7 +61,7 @@ impl App {
         // Lock-free atomic parallax update — zero D2D repaint on mouse move!
         self.scene.bg.set_mouse_norm(mx, my);
 
-        if self.dim_dragging {
+        if self.dim_drag_origin.is_some() {
             if let Some(sr) = self.scene.dim_slider_rect {
                 let frac = ((dx - sr.x) / sr.w.max(1.0)).clamp(0.0, 1.0);
                 let next = frac * 0.78;
@@ -106,7 +119,7 @@ impl App {
                 d.is_folder,
                 Some(d.from),
                 self.open_folder,
-                self.current_page,
+                d.preview_page,
                 (dx, dy),
             );
             match intent {
@@ -148,6 +161,12 @@ impl App {
     }
 
     pub(super) fn on_press(&mut self, btn: MouseBtn, x: i32, y: i32) {
+        if self.dragging.is_some() || self.dim_drag_origin.is_some() {
+            if btn == MouseBtn::Right {
+                self.cancel_drag();
+            }
+            return;
+        }
         self.close_taskbar_popovers();
 
         let (dx, dy) = self.dip(x, y);
@@ -228,7 +247,7 @@ impl App {
         // Dim scrim slider
         if let Some(sr) = self.scene.dim_slider_rect {
             if sr.inset(-4.0, -6.0).contains(dx, dy) {
-                self.dim_dragging = true;
+                self.dim_drag_origin = Some(self.board.background.dim_opacity);
                 let frac = ((dx - sr.x) / sr.w.max(1.0)).clamp(0.0, 1.0);
                 self.board.background.dim_opacity = frac * 0.78;
                 self.scene.bg.set_dim(self.board.background.dim_opacity);
@@ -371,8 +390,7 @@ impl App {
         kill_timer(self.host, TIMER_LONG_PRESS);
         kill_timer(self.host, TIMER_EDGE_FLIP);
 
-        if self.dim_dragging {
-            self.dim_dragging = false;
+        if self.dim_drag_origin.take().is_some() {
             self.save();
             return;
         }
@@ -389,7 +407,7 @@ impl App {
                 drag.is_folder,
                 Some(drag.from),
                 self.open_folder,
-                self.current_page,
+                drag.preview_page,
                 (dx, dy),
             );
             self.commit_drag(drag, intent);
@@ -508,6 +526,8 @@ impl App {
         let Some(slot) = self.slot_copy_at(loc) else {
             return;
         };
+        kill_timer(self.host, TIMER_LONG_PRESS);
+        self.clear_press();
         let item_id = slot.id().to_string();
         let is_folder = slot.is_folder();
         let half = self.scene.layout.icon_size * 0.5;
@@ -522,19 +542,37 @@ impl App {
             last_x: cursor_dip.0,
             last_time: Instant::now(),
             edge_dir: 0,
+            preview_page: self.current_page,
         });
         self.dirty = true;
     }
 
+    fn clear_press(&mut self) {
+        if let Some(PendingPress {
+            kind: PressKind::Item { item_id, .. },
+            ..
+        }) = self.pending_press.take()
+        {
+            self.scene.set_pressed(&item_id, false, self.motion());
+        }
+    }
+
     pub(super) fn cancel_drag(&mut self) {
+        kill_timer(self.host, TIMER_LONG_PRESS);
+        kill_timer(self.host, TIMER_EDGE_FLIP);
+        crate::window::release_desktop_capture();
+        self.clear_press();
         if self.dragging.take().is_some() {
             let m = self.motion();
             self.scene.stop_drag_visual(m);
             self.scene.set_merge_target(None, m);
             self.dirty = true;
         }
-        self.pending_press = None;
-        self.dim_dragging = false;
+        if let Some(original) = self.dim_drag_origin.take() {
+            self.board.background.dim_opacity = original;
+            self.scene.bg.set_dim(original);
+            self.dirty = true;
+        }
     }
 
     fn commit_drag(&mut self, drag: DragState, intent: DragIntent) {
@@ -606,6 +644,14 @@ impl App {
         }
 
         if changed {
+            if matches!(
+                intent,
+                DragIntent::ReorderInPage { .. } | DragIntent::ExtractFromFolder { .. }
+            ) {
+                self.current_page = drag
+                    .preview_page
+                    .min(self.board.pages.len().saturating_sub(1));
+            }
             self.save();
             self.scene.trigger_bounce(&drag.item_id, motion);
             if dock_changed {
@@ -617,6 +663,11 @@ impl App {
     }
 
     pub(super) fn on_wheel(&mut self, delta: i32, _horizontal: bool) {
+        self.cancel_search_press();
+        if self.dragging.is_some() || self.pending_press.is_some() || self.dim_drag_origin.is_some()
+        {
+            return;
+        }
         if self.drawer.is_some()
             && self
                 .scene
@@ -814,5 +865,43 @@ impl App {
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use deck_core::edit::add_empty_page;
+    use deck_core::Board;
+
+    #[test]
+    fn edge_hover_previews_one_page_without_touching_real_pages() {
+        let mut b = Board::default();
+        add_empty_page(&mut b);
+        let original = b.clone();
+        let mut drag = DragState {
+            from: ItemLocation::Dock { index: 0 },
+            item_id: "test".into(),
+            is_folder: false,
+            last_x: 10.,
+            last_time: Instant::now(),
+            edge_dir: 1,
+            preview_page: 0,
+        };
+        assert!(drag.flip_preview(b.pages.len()));
+        assert_eq!(drag.preview_page, 1);
+        // A stale timer with no new edge direction cannot turn again.
+        assert!(!drag.flip_preview(b.pages.len()));
+        for _ in 0..50 {
+            drag.edge_dir = 1;
+            drag.flip_preview(b.pages.len());
+            assert_eq!(drag.preview_page, b.pages.len());
+        }
+        for _ in 0..50 {
+            drag.edge_dir = -1;
+            drag.flip_preview(b.pages.len());
+        }
+        assert_eq!(drag.preview_page, 0);
+        assert_eq!(b, original);
     }
 }

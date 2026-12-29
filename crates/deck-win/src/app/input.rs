@@ -10,7 +10,7 @@ use crate::window::{
     TIMER_FRAME, TIMER_LONG_PRESS, TIMER_REHIDE_FOLLOWUP, TIMER_SHELL_CHECK, TIMER_TASKBAR_CLOCK,
     TIMER_TASKBAR_TOOLTIP, TIMER_ZORDER_GUARD,
 };
-use deck_core::edit::{add_app, add_empty_page, rename_folder};
+use deck_core::edit::{add_app, rename_folder};
 use deck_core::layout::SearchMove;
 use deck_core::model::CustomBgType;
 use std::path::PathBuf;
@@ -67,7 +67,9 @@ impl App {
             }
             WinEvent::SessionLocked(locked) => {
                 self.session_locked = locked;
-                if !locked {
+                if locked {
+                    self.cancel_drag();
+                } else {
                     self.background_policy.refresh_power();
                     self.reconcile_monitor();
                     self.refresh_shell_surfaces();
@@ -93,6 +95,7 @@ impl App {
             WinEvent::TaskbarWheel(delta) => self.on_taskbar_wheel(delta),
             WinEvent::TaskbarDismissPopovers => self.close_taskbar_popovers(),
             WinEvent::TaskbarCaptureLost => self.on_taskbar_capture_lost(),
+            WinEvent::DesktopCaptureLost => self.cancel_drag(),
             WinEvent::Timer(id) => self.on_timer(id),
             WinEvent::DpiChanged | WinEvent::DisplayChanged => self.reconcile_monitor(),
         }
@@ -113,6 +116,17 @@ impl App {
     }
 
     fn on_key(&mut self, vk: u16) {
+        if vk == 0x1B
+            && (self.dragging.is_some()
+                || self.pending_press.is_some()
+                || self.dim_drag_origin.is_some())
+        {
+            self.cancel_drag();
+            return;
+        }
+        if self.dragging.is_some() || self.dim_drag_origin.is_some() {
+            return;
+        }
         if self.open_folder.is_some() && matches!(vk, 0x21 | 0x22 | 0x25 | 0x27) {
             if self.drawer.is_none() && self.context_menu.is_none() {
                 self.step_folder(if matches!(vk, 0x21 | 0x25) { -1 } else { 1 });
@@ -209,7 +223,11 @@ impl App {
     }
 
     fn on_char(&mut self, ch: char) {
-        if ch.is_control() || self.context_menu.is_some() || self.dragging.is_some() {
+        if ch.is_control()
+            || self.context_menu.is_some()
+            || self.dragging.is_some()
+            || self.dim_drag_origin.is_some()
+        {
             return;
         }
         if self.folder_editing_title || self.editing_folder_card.is_some() {
@@ -237,6 +255,7 @@ impl App {
     }
 
     fn on_drop_files(&mut self, paths: Vec<PathBuf>) {
+        self.cancel_drag();
         if matches!(self.drawer, Some(DrawerMode::BackgroundStudio)) {
             for p in &paths {
                 let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
@@ -283,17 +302,7 @@ impl App {
             TIMER_EDGE_FLIP => {
                 kill_timer(self.host, TIMER_EDGE_FLIP);
                 if let Some(ref mut d) = self.dragging {
-                    if d.edge_dir < 0 && self.current_page > 0 {
-                        self.current_page -= 1;
-                        self.dirty = true;
-                    } else if d.edge_dir > 0 {
-                        if self.current_page + 1 >= self.board.pages.len() {
-                            add_empty_page(&mut self.board);
-                        }
-                        self.current_page += 1;
-                        self.dirty = true;
-                    }
-                    d.edge_dir = 0;
+                    self.dirty |= d.flip_preview(self.board.pages.len());
                 }
             }
             TIMER_ZORDER_GUARD => {

@@ -535,6 +535,26 @@
     "evidence": "先复现 3 项失败，修复后 drop_safety、原有末项回退和 Linux 核心测试通过，Windows GNU 全目标 Clippy 通过。待上游验收。"
   },
   {
+    "id": "LAYOUT-008",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app/input.rs",
+      "crates/deck-win/src/app/desktop_input.rs",
+      "crates/deck-win/src/scene.rs",
+      "crates/deck-win/src/window.rs",
+      "README.md"
+    ],
+    "depends": [
+      "LAYOUT-007"
+    ],
+    "accept": "拖至末页边缘只预览一个虚拟页面，松手有效才创建。Esc、失去捕获、切屏、锁定时取消且保留原布局，清理视觉与定时器。",
+    "evidence": "边缘预览仅修改 DragState，保留原页。测试覆盖 50 次重复悬停、过期计时器、区分正常释放与丢失捕获。Windows GNU 全目标 Clippy 与 Wine 下 18 项 deck-win 测试通过。待真机拖放、DPI 和锁屏验证。"
+  },
+  {
     "id": "QA-003",
     "milestone": "0.4",
     "priority": 1,

@@ -24,7 +24,7 @@ use windows::Win32::System::RemoteDesktop::{
 };
 use windows::Win32::System::Threading::GetCurrentThreadId;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+    GetCapture, ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows::Win32::UI::Shell::{
     DragAcceptFiles, DragFinish, DragQueryFileW, ABN_FULLSCREENAPP, ABN_POSCHANGED, HDROP,
@@ -36,15 +36,15 @@ use windows::Win32::UI::WindowsAndMessaging::{
     RegisterShellHookWindow, RegisterWindowMessageW, SetForegroundWindow, SetPropW, SetTimer,
     SetWindowPos, ShowWindow, CS_DBLCLKS, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MSGFLT_ALLOW,
     SC_MINIMIZE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SW_SHOW, SW_SHOWNOACTIVATE, WINDOWPOS, WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND,
-    WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES,
-    WM_ENDSESSION, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL,
-    WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE,
-    WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER, WM_WINDOWPOSCHANGING, WM_WTSSESSION_CHANGE,
-    WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_POPUP,
-    WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT, WTS_REMOTE_CONNECT, WTS_REMOTE_DISCONNECT,
-    WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    SWP_SHOWWINDOW, SW_SHOW, SW_SHOWNOACTIVATE, WINDOWPOS, WM_APP, WM_CANCELMODE,
+    WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES, WM_ENDSESSION, WM_HOTKEY, WM_KEYDOWN,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_RBUTTONDOWN,
+    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER, WM_WINDOWPOSCHANGING,
+    WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
+    WS_EX_TOOLWINDOW, WS_POPUP, WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT, WTS_REMOTE_CONNECT,
+    WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 
 pub const HOST_CLASS: PCWSTR = w!("SmoothDeckHost");
@@ -128,6 +128,7 @@ pub enum WinEvent {
     TaskbarWheel(i32),
     TaskbarDismissPopovers,
     TaskbarCaptureLost,
+    DesktopCaptureLost,
     Timer(usize),
     DpiChanged,
     DisplayChanged,
@@ -145,6 +146,7 @@ thread_local! {
     static DESKTOP_HWND: Cell<isize> = const { Cell::new(0) };
     static DESKTOP_MODE: Cell<DesktopMode> = const { Cell::new(DesktopMode::Desktop) };
     static IN_ZORDER_SYNC: Cell<bool> = const { Cell::new(false) };
+    static RELEASING_DESKTOP_CAPTURE: Cell<bool> = const { Cell::new(false) };
     static DESKTOP_TRACKING_LEAVE: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -460,6 +462,18 @@ pub fn kill_timer(owner: isize, id: usize) {
     }
 }
 
+pub fn release_desktop_capture() {
+    unsafe {
+        let desktop = DESKTOP_HWND.get();
+        if desktop != 0 && hwnd_id(GetCapture()) == desktop {
+            // ReleaseCapture sends WM_CAPTURECHANGED synchronously.
+            RELEASING_DESKTOP_CAPTURE.set(true);
+            let _ = ReleaseCapture();
+            RELEASING_DESKTOP_CAPTURE.set(false);
+        }
+    }
+}
+
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let is_host = hwnd_id(h) == HOST_HWND.get();
     let is_desktop = hwnd_id(h) == DESKTOP_HWND.get();
@@ -634,9 +648,20 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
             push_event(WinEvent::Press(MouseBtn::Middle, x, y));
             LRESULT(0)
         }
+        WM_CAPTURECHANGED if is_desktop => {
+            if !RELEASING_DESKTOP_CAPTURE.get() {
+                push_event(WinEvent::DesktopCaptureLost);
+            }
+            LRESULT(0)
+        }
+        WM_CANCELMODE if is_desktop => {
+            push_event(WinEvent::DesktopCaptureLost);
+            release_desktop_capture();
+            DefWindowProcW(h, msg, w, l)
+        }
         WM_LBUTTONUP => {
             let (x, y) = unpack_xy(l);
-            let _ = ReleaseCapture();
+            release_desktop_capture();
             push_event(WinEvent::Release(MouseBtn::Left, x, y));
             LRESULT(0)
         }
@@ -731,4 +756,26 @@ fn unpack_xy(l: LPARAM) -> (i32, i32) {
         (l.0 & 0xffff) as i16 as i32,
         ((l.0 >> 16) & 0xffff) as i16 as i32,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_unexpected_capture_loss_cancels_desktop_input() {
+        // Exercise message routing without creating a desktop or capturing a mouse.
+        DESKTOP_HWND.set(42);
+        for intentional in [true, false] {
+            RELEASING_DESKTOP_CAPTURE.set(intentional);
+            unsafe {
+                wnd_proc(hwnd(42), WM_CAPTURECHANGED, WPARAM(0), LPARAM(0));
+            }
+            if !intentional {
+                assert!(matches!(next_event(), Some(WinEvent::DesktopCaptureLost)));
+            }
+            assert!(next_event().is_none());
+        }
+        DESKTOP_HWND.set(0);
+    }
 }
