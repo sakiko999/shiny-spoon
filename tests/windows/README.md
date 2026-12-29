@@ -27,3 +27,11 @@ python tests/windows/session.py --disposable-vm --exercise-takeover target/relea
 ```
 
 按终端提示，在测试机任务管理器里重启 Windows 资源管理器，再锁屏、解锁。脚本只观察资源管理器 PID 和会话锁定标志。两次转换都应找回原进程的桌面、任务栏和托盘图标，恢复日志应与接管前一致。需要在系统托盘中允许显示 SmoothDeck 图标。若系统无法返回图标位置或会话状态，保留失败记录并检查虚拟机设置。
+
+## 无托盘退出
+
+```powershell
+python tests/windows/shortcut.py --disposable-vm --exercise-takeover target/release/smoothdeck.exe
+```
+
+先确认测试机上 `Ctrl + Alt + Shift + Q` 未被占用。第一个用例按提示用此组合键退出，不点击托盘。第二个用例由测试进程占用同一组合键，等待终端确认已检查冲突提示后再关闭对话框。脚本核对提示包含两个备用命令，弹出时尚未接管桌面，且退出后能重新注册按键。

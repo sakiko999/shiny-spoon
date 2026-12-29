@@ -350,7 +350,7 @@
     "id": "SHELL-004",
     "milestone": "0.4",
     "priority": 0,
-    "status": "ready",
+    "status": "review",
     "risk": "L4",
     "scope": [
       "crates/deck-win/src/hotkey.rs",
@@ -358,9 +358,11 @@
       "tests/windows"
     ],
     "depends": [
-      "SHELL-002"
+      "SHELL-002",
+      "SHELL-008"
     ],
-    "accept": "托盘不可用时可通过独立退出快捷键恢复原生桌面，注册冲突时保留系统按键并提示 --quit 与 --restore 的用法，退出后释放热键"
+    "accept": "托盘不可用时可通过独立退出快捷键恢复原生桌面，注册冲突时保留系统按键并提示 --quit 与 --restore 的用法，退出后释放热键",
+    "evidence": "注册与冲突处理见 SHELL-008。增加物理按键、冲突提示、退出释放的 VM 验收，Linux 和 Wine 测试验证冲突及清理判定。真实按键待验。"
   },
   {
     "id": "DISPLAY-001",
