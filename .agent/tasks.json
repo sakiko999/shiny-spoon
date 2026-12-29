@@ -1856,6 +1856,23 @@
     "evidence": "Wine 下用真实 EXE 复现空配置时 --quit、--restore 和 --recover-layout 各创建 3 个目录，修改后均为 0。check_cli 在拒绝时比对完整配置树、成功时核对仅写主文件和归档。verify.py、MSVC 目标检查及 LLVM 资源校验通过，待 Windows 原生。"
   },
   {
+    "id": "QA-019",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "scripts/check_cli.py",
+      "docs/ENGINEERING.md"
+    ],
+    "depends": [
+      "SHELL-009",
+      "DIAG-002"
+    ],
+    "accept": "在 Windows 实际二进制的命令行冒烟测试中，用临时配置独立锁核对相对路径和目录别名。诊断识别占用，恢复不得绕过锁，另一配置仍可恢复，锁释放后原配置可恢复。禁止占用默认桌面锁。",
+    "evidence": "隔离临时目录，Windows Python 运行实际 GNU EXE，四种路径均检测到持锁实例且拒绝恢复，目录树不变。另一配置及释放后的恢复成功。Wine 通过，待原生 Windows 检查。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,
