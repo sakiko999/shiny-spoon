@@ -289,14 +289,15 @@
     "id": "PERF-001",
     "milestone": "0.4",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "scripts/benchmark.ps1",
       "docs/performance"
     ],
     "depends": [],
-    "accept": "固定硬件采集冷启动、空闲、交互 P95、内存和句柄，保存五轮基线"
+    "accept": "固定硬件采集冷启动、空闲、交互 P95、内存和句柄，保存五轮基线",
+    "evidence": "scripts/benchmark.ps1 与 docs/performance/README.md。已编译探针并用 200 条合成样本核对汇总，真实 Windows 11 五轮基线待采集。"
   },
   {
     "id": "PERF-002",
