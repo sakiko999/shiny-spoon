@@ -2,17 +2,41 @@
 
 A **Windows 11** native Bento Desktop and floating Glass Taskbar replacement built in Rust directly on top of the MIT/Apache-2.0 rendering, animation, and color crates from [`fursonek/smooth`](https://github.com/fursonek/smooth) (`smooth-compose`, `smooth-motion`, `smooth-shapes`, pinned to rev `f8599a83c7216d11eca02cb884f4af203839281f`).
 
+## Trying this development build
+
+The roadmap targets 0.4. The executable still reports 0.3.0. The changes
+to Explorer recovery, display handling, input and playback need validation
+in an interactive Windows 11 session. Use a disposable VM with a snapshot
+and a fresh profile. Starting the executable without flags can hide the
+native desktop icons and taskbar.
+
+In PowerShell, from the directory containing the executable, run the following
+commands one at a time. Keep the same terminal open so the profile stays selected.
+
+```powershell
+$env:SMOOTHDECK_HOME = Join-Path $env:TEMP ("smoothdeck-trial-" + [guid]::NewGuid())
+.\smoothdeck.exe --diagnose | Out-String
+Start-Process .\smoothdeck.exe -ArgumentList '--try'
+# After checking the trial desktop
+.\smoothdeck.exe --quit | Out-String
+.\smoothdeck.exe --diagnose | Out-String
+```
+
+The first report should show `first_run`. Check that the native icons, taskbar
+and work area remain unchanged. See the [Windows test guide](tests/windows/README.md)
+before testing takeover or recovery.
+
 ## Features
 
 ### Native Windows 11 Desktop & Z-Order Layering
 - **Persistent Bento Desktop**: SmoothDeck launches directly as your live Windows 11 Desktop surface, anchored immediately above Explorer's desktop host (`Progman` on default & Windows 11 24H2/26H2, or the owning `WorkerW` on 22H2/23H2 raised desktops) via `WM_WINDOWPOSCHANGING` — so every normal application window floats naturally above it.
-- **`Win + D` (Show Desktop) Safe**: Automatically detects when Explorer raises the desktop host during `Win + D` and keeps SmoothDeck directly above it (and below the Glass Taskbar), never vanishing behind `Progman`.
+- **`Win + D` (Show Desktop) Safe**: Automatically detects when Explorer raises the desktop host during `Win + D` and keeps SmoothDeck directly above it (and below the Glass Taskbar), to keep the grid reachable.
 - **Keyboard Focus Without Covering Apps**: Clicking Search, inline folder rename, or drag-and-drop activates keyboard input while preserving Desktop Z-order beneath open application windows.
 - **Desktop ↔ Overlay Hotkey Mode**: Press `Alt + Space` (or left-click the tray icon / middle-click or `Ctrl`-click the taskbar Home button) from inside any app to temporarily promote SmoothDeck above open windows as an instant Spotlight/Bento overlay; press `Esc`, hit the hotkey again, or launch an app to drop smoothly back to the Desktop layer without ever hiding your desktop.
 - **Non-Destructive Native Icon Hiding**: Hides Explorer's desktop `SysListView32` (`FolderView`) via `ShowWindowAsync` without mutating Windows registry settings, preserving your native icon positions and wallpaper for live frosted glass.
 
 ### Floating Transparent-Glass Taskbar
-- **Two-Window Click-Through Architecture**: Renders frosted glass islands (`Backdrop::Live` via `HostBackdropBrush` + saturation, luminous 1px rim, soft elevation shadow) on a full-monitor click-through DirectComposition window, paired with a tightly bounded, `SetWindowRgn`-shaped non-activating (`MA_NOACTIVATE`) hit window so empty space around the floating pills passes 100% of clicks through and clicking taskbar buttons never steals focus unexpectedly.
+- **Two-Window Click-Through Architecture**: Renders frosted glass islands (`Backdrop::Live` via `HostBackdropBrush` + saturation, luminous 1px rim, soft elevation shadow) on a full-monitor click-through DirectComposition window, paired with a tightly bounded, `SetWindowRgn`-shaped non-activating (`MA_NOACTIVATE`) hit window so empty space around the floating pills passes clicks through to the windows underneath.
 - **Work-Area Reservation**: Registers an RAII Windows AppBar (`SHAppBarMessage`) so maximized windows stop cleanly above the floating taskbar, while SmoothDeck's Desktop Bento grid reserves matching bottom clearance and hides the redundant in-desktop dock automatically.
 - **Main App Island (Center)**:
   - **SmoothDeck Home Button**: Left-click toggles Show Desktop / returns to Desktop; middle-click or `Ctrl`-click opens Overlay Spotlight Search; right-click opens taskbar menu.
@@ -127,7 +151,7 @@ visibility and taskbar recovery.
   - **Wallpaper-Proof Optical Halo**: GPU `CLSID_D2D1Shadow` dual-pass Gaussian halo (ambient + tight contact shadow) with adaptive `LabelTone` contrast for dark shaders, bright wallpapers, light/dark glass cards, and hover-illuminated tight label pills.
   - **Hover-Isolated Crisp Labels**: Hover (`1.07×`) and press (`0.91×`) animations scale only the icon container while keeping icon labels at 1:1 native physical pixels (zero bilinear text blur), with true 2-line wrapping and UTF-16 surrogate-safe ellipsis.
 - **Live Windows 11 Text Size + `PerMonitorV2` Scaling**:
-  - Reads `HKCU\Software\Microsoft\Accessibility\TextScaleFactor` (`100%–225%`) and listens to `WM_SETTINGCHANGE` to dynamically scale typography, tile label heights, folder card headers, top bar pills, scrollable drawers, context menus, Glass Taskbar clock/tooltips, and AppBar height in real time without clipping.
+  - Reads `HKCU\Software\Microsoft\Accessibility\TextScaleFactor` (`100%–225%`) and listens to `WM_SETTINGCHANGE` to dynamically scale typography, tile label heights, folder card headers, top bar pills, scrollable drawers, context menus, Glass Taskbar clock/tooltips, and AppBar height as the system text size changes.
   - On small displays, SmoothDeck limits the effective scale to fit a 640 × 460 logical canvas inside the available pixels. The saved scale preference stays unchanged.
   - Layers cleanly on top of embedded `PerMonitorV2` DPI awareness ([`smoothdeck.manifest`](crates/deck-win/res/smoothdeck.manifest)), `WM_DPICHANGED`, and optional **UI Scale** (`85%`–`125%`) in Settings (with live `Windows Text Size: NNN%` readout).
 
@@ -150,14 +174,24 @@ their arguments or working directories differ. HTTP and HTTPS links retain
 case-sensitive paths, queries and fragments. The original launch parameters
 stay unchanged in your layout.
 
+Search keeps the highlighted launch target when the app list or pins change.
+If that target disappears, the highlight clears. Press an arrow key to select
+a result before pressing Enter, or click a result directly.
+
 When multiple pins launch different profiles of the same executable, a
 running window with no identifying app ID appears in its own taskbar group.
 This keeps window actions separate from the profile shortcuts.
 
+Left-click a taskbar menu command or a hidden app in the `+N` list by
+pressing and releasing on the same row. Moving off the row or scrolling
+cancels the press. A menu command is also canceled if the group gains or
+loses windows or changes its launch target. Reopen the menu to review
+the current group before choosing **Close All** again.
+
 ### Background Studio & Performance Architecture
 - **Live Glass & Animated Scenes**: **Transparent Glass** (`FrostedGlass`), **Deep Desktop Blur** (`LiveDesktopBlur`), 4 built-in HLSL/3D scenes (`Aurora Silk`, `Liquid Nebula`, `Cyber Grid 3D`, `Crystal Warp 3D`) with `Eco` / `Balanced` / `High` quality presets, plus custom image, video (`MediaPlayerSurface`), `.obj` 3D model, and `.hlsl` shader uploads copied to `%LOCALAPPDATA%\SmoothDeck\backgrounds\`.
 - **Off-Thread VSync GPU Renderer**: Shaders render on a dedicated `"smoothdeck-gpu"` thread paced by `DwmFlush()`. Animated backgrounds and video pause on battery power, in remote or disconnected sessions, while locked, and when covered by a fullscreen application. Playback resumes only when every pause condition clears.
-- **Shared Compositor & Zero-Thrash Caching**: Desktop `Scene` and `TaskbarUi` share a single `Rc<Gfx>` (`Compositor` + D2D/WARP device), per-visual `Hasher64` dirty caching, coalesced `WM_ICON_READY` / `WM_TRACKER_EVENT` wakes, and lazy `current_page ± 1` materialization.
+- **Shared Compositor & Visual Caching**: Desktop `Scene` and `TaskbarUi` share a single `Rc<Gfx>` (`Compositor` + D2D/WARP device), per-visual `Hasher64` dirty caching, coalesced `WM_ICON_READY` / `WM_TRACKER_EVENT` wakes, and lazy `current_page ± 1` materialization.
 
 ### Background files and recovery
 
@@ -165,8 +199,12 @@ Background Studio imports the first supported file in a drop. It creates a priva
 copy under the profile's `backgrounds` directory, tries to initialize the scene,
 then saves the selection. A copy, initialization or save error leaves the previous
 selection in the layout and prompts SmoothDeck to reload it. A missing original
-can still require a fallback. Some video codecs report errors only after playback
-starts, outside this initial check.
+can still require a fallback.
+
+If video decoding fails after the selection was saved, SmoothDeck stops the
+player and tries to show Aurora Silk. The playback error appears in Background
+Studio. The saved video selection stays in the profile so you can fix the codec
+or choose a replacement. A future launch may retry that video.
 
 Use UTF-8 for shader and OBJ sources. Imports and subsequent loads accept
 up to 1 MiB of shader source or 32 MiB of OBJ text. Each OBJ may contain up to
@@ -206,12 +244,12 @@ in saved layouts in mind when moving a profile between computers.
 
 ### Pure-Rust core tests (Linux or Windows)
 ```bash
-cargo test -p deck-core
+cargo test --locked -p deck-core
 ```
 
 ### Build Windows 11 executable natively on Windows (MSVC)
 ```powershell
-cargo build --release -p deck-win
+cargo build --locked --release -p deck-win
 # Output: target\release\smoothdeck.exe
 ```
 
@@ -219,8 +257,8 @@ cargo build --release -p deck-win
 ```bash
 rustup target add x86_64-pc-windows-gnu
 sudo apt-get install -y mingw-w64
-cargo clippy --workspace --target x86_64-pc-windows-gnu -- -D warnings
-cargo build --release --target x86_64-pc-windows-gnu -p deck-win
+cargo clippy --locked --workspace --all-targets --target x86_64-pc-windows-gnu -- -D warnings
+cargo build --locked --release --target x86_64-pc-windows-gnu -p deck-win
 # Output: target/x86_64-pc-windows-gnu/release/smoothdeck.exe
 ```
 
@@ -233,4 +271,7 @@ MIT OR Apache-2.0. Depends on `smooth-compose`, `smooth-motion`, and `smooth-sha
 See the [roadmap](ROADMAP.md), [upstream comparison](docs/RESEARCH.md),
 [engineering and Windows verification guide](docs/ENGINEERING.md) and
 [maintenance runbook](docs/MAINTENANCE.md). Run `python scripts/verify.py`
-from the checkout root for the same checks as CI.
+from the checkout root for the same checks as CI. Use
+`python scripts/queue_tasks.py report` to find the next available work and
+`python scripts/queue_tasks.py review-plan` for the current review order.
+Both commands accept `--json`.

@@ -1873,6 +1873,22 @@
     "evidence": "隔离临时目录，Windows Python 运行实际 GNU EXE，四种路径均检测到持锁实例且拒绝恢复，目录树不变。另一配置及释放后的恢复成功。Wine 通过，待原生 Windows 检查。"
   },
   {
+    "id": "DOCS-001",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "done",
+    "risk": "L0",
+    "scope": [
+      "README.md",
+      "tests/windows/README.md"
+    ],
+    "depends": [
+      "AGENT-012"
+    ],
+    "accept": "按当前行为更新搜索失焦、任务栏确认与视频异步失败的说明，明确版本和桌面验收范围，补充 Win11 可复查操作及队列分批审核入口。",
+    "evidence": "README 补充开发版本边界、试用目录、搜索失焦、任务栏与视频恢复说明。Windows 11 手册增补窗口变化和焦点切换的区分步骤。本地链接及 PowerShell 示例语法检查通过。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,
