@@ -2,7 +2,7 @@ use crate::layout::pack_page_slots;
 use crate::model::{
     make_id, AppItem, Board, FolderItem, FolderSize, ItemLocation, Page, Slot, MAX_DOCK_ITEMS,
 };
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 
 pub fn ensure_page(board: &mut Board, page_idx: usize) {
     while board.pages.len() <= page_idx {
@@ -52,34 +52,53 @@ pub fn get_folder(board: &Board, page: usize, slot: usize) -> Option<&FolderItem
 }
 
 fn push_slot_with_overflow(board: &mut Board, page_idx: usize, slot_idx: usize, slot: Slot) {
-    let cap = board.settings.capacity();
     ensure_page(board, page_idx);
     let idx = slot_idx.min(board.pages[page_idx].slots.len());
     board.pages[page_idx].slots.insert(idx, slot);
+    reflow_from(board, page_idx);
+}
 
-    // Cascade overflow slots to subsequent pages using actual Bento cell occupancy.
-    let mut cur = page_idx;
-    while page_exceeds_rows(
-        &board.pages[cur].slots,
-        board.settings.cols,
-        board.settings.rows,
-        cap,
-    ) && board.pages[cur].slots.len() > 1
-    {
-        let overflow = board.pages[cur].slots.pop().expect("len > 1");
-        cur += 1;
-        ensure_page(board, cur);
-        board.pages[cur].slots.insert(0, overflow);
+/// Keep each page's longest fitting prefix. A larger card can displace several
+/// slots and can leave unusable holes even when total cell counts would fit.
+/// Never pull later content into a preceding page just to fill those holes.
+fn reflow_from(board: &mut Board, mut page: usize) -> usize {
+    let cols = board.settings.cols.clamp(4, 12);
+    let rows = board.settings.rows.clamp(3, 8);
+    let capacity = cols * rows;
+    let mut carry = VecDeque::new();
+    loop {
+        ensure_page(board, page);
+        let slots = &mut board.pages[page].slots;
+        if !carry.is_empty() {
+            carry.extend(slots.drain(..));
+            slots.extend(carry.drain(..capacity.min(carry.len())));
+        }
+        // A page holds at most one slot per cell. Bound the packing work even
+        // when opening a long page built for a different grid.
+        let candidates = &slots[..capacity.min(slots.len())];
+        let keep = pack_page_slots(candidates, cols, rows)
+            .iter()
+            .take_while(|p| p.row + p.span_h <= rows)
+            .count();
+        // All supported cards fit by themselves on the minimum 4 x 3 grid.
+        debug_assert!(keep > 0 || slots.is_empty());
+        for slot in slots.drain(keep..).rev() {
+            carry.push_front(slot);
+        }
+        if carry.is_empty() {
+            return page;
+        }
+        page += 1;
     }
 }
 
-fn page_exceeds_rows(slots: &[Slot], cols: usize, rows: usize, cap: usize) -> bool {
-    let total_cells: usize = slots.iter().map(|s| s.span().0 * s.span().1).sum();
-    if total_cells > cap {
-        return true;
+/// Reconcile a changed grid while preserving the order of every item and
+/// keeping existing page boundaries wherever the original content still fits.
+pub fn reflow_pages(board: &mut Board) {
+    let mut page = 0;
+    while page < board.pages.len() {
+        page = reflow_from(board, page) + 1;
     }
-    let placed = pack_page_slots(slots, cols, rows);
-    placed.iter().any(|p| p.row + p.span_h > rows)
 }
 
 /// Take an `AppItem` out of `loc`.
@@ -198,21 +217,7 @@ pub fn merge_into_folder(
         size: FolderSize::Medium,
         items: vec![target, moving],
     });
-    // Reflow if upgrading 1×1 -> 2×2 pushes past row count.
-    let cap = board.settings.capacity();
-    let mut cur = target_page;
-    while page_exceeds_rows(
-        &board.pages[cur].slots,
-        board.settings.cols,
-        board.settings.rows,
-        cap,
-    ) && board.pages[cur].slots.len() > 1
-    {
-        let overflow = board.pages[cur].slots.pop().expect("len > 1");
-        cur += 1;
-        ensure_page(board, cur);
-        board.pages[cur].slots.insert(0, overflow);
-    }
+    reflow_from(board, target_page);
     prune_empty_pages(board);
     find_slot_by_id(board, &folder_id)
 }
@@ -289,21 +294,7 @@ pub fn set_folder_size(board: &mut Board, page: usize, slot: usize, size: Folder
         return false;
     }
     f.size = size;
-    // Allow overflow to next page cleanly if resized card exceeds page rows.
-    let cap = board.settings.capacity();
-    let mut cur = page;
-    while page_exceeds_rows(
-        &board.pages[cur].slots,
-        board.settings.cols,
-        board.settings.rows,
-        cap,
-    ) && board.pages[cur].slots.len() > 1
-    {
-        let overflow = board.pages[cur].slots.pop().expect("len > 1");
-        cur += 1;
-        ensure_page(board, cur);
-        board.pages[cur].slots.insert(0, overflow);
-    }
+    reflow_from(board, page);
     true
 }
 

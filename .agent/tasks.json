@@ -430,6 +430,22 @@
     "evidence": "新增 8 例旧实现 7 例失败。修复后 9 例、既有 14 例与 1024 步移动序列通过，等待桌面交互复核。"
   },
   {
+    "id": "LAYOUT-002",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/edit.rs",
+      "crates/deck-core/tests/page_reflow.rs"
+    ],
+    "depends": [
+      "QA-001"
+    ],
+    "accept": "按卡片实际占位连续分页，放大文件夹、合并和整页移动后内容顺序稳定且不超出网格；提供缩小网格时的幂等整理。",
+    "evidence": "修复前三项跨页操作均可越界。现有 56 项核心测试通过，含 54 种受支持网格各 257 张卡片、顺序和重排幂等性；等待桌面联调。"
+  },
+  {
     "id": "QA-003",
     "milestone": "0.4",
     "priority": 1,
