@@ -402,3 +402,53 @@ fn overflowing_profile_numbers_are_never_rewritten_or_restored() {
         fs::remove_file(profile.backup(1)).unwrap();
     }
 }
+
+#[test]
+fn unsaved_edits_without_a_primary_block_reseeding_but_allow_the_original_writer_to_retry() {
+    use deck_core::store::{load_existing_board, restore_board_backup, BoardFile};
+    let profile = Profile::new("unsaved-only");
+    let path = profile.file();
+    let (mut writer, initial) = BoardFile::open(&path).unwrap();
+    assert!(initial.is_none());
+    let mut edits = Board::default();
+    edits.pages[0].id = "Not yet committed".into();
+    let pending = writer.preserve_unsaved(&edits).unwrap();
+    let bytes = fs::read(&pending).unwrap();
+    assert!(load_existing_board(&path).is_err());
+    assert!(BoardFile::open(&path).is_err());
+    assert!(profile.save("new layout").is_err());
+    assert!(restore_board_backup(&path).is_err());
+    assert!(!path.exists());
+    assert_eq!(fs::read(&pending).unwrap(), bytes);
+    assert_eq!(writer.finish_unsaved(&edits).unwrap(), None);
+    assert_eq!(BoardFile::open(&path).unwrap().1.unwrap(), edits);
+    assert_eq!(fs::read(&pending).unwrap(), bytes);
+    assert!(!profile.backup(1).exists());
+}
+
+#[test]
+fn startup_and_diagnostics_agree_on_numbered_unsaved_files_only() {
+    use deck_core::diagnostics::ProfileReport;
+    use deck_core::store::BoardFile;
+    let profile = Profile::new("unsaved-filter");
+    let path = profile.file();
+    for name in [
+        "board.json.unsaved.notes",
+        "board.json.unsaved.0",
+        "other.json.unsaved.1",
+        "board.json.unsaved.3.bak",
+    ] {
+        fs::write(profile.0.join(name), b"other").unwrap();
+    }
+    fs::create_dir(profile.0.join("board.json.unsaved.1")).unwrap();
+    assert!(ProfileReport::inspect(&profile.0, false).ok());
+    let (mut writer, initial) = BoardFile::open(&path).unwrap();
+    assert!(initial.is_none());
+    let preserved = profile.0.join("board.json.unsaved.7");
+    fs::write(&preserved, b"broken or incomplete").unwrap();
+    assert!(!ProfileReport::inspect(&profile.0, false).ok());
+    assert!(writer.save(&Board::default()).is_err());
+    assert!(BoardFile::open(&path).is_err());
+    assert_eq!(fs::read(&preserved).unwrap(), b"broken or incomplete");
+    assert!(!path.exists());
+}

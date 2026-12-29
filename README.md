@@ -106,8 +106,10 @@ When an edit fails to save, the first warning reports whether SmoothDeck
 could keep a separate `board.json.unsaved.N` copy. On normal exit it retries,
 then tries to keep any later changes in a new copy if the conflict persists.
 A full or read-only disk can prevent this. A forced exit can lose later edits.
-These copies never enter the backup rotation or automatic recovery. To use
-one, close SmoothDeck, back up the entire profile and compare the copies.
+These copies stay outside the backup rotation. If the primary is missing
+and only numbered unsaved copies remain, startup stops before creating a
+new layout. Run `--diagnose` to check which files need attention. To use a
+copy, close SmoothDeck, back up the entire profile and compare the copies.
 Copy the desired file to `board.json` before restarting. Keep your backup
 until the layout and its background files have been checked.
 

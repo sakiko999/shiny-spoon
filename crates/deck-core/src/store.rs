@@ -22,7 +22,45 @@ pub(crate) fn read_optional(path: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
-fn read_primary(path: &Path) -> io::Result<Option<Vec<u8>>> {
+/// A recovery copy is evidence of prior use even if a crash left it
+/// incomplete. A writer retrying its own first save can ignore its copy.
+pub(crate) fn unsaved_count(path: &Path, own_copy: Option<&Path>) -> io::Result<usize> {
+    let root = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let files = match fs::read_dir(root) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+        result => result?,
+    };
+    let prefix = sibling(path, ".unsaved.");
+    let prefix = prefix.file_name().unwrap_or_default().as_encoded_bytes();
+    let mut count = 0;
+    for entry in files {
+        let file = entry?;
+        let name = file.file_name();
+        if own_copy.and_then(Path::file_name) == Some(name.as_os_str()) {
+            continue;
+        }
+        let Some((base, suffix)) = name.as_encoded_bytes().split_at_checked(prefix.len()) else {
+            continue;
+        };
+        let same = base == prefix || (cfg!(windows) && base.eq_ignore_ascii_case(prefix));
+        if same
+            && suffix.iter().all(u8::is_ascii_digit)
+            && std::str::from_utf8(suffix)
+                .ok()
+                .and_then(|s| s.parse::<u64>().ok())
+                .is_some_and(|n| n > 0)
+            && file.file_type()?.is_file()
+        {
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+fn read_primary(path: &Path, own_copy: Option<&Path>) -> io::Result<Option<Vec<u8>>> {
     let bytes = read_optional(path)?;
     if bytes.is_none() {
         for backup in backups(path) {
@@ -32,6 +70,10 @@ fn read_primary(path: &Path) -> io::Result<Option<Vec<u8>>> {
                     "layout missing, backups available. Run smoothdeck --recover-layout",
                 ));
             }
+        }
+        if unsaved_count(path, own_copy)? > 0 {
+            return Err(io::Error::new(io::ErrorKind::NotFound,
+                "The layout is missing, but unsaved copies remain. Back up the profile and inspect the numbered .unsaved files before choosing a layout."));
         }
     }
     Ok(bytes)
@@ -44,7 +86,10 @@ pub fn load_board(path: &Path) -> io::Result<Board> {
 
 /// Distinguish first launch from an intentionally empty desktop.
 pub fn load_existing_board(path: &Path) -> io::Result<Option<Board>> {
-    read_primary(path)?.as_deref().map(decode_board).transpose()
+    read_primary(path, None)?
+        .as_deref()
+        .map(decode_board)
+        .transpose()
 }
 
 // serde_json can round a finite f64 to an infinite f32 when decoding and
@@ -152,7 +197,7 @@ pub struct BoardFile {
 
 impl BoardFile {
     pub fn open(path: &Path) -> io::Result<(Self, Option<Board>)> {
-        let baseline = read_primary(path)?;
+        let baseline = read_primary(path, None)?;
         let board = baseline.as_deref().map(decode_board).transpose()?;
         Ok((
             Self {
@@ -165,7 +210,7 @@ impl BoardFile {
     }
 
     fn check_current(&self) -> io::Result<()> {
-        if read_primary(&self.path)? != self.baseline {
+        if read_primary(&self.path, self.pending.as_deref())? != self.baseline {
             return Err(io::Error::new(io::ErrorKind::AlreadyExists,
                 "The layout changed outside SmoothDeck. Local edits are unsaved. Back up the profile, close SmoothDeck and reopen to load the file on disk."));
         }

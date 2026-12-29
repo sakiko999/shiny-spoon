@@ -162,3 +162,15 @@ fn unreadable_backup_blocks_the_same_candidates_as_recovery() {
     assert!(restore_board_backup(&path).is_err());
     assert!(!path.exists());
 }
+
+#[cfg(windows)]
+#[test]
+fn windows_profile_scans_recognize_case_aliases_of_numbered_edits() {
+    use deck_core::store::BoardFile;
+    let root = Profile::new();
+    root.write("BOARD.JSON.UNSAVED.42", CURRENT);
+    let report = root.inspect();
+    assert_eq!(report["layout"]["unsaved"], 1);
+    assert_eq!(report["layout"]["action"], "inspect_manually");
+    assert!(BoardFile::open(&root.0.join("board.json")).is_err());
+}

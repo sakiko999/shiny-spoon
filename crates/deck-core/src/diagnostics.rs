@@ -1,10 +1,10 @@
 //! Read-only profile checks. Report only fixed status codes, counts and
 //! versions. Parse errors, names, launch parameters and paths stay local.
 use crate::shell::{ShellJournal, STATE_FILE_NAME};
-use crate::store::{backups, decode_board, layout_version, read_optional};
+use crate::store::{backups, decode_board, layout_version, read_optional, unsaved_count};
 use crate::BOARD_VERSION;
 use serde::Serialize;
-use std::{fs, io, path::Path};
+use std::{io, path::Path};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -57,34 +57,12 @@ struct LayoutCheck {
     recover_from: Option<usize>,
 }
 
-fn unsaved_count(root: &Path) -> io::Result<usize> {
-    let files = match fs::read_dir(root) {
-        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
-        result => result?,
-    };
-    let mut count = 0;
-    for entry in files {
-        let file = entry?;
-        if file
-            .file_name()
-            .to_str()
-            .and_then(|s| s.strip_prefix("board.json.unsaved."))
-            .and_then(|suffix| suffix.parse::<u64>().ok())
-            .is_some_and(|n| n > 0)
-            && file.file_type()?.is_file()
-        {
-            count += 1;
-        }
-    }
-    Ok(count)
-}
-
 impl LayoutCheck {
     fn inspect(root: &Path) -> Self {
         let path = root.join("board.json");
         let primary = Document::inspect(&path);
         let backups = backups(&path).map(|p| Document::inspect(&p));
-        let unsaved = unsaved_count(root).ok();
+        let unsaved = unsaved_count(&path, None).ok();
         // The recovery command skips malformed snapshots, but stops on I/O
         // errors. Avoid recommending a backup it would not reach.
         let recover_from = if matches!(primary, Document::Missing | Document::Invalid) {

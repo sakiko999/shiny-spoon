@@ -1477,6 +1477,27 @@
     "evidence": "旧版测试复现接受 icon_size=1e70 和把 NaN 保存为 null。校验三个浮点字段后 13 项 Linux 存储测试与 Windows GNU Clippy 通过。覆盖三种非有限值、各字段读取溢出、拒绝恢复、拒绝归档，以及后续合法保存轮换。待原生 Windows 文件系统核验。"
   },
   {
+    "id": "STORAGE-009",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/store.rs",
+      "crates/deck-core/src/diagnostics.rs",
+      "crates/deck-core/tests/storage.rs",
+      "crates/deck-core/tests/diagnostics.rs",
+      "crates/deck-win/src/app.rs",
+      "README.md"
+    ],
+    "depends": [
+      "DIAG-001",
+      "STORAGE-007"
+    ],
+    "accept": "缺少主布局、只剩未保存副本时启动停止，不得自动生成默认布局，也不自动采用未保存副本。诊断和启动共用文件判断，有效主布局照常工作，首次保存失败后允许原编辑会话重试。",
+    "evidence": "两项旧行为回归均失败后修复，Linux 存储与诊断 20 项、Wine 23 项全过。首次启动、首次保存前均核对独立编号副本，排除当前会话自己的副本，含 Windows 大小写和文件占用场景。待原生 Windows 启动提示核验。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

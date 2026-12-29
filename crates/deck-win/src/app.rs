@@ -208,7 +208,7 @@ pub struct App {
 }
 
 fn layout_error(error: std::io::Error) -> windows::core::Error {
-    let message = format!("Could not load or save {}. Check permissions and back up the profile folder. For a missing or damaged layout, close SmoothDeck and run smoothdeck.exe --recover-layout.\n\n{error}", board_path().display());
+    let message = format!("Could not load or save {}. Back up the profile and check permissions. With SmoothDeck closed, run smoothdeck.exe --diagnose before choosing a recovery method.\n\n{error}", board_path().display());
     windows::core::Error::new(windows::Win32::Foundation::E_FAIL, message)
 }
 
