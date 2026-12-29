@@ -1264,6 +1264,17 @@ impl App {
         self.change_background(BackgroundChange::Import { source, kind });
     }
 
+    fn step_catalog(&mut self, delta: isize) {
+        if let Some(DrawerMode::AddApp { page }) = &mut self.drawer {
+            let visible = self.scene.layout.catalog_page(self.catalog.len(), *page);
+            let next = visible.page.step(delta);
+            if next != *page {
+                *page = next;
+                self.dirty = true;
+            }
+        }
+    }
+
     fn add_desktop_apps(&mut self, items: impl IntoIterator<Item = AppItem>) {
         let mut batch = items.into_iter().peekable();
         if batch.peek().is_none() {
@@ -1293,10 +1304,7 @@ impl App {
                 if matches!(self.drawer, Some(DrawerMode::AddApp { .. })) {
                     self.drawer = None;
                 } else {
-                    self.open_drawer(DrawerMode::AddApp {
-                        filter: String::new(),
-                        scroll: 0,
-                    });
+                    self.open_drawer(DrawerMode::AddApp { page: 0 });
                 }
                 self.dirty = true;
             }
@@ -1547,13 +1555,7 @@ impl App {
                 self.dirty = true;
             }
             HitAction::FocusItemName => {}
-            HitAction::ScrollAddList(delta) => {
-                if let Some(DrawerMode::AddApp { ref mut scroll, .. }) = self.drawer {
-                    let next = (*scroll as i32 + delta).max(0) as usize;
-                    *scroll = next.min(self.catalog.len().saturating_sub(1));
-                    self.dirty = true;
-                }
-            }
+            HitAction::StepCatalog(delta) => self.step_catalog(delta),
             HitAction::StepFolder(delta) => self.step_folder(delta),
             HitAction::FolderTitleEdit => {
                 if self.folder_editing_title {

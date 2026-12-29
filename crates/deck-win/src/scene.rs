@@ -1,3 +1,4 @@
+mod catalog;
 mod keys;
 mod menu;
 use keys::TileKeys;
@@ -31,7 +32,7 @@ use smooth_motion::{Motion, Spring};
 use smooth_shapes::color::{rgb, Color, Palette};
 use smooth_shapes::{rect, Rect};
 use std::collections::{HashMap, HashSet};
-use std::hash::Hasher;
+use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::{h, Interface};
@@ -50,8 +51,7 @@ const BADGE_PAD: f32 = 4.0;
 pub enum DrawerMode {
     BackgroundStudio,
     AddApp {
-        filter: String,
-        scroll: usize,
+        page: usize,
     },
     Settings,
     EditItem {
@@ -99,7 +99,7 @@ pub enum HitAction {
     SaveItemEdit,
     DeleteEditingItem,
     FocusItemName,
-    ScrollAddList(i32),
+    StepCatalog(isize),
     FolderTitleEdit,
     StepFolder(isize),
 }
@@ -2516,6 +2516,14 @@ impl Scene {
         }
     }
 
+    pub(crate) fn drawer_action(&self, pt: (f32, f32)) -> Option<HitAction> {
+        self.drawer_hits_cache
+            .iter()
+            .rev()
+            .find(|zone| zone.rect.contains(pt.0, pt.1))
+            .map(|zone| zone.action.clone())
+    }
+
     fn sync_drawer(
         &mut self,
         board: &Board,
@@ -2593,12 +2601,16 @@ impl Scene {
                     dh.mix_str(&cb.name);
                 }
             }
-            DrawerMode::AddApp { scroll, .. } => {
+            DrawerMode::AddApp { page } => {
+                let view = l.catalog_page(catalog.len(), *page);
                 dh.mix_u64(2);
-                dh.mix_u64(*scroll as u64);
+                dh.mix_u64(view.page.index as u64);
                 dh.mix_u64(catalog.len() as u64);
-                for a in catalog.iter().skip(*scroll).take(16) {
-                    dh.mix_u64(icons.icon_version(a));
+                for app in &catalog[view.apps()] {
+                    dh.mix_str(&app.id);
+                    dh.mix_str(&app.name);
+                    app.target.hash(&mut dh);
+                    dh.mix_u64(icons.icon_version(app));
                 }
             }
             DrawerMode::Settings => {
@@ -2920,153 +2932,9 @@ impl Scene {
                     }
                 }
 
-                DrawerMode::AddApp { scroll, .. } => {
-                    let bw = (inner_w - 8.0) * 0.5;
-                    let r1 = rect(pad, y, bw, dm.btn_h);
-                    p.fill(r1, 10.0, pal.accent.alpha(0.32));
-                    p.text(
-                        "+ New Folder",
-                        r1,
-                        TextStyle {
-                            size: t.drawer_btn_size,
-                            weight: 600,
-                            align: Align::Center,
-                            color: pal.text,
-                            wrap: false,
-                        },
-                    );
-                    push_hit(&mut local_hits, r1, HitAction::NewFolderCard);
-
-                    let r2 = rect(r1.right() + 8.0, y, bw, dm.btn_h);
-                    p.fill(r2, 10.0, pal.card);
-                    p.stroke(r2, 10.0, 1.0, pal.line);
-                    p.text(
-                        "Smart Group",
-                        r2,
-                        TextStyle {
-                            size: t.drawer_btn_size,
-                            weight: 600,
-                            align: Align::Center,
-                            color: pal.text,
-                            wrap: false,
-                        },
-                    );
-                    push_hit(&mut local_hits, r2, HitAction::SmartGroupFolders);
-                    y += dm.btn_h + 6.0;
-
-                    let r3 = rect(pad, y, bw, dm.btn_h);
-                    p.fill(r3, 10.0, pal.card);
-                    p.stroke(r3, 10.0, 1.0, pal.line);
-                    p.text(
-                        "+ Exe / File",
-                        r3,
-                        TextStyle {
-                            size: t.drawer_btn_size,
-                            weight: 600,
-                            align: Align::Center,
-                            color: pal.text,
-                            wrap: false,
-                        },
-                    );
-                    push_hit(&mut local_hits, r3, HitAction::AddCustomFile);
-
-                    let r4 = rect(r3.right() + 8.0, y, bw, dm.btn_h);
-                    p.fill(r4, 10.0, pal.card);
-                    p.stroke(r4, 10.0, 1.0, pal.line);
-                    p.text(
-                        "+ New Page",
-                        r4,
-                        TextStyle {
-                            size: t.drawer_btn_size,
-                            weight: 600,
-                            align: Align::Center,
-                            color: pal.text,
-                            wrap: false,
-                        },
-                    );
-                    push_hit(&mut local_hits, r4, HitAction::NewEmptyPage);
-                    y += dm.btn_h + 10.0;
-
-                    p.text(
-                        &format!("Installed Windows Apps ({})", catalog.len()),
-                        rect(pad, y, inner_w - 64.0, dm.section_h),
-                        TextStyle {
-                            size: t.drawer_section_size,
-                            weight: 600,
-                            align: Align::Left,
-                            color: pal.dim,
-                            wrap: false,
-                        },
-                    );
-                    let up_r = rect(
-                        dr_w - pad - 56.0,
-                        y + (dm.section_h - 22.0) * 0.5,
-                        24.0,
-                        22.0,
-                    );
-                    let dn_r = rect(
-                        dr_w - pad - 26.0,
-                        y + (dm.section_h - 22.0) * 0.5,
-                        24.0,
-                        22.0,
-                    );
-                    p.fill(up_r, 6.0, pal.track);
-                    p.fill(dn_r, 6.0, pal.track);
-                    p.icon('\u{E70E}', up_r, 10.0, pal.text);
-                    p.icon('\u{E70D}', dn_r, 10.0, pal.text);
-                    push_hit(&mut local_hits, up_r, HitAction::ScrollAddList(-6));
-                    push_hit(&mut local_hits, dn_r, HitAction::ScrollAddList(6));
-                    y += dm.section_h + 6.0;
-
-                    let row_h = dm.catalog_row_h;
-                    let icon_sq = (row_h - 12.0).clamp(28.0, 36.0);
-                    let max_rows =
-                        ((body_rect.bottom() - y) / (row_h + 4.0)).floor().max(1.0) as usize;
-                    for (offset, app) in catalog.iter().skip(*scroll).take(max_rows).enumerate() {
-                        let cat_idx = *scroll + offset;
-                        let row = rect(pad, y, inner_w, row_h);
-                        p.fill(row, 10.0, pal.card);
-                        let slot = Slot::App(app.clone());
-                        paint_slot_icon_only(
-                            p,
-                            &slot,
-                            rect(
-                                row.x + 8.0,
-                                row.y + (row_h - icon_sq) * 0.5,
-                                icon_sq,
-                                icon_sq,
-                            ),
-                            icons,
-                            &pal,
-                        );
-                        let text_x = row.x + 16.0 + icon_sq;
-                        p.text(
-                            &app.name,
-                            rect(
-                                text_x,
-                                row.y,
-                                (row.right() - text_x - 34.0).max(40.0),
-                                row.h,
-                            ),
-                            TextStyle {
-                                size: t.drawer_row_title_size,
-                                weight: 500,
-                                align: Align::Left,
-                                color: pal.text,
-                                wrap: false,
-                            },
-                        );
-                        p.icon(
-                            '\u{E710}',
-                            rect(row.right() - 32.0, row.y, 24.0, row.h),
-                            12.0,
-                            pal.accent,
-                        );
-                        push_hit(&mut local_hits, row, HitAction::AddCatalogApp(cat_idx));
-                        y += row_h + 4.0;
-                    }
+                DrawerMode::AddApp { page } => {
+                    catalog::paint(p, &l, *page, catalog, icons, &pal, &mut local_hits);
                 }
-
                 DrawerMode::Settings => {
                     paint_section(p, &mut y, "Global Hotkey");
                     let bw = (inner_w - 8.0) * 0.5;

@@ -604,6 +604,27 @@
     "evidence": "复现抽屉高 240 DIP、原第一行底边 283 DIP。工具和列表按逻辑行分页，360 组尺寸、字号、占位与目录长度（含空和 301 项）均验证无漏项或越界。Windows GNU Clippy 通过。"
   },
   {
+    "id": "CATALOG-002",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/scene.rs",
+      "crates/deck-win/src/scene/catalog.rs",
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app/input.rs",
+      "crates/deck-win/src/app/desktop_input.rs",
+      "tests/windows/README.md",
+      "README.md"
+    ],
+    "depends": [
+      "CATALOG-001"
+    ],
+    "accept": "添加抽屉按实际容纳行数展示组织工具与安装目录。页脚、滚轮和翻页键切换同一页，缓存与点击只用可见应用，空白和禁用控件不穿透。",
+    "evidence": "添加抽屉已共用目录页绘制、缓存和绝对命中，不再固定跳过 2 项或 6 项。Windows GNU 全目标 Clippy 和 Wine 下 37 项窗口测试通过，含 127 项全遍历、空列表和末页按钮，待原生目录与图标验收。"
+  },
+  {
     "id": "LAYOUT-001",
     "milestone": "0.4",
     "priority": 0,

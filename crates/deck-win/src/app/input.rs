@@ -160,6 +160,17 @@ impl App {
             }
             return;
         }
+        if matches!(self.drawer, Some(DrawerMode::AddApp { .. })) {
+            match vk {
+                0x1B => self.execute_action(HitAction::CloseDrawer),
+                0x21 | 0x25 => self.step_catalog(-1),
+                0x22 | 0x27 => self.step_catalog(1),
+                0x24 => self.step_catalog(isize::MIN),
+                0x23 => self.step_catalog(isize::MAX),
+                _ => {}
+            }
+            return;
+        }
         if self.open_folder.is_some() && matches!(vk, 0x21 | 0x22 | 0x25 | 0x27) {
             if self.drawer.is_none() && self.context_menu.is_none() {
                 self.step_folder(if matches!(vk, 0x21 | 0x25) { -1 } else { 1 });

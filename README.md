@@ -113,6 +113,12 @@ visibility and taskbar recovery.
 
 ### Shortcuts and search
 
+**Add & Organize** puts folder, grouping, file and new-page controls on
+the first page. Use the footer arrows, the wheel inside the drawer or
+Page Up / Page Down to browse all installed apps. Home returns to the tools,
+End opens the last page and Esc closes the drawer. On a compact display
+the first installed app may be on page two.
+
 Search and pinning treat Windows paths with different casing or separators
 as the same location. Two shortcuts to one executable stay distinct when
 their arguments or working directories differ. HTTP and HTTPS links retain

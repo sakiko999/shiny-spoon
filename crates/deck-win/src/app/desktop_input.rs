@@ -695,18 +695,18 @@ impl App {
         {
             return;
         }
-        if self.drawer.is_some()
-            && self
-                .scene
-                .layout
-                .drawer_rect
-                .contains(self.last_cursor_dip.0, self.last_cursor_dip.1)
-        {
-            if let Some(DrawerMode::AddApp { ref mut scroll, .. }) = self.drawer {
-                let step: i32 = if delta > 0 { -2 } else { 2 };
-                let next = (*scroll as i32 + step).max(0) as usize;
-                *scroll = next.min(self.catalog.len().saturating_sub(1));
-                self.dirty = true;
+        if self.drawer.is_some() {
+            if delta == 0
+                || !self
+                    .scene
+                    .layout
+                    .drawer_rect
+                    .contains(self.last_cursor_dip.0, self.last_cursor_dip.1)
+            {
+                return;
+            }
+            if matches!(self.drawer, Some(DrawerMode::AddApp { .. })) {
+                self.step_catalog(if delta > 0 { -1 } else { 1 });
                 return;
             }
             let step = if delta > 0 { -48.0 } else { 48.0 };
@@ -739,6 +739,9 @@ impl App {
     }
 
     fn hit_ui_action(&self, pt: (f32, f32)) -> Option<HitAction> {
+        if self.drawer.is_some() && self.scene.layout.drawer_rect.contains(pt.0, pt.1) {
+            return self.scene.drawer_action(pt);
+        }
         for hz in self.scene.hits.iter().rev() {
             if hz.rect.contains(pt.0, pt.1) {
                 return Some(hz.action.clone());
