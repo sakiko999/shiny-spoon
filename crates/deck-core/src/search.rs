@@ -60,7 +60,12 @@ pub fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
 }
 
 /// Search across dock, pages, folders, and optional discovered catalog. Deduplicated by target key.
-pub fn search_apps(board: &Board, catalog: &[AppItem], query: &str, limit: usize) -> Vec<SearchResult> {
+pub fn search_apps(
+    board: &Board,
+    catalog: &[AppItem],
+    query: &str,
+    limit: usize,
+) -> Vec<SearchResult> {
     let q = query.trim();
     if q.is_empty() {
         return Vec::new();
@@ -99,7 +104,8 @@ pub fn search_apps(board: &Board, catalog: &[AppItem], query: &str, limit: usize
                 Slot::Folder(f) => {
                     let folder_boost = fuzzy_score(q, &f.name).map_or(0, |s| (s / 5).min(60));
                     for (ii, a) in f.items.iter().enumerate() {
-                        let base = fuzzy_score(q, &a.name).or_else(|| (folder_boost > 0).then_some(folder_boost));
+                        let base = fuzzy_score(q, &a.name)
+                            .or_else(|| (folder_boost > 0).then_some(folder_boost));
                         if let Some(score) = base {
                             if seen.insert(a.dedup_key()) {
                                 results.push(SearchResult {

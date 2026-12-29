@@ -10,9 +10,8 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW,
-    RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE,
-    REG_SZ,
+    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+    HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ,
 };
 use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OPENFILENAMEW,
@@ -113,7 +112,10 @@ pub fn monitor_for_window(h: isize) -> MonitorInfo {
         let dpi = GetDpiForWindow(hw);
         let mut info = monitor_info_from_hmonitor(mon, (dpi > 0).then_some(dpi));
         let mut rc = RECT::default();
-        if GetClientRect(hw, &mut rc).is_ok() && rc.right - rc.left >= 640 && rc.bottom - rc.top >= 460 {
+        if GetClientRect(hw, &mut rc).is_ok()
+            && rc.right - rc.left >= 640
+            && rc.bottom - rc.top >= 460
+        {
             info.w = rc.right - rc.left;
             info.h = rc.bottom - rc.top;
         }
@@ -298,8 +300,14 @@ const RUN_VALUE: &str = "SmoothDeck";
 pub fn startup_enabled() -> bool {
     unsafe {
         let mut hkey = HKEY::default();
-        if RegOpenKeyExW(HKEY_CURRENT_USER, &HSTRING::from(RUN_KEY), Some(0), KEY_READ, &mut hkey)
-            .is_err()
+        if RegOpenKeyExW(
+            HKEY_CURRENT_USER,
+            &HSTRING::from(RUN_KEY),
+            Some(0),
+            KEY_READ,
+            &mut hkey,
+        )
+        .is_err()
         {
             return false;
         }
@@ -340,10 +348,15 @@ pub fn set_startup(enable: bool) -> bool {
             if let Ok(exe) = std::env::current_exe() {
                 let cmd = format!("\"{}\"", exe.to_string_lossy());
                 let w = wide(&cmd);
-                let bytes =
-                    std::slice::from_raw_parts(w.as_ptr() as *const u8, w.len() * 2);
-                RegSetValueExW(hkey, &HSTRING::from(RUN_VALUE), Some(0), REG_SZ, Some(bytes))
-                    .is_ok()
+                let bytes = std::slice::from_raw_parts(w.as_ptr() as *const u8, w.len() * 2);
+                RegSetValueExW(
+                    hkey,
+                    &HSTRING::from(RUN_VALUE),
+                    Some(0),
+                    REG_SZ,
+                    Some(bytes),
+                )
+                .is_ok()
             } else {
                 false
             }
@@ -357,7 +370,11 @@ pub fn set_startup(enable: bool) -> bool {
 
 /// Show native Windows file chooser dialog.
 /// `filter_pairs`: e.g. `&[("Images", "*.png;*.jpg;*.jpeg;*.webp;*.bmp"), ("All Files", "*.*")]`
-pub fn open_file_dialog(owner: isize, title: &str, filter_pairs: &[(&str, &str)]) -> Option<PathBuf> {
+pub fn open_file_dialog(
+    owner: isize,
+    title: &str,
+    filter_pairs: &[(&str, &str)],
+) -> Option<PathBuf> {
     let mut filter: Vec<u16> = Vec::new();
     for (desc, pattern) in filter_pairs {
         filter.extend(desc.encode_utf16());

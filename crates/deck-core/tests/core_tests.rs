@@ -35,11 +35,31 @@ fn layout_geometry_is_ordered_and_bounded_across_dpi_sizes() {
 #[test]
 fn pack_page_slots_places_mixed_sizes_without_overlap() {
     let slots = vec![
-        Slot::Folder(FolderItem { id: "f1".into(), name: "Wide".into(), size: FolderSize::Wide, items: vec![app("1", "A")] }),
-        Slot::Folder(FolderItem { id: "f2".into(), name: "Med".into(), size: FolderSize::Medium, items: vec![app("2", "B")] }),
-        Slot::Folder(FolderItem { id: "f3".into(), name: "Strip".into(), size: FolderSize::Strip, items: vec![app("3", "C")] }),
+        Slot::Folder(FolderItem {
+            id: "f1".into(),
+            name: "Wide".into(),
+            size: FolderSize::Wide,
+            items: vec![app("1", "A")],
+        }),
+        Slot::Folder(FolderItem {
+            id: "f2".into(),
+            name: "Med".into(),
+            size: FolderSize::Medium,
+            items: vec![app("2", "B")],
+        }),
+        Slot::Folder(FolderItem {
+            id: "f3".into(),
+            name: "Strip".into(),
+            size: FolderSize::Strip,
+            items: vec![app("3", "C")],
+        }),
         Slot::App(app("a1", "Solo")),
-        Slot::Folder(FolderItem { id: "f4".into(), name: "Large".into(), size: FolderSize::Large, items: vec![app("4", "D")] }),
+        Slot::Folder(FolderItem {
+            id: "f4".into(),
+            name: "Large".into(),
+            size: FolderSize::Large,
+            items: vec![app("4", "D")],
+        }),
     ];
     let placed = pack_page_slots(&slots, 8, 4);
     assert_eq!(placed.len(), slots.len());
@@ -81,7 +101,11 @@ fn drag_intent_supports_expanded_cards_cross_folder_and_extract() {
     let a1_icon = l.slot_icon_rect_in(l.placed_rect(&placed[2]));
 
     // Dragging an app from Folder 1 onto Folder 2 card inserts into Folder 2
-    let from_f1 = Some(ItemLocation::FolderItem { page: 0, folder: 0, item: 0 });
+    let from_f1 = Some(ItemLocation::FolderItem {
+        page: 0,
+        folder: 0,
+        item: 0,
+    });
     assert_eq!(
         resolve_drag_intent(&l, &board, false, from_f1, None, 0, f2_card.center_point()),
         DragIntent::InsertIntoFolder { page: 0, slot: 1 }
@@ -104,11 +128,27 @@ fn drag_intent_supports_expanded_cards_cross_folder_and_extract() {
     // Dock drop works left and right of dock item center
     let dock0 = l.dock_slot_rect(0);
     assert_eq!(
-        resolve_drag_intent(&l, &board, false, None, None, 0, (dock0.cx() - 8.0, dock0.cy())),
+        resolve_drag_intent(
+            &l,
+            &board,
+            false,
+            None,
+            None,
+            0,
+            (dock0.cx() - 8.0, dock0.cy())
+        ),
         DragIntent::DropToDock { index: 0 }
     );
     assert_eq!(
-        resolve_drag_intent(&l, &board, false, None, None, 0, (dock0.cx() + 8.0, dock0.cy())),
+        resolve_drag_intent(
+            &l,
+            &board,
+            false,
+            None,
+            None,
+            0,
+            (dock0.cx() + 8.0, dock0.cy())
+        ),
         DragIntent::DropToDock { index: 1 }
     );
     // Folders cannot be dropped into the dock
@@ -142,8 +182,13 @@ fn folder_merge_insert_extract_resize_and_auto_dissolve() {
     assert!(cycle_folder_size(&mut board, 0, 0));
     assert_eq!(get_folder(&board, 0, 0).unwrap().size, FolderSize::Wide);
 
-    insert_into_folder(&mut board, ItemLocation::PageSlot { page: 0, slot: 1 }, 0, 0)
-        .expect("insert succeeds");
+    insert_into_folder(
+        &mut board,
+        ItemLocation::PageSlot { page: 0, slot: 1 },
+        0,
+        0,
+    )
+    .expect("insert succeeds");
     assert_eq!(get_folder(&board, 0, 0).unwrap().items.len(), 3);
 
     assert!(extract_from_folder(&mut board, 0, 0, 2, 0, 1));
@@ -159,11 +204,30 @@ fn folder_merge_insert_extract_resize_and_auto_dissolve() {
 fn cross_folder_insert_moves_item_cleanly() {
     let mut board = Board::default();
     board.pages[0].slots = vec![
-        Slot::Folder(FolderItem { id: "f1".into(), name: "A".into(), size: FolderSize::Medium, items: vec![app("1", "One"), app("2", "Two")] }),
-        Slot::Folder(FolderItem { id: "f2".into(), name: "B".into(), size: FolderSize::Medium, items: vec![app("3", "Three")] }),
+        Slot::Folder(FolderItem {
+            id: "f1".into(),
+            name: "A".into(),
+            size: FolderSize::Medium,
+            items: vec![app("1", "One"), app("2", "Two")],
+        }),
+        Slot::Folder(FolderItem {
+            id: "f2".into(),
+            name: "B".into(),
+            size: FolderSize::Medium,
+            items: vec![app("3", "Three")],
+        }),
     ];
-    insert_into_folder(&mut board, ItemLocation::FolderItem { page: 0, folder: 0, item: 0 }, 0, 1)
-        .expect("cross-folder move succeeds");
+    insert_into_folder(
+        &mut board,
+        ItemLocation::FolderItem {
+            page: 0,
+            folder: 0,
+            item: 0,
+        },
+        0,
+        1,
+    )
+    .expect("cross-folder move succeeds");
     // f1 auto-dissolved to App("2"), f2 now has 2 items.
     assert!(matches!(&board.pages[0].slots[0], Slot::App(a) if a.id == "2"));
     assert_eq!(get_folder(&board, 0, 1).unwrap().items.len(), 2);
@@ -179,7 +243,11 @@ fn dock_overflow_evicts_to_page() {
     };
     board.pages[0].slots.push(Slot::App(app("new", "New")));
 
-    assert!(move_to_dock(&mut board, ItemLocation::PageSlot { page: 0, slot: 0 }, 0));
+    assert!(move_to_dock(
+        &mut board,
+        ItemLocation::PageSlot { page: 0, slot: 0 },
+        0
+    ));
     assert_eq!(board.dock.len(), MAX_DOCK_ITEMS);
     assert_eq!(board.dock[0].id, "new");
     assert_eq!(board.pages[0].slots.len(), 1);
@@ -253,7 +321,11 @@ fn obj_parser_triangulates_quad_computes_normals_and_normalizes() {
     for v in &mesh.vertices {
         let r = (v.pos[0] * v.pos[0] + v.pos[1] * v.pos[1] + v.pos[2] * v.pos[2]).sqrt();
         assert!((r - 1.0).abs() < 1e-4, "radius={r}");
-        assert!((v.normal[2].abs() - 1.0).abs() < 1e-4, "normal={:?}", v.normal);
+        assert!(
+            (v.normal[2].abs() - 1.0).abs() < 1e-4,
+            "normal={:?}",
+            v.normal
+        );
     }
     assert!(Mesh::parse("# empty\nv 1 2 3\n").is_err());
 }
@@ -300,7 +372,10 @@ fn copy_pin_unpin_and_reorder_preserve_desktop_slots() {
     board.pages[0].slots.push(Slot::App(chrome.clone()));
 
     assert!(pin_app_to_dock(&mut board, chrome.clone()));
-    assert!(!pin_app_to_dock(&mut board, chrome.clone()), "dedups pinned app");
+    assert!(
+        !pin_app_to_dock(&mut board, chrome.clone()),
+        "dedups pinned app"
+    );
     assert_eq!(board.dock.len(), 1);
     assert_eq!(board.pages[0].slots.len(), 1, "desktop slot preserved");
 
@@ -312,12 +387,19 @@ fn copy_pin_unpin_and_reorder_preserve_desktop_slots() {
 
     assert!(unpin_from_dock_by_key(&mut board, &chrome.dedup_key()));
     assert_eq!(board.dock.len(), 2);
-    assert_eq!(board.pages[0].slots.len(), 1, "unpin leaves desktop untouched");
+    assert_eq!(
+        board.pages[0].slots.len(),
+        1,
+        "unpin leaves desktop untouched"
+    );
     assert!(!unpin_from_dock_by_key(&mut board, "nonexistent"));
 
     // Respects MAX_DOCK_ITEMS cap.
     for i in 0..(MAX_DOCK_ITEMS + 4) {
-        let _ = pin_app_to_dock(&mut board, app(&format!("extra-{i}"), &format!("Extra {i}")));
+        let _ = pin_app_to_dock(
+            &mut board,
+            app(&format!("extra-{i}"), &format!("Extra {i}")),
+        );
     }
     assert_eq!(board.dock.len(), MAX_DOCK_ITEMS);
 }
@@ -495,7 +577,10 @@ fn taskbar_layout_overflow_text_scale_and_fitts_hit_testing() {
                 let entries = merge_taskbar_entries(&pinned, &running, &[]);
                 let l = compute_taskbar_layout(w, h, ts, &entries, clock);
 
-                assert!(l.main_island.x >= TASKBAR_OUTER_MARGIN - 0.5, "{w}x{h} ts={ts} n={count}");
+                assert!(
+                    l.main_island.x >= TASKBAR_OUTER_MARGIN - 0.5,
+                    "{w}x{h} ts={ts} n={count}"
+                );
                 assert!(
                     l.main_island.right() + TASKBAR_ISLAND_GAP <= l.right_island.x + 0.5,
                     "islands collided on {w}x{h} ts={ts} n={count}: main={:?} right={:?}",
@@ -520,7 +605,9 @@ fn taskbar_layout_overflow_text_scale_and_fitts_hit_testing() {
                 let menu_items = build_chrome_context_menu(false);
                 let menu_r = context_menu_rect(&l, l.right_island.cx(), menu_items.len(), ts);
                 assert!(menu_r.bottom() <= l.main_island.y - 9.5);
-                assert!(menu_r.x >= TASKBAR_OUTER_MARGIN && menu_r.right() <= w - TASKBAR_OUTER_MARGIN);
+                assert!(
+                    menu_r.x >= TASKBAR_OUTER_MARGIN && menu_r.right() <= w - TASKBAR_OUTER_MARGIN
+                );
 
                 // Fitts's Law: bottom edge below Home hits HomeButton; bottom-right corner hits ShowDesktop
                 assert_eq!(
@@ -534,7 +621,10 @@ fn taskbar_layout_overflow_text_scale_and_fitts_hit_testing() {
                 // Gap between islands is click-through
                 let mid_gap = (l.main_island.right() + l.right_island.x) * 0.5;
                 if l.right_island.x - l.main_island.right() > 2.0 {
-                    assert_eq!(hit_test_taskbar(&l, &entries, (mid_gap, l.main_island.cy())), None);
+                    assert_eq!(
+                        hit_test_taskbar(&l, &entries, (mid_gap, l.main_island.cy())),
+                        None
+                    );
                 }
 
                 // Input regions extend to screen bottom/right and exclude tooltip
@@ -576,10 +666,22 @@ fn screen_layout_zero_clipping_across_text_scales_and_taskbar_mode() {
                     let bottom_floor = h - l.bottom_inset;
 
                     assert!(l.top_bar.bottom() < l.grid_bounds.y, "{w}x{h} ts={ts}");
-                    assert!(l.grid_bounds.bottom() <= l.dots_pill.y + 0.5, "{w}x{h} ts={ts}");
-                    assert!(l.dots_pill.bottom() <= l.dock_pill.y + 0.5, "{w}x{h} ts={ts}");
-                    assert!(l.dock_pill.bottom() <= bottom_floor + 0.5, "{w}x{h} ts={ts}");
-                    assert!(l.drawer_rect.bottom() <= bottom_floor + 0.5, "{w}x{h} ts={ts}");
+                    assert!(
+                        l.grid_bounds.bottom() <= l.dots_pill.y + 0.5,
+                        "{w}x{h} ts={ts}"
+                    );
+                    assert!(
+                        l.dots_pill.bottom() <= l.dock_pill.y + 0.5,
+                        "{w}x{h} ts={ts}"
+                    );
+                    assert!(
+                        l.dock_pill.bottom() <= bottom_floor + 0.5,
+                        "{w}x{h} ts={ts}"
+                    );
+                    assert!(
+                        l.drawer_rect.bottom() <= bottom_floor + 0.5,
+                        "{w}x{h} ts={ts}"
+                    );
                     assert!(l.drawer_rect.right() <= w, "{w}x{h} ts={ts}");
 
                     if show_close_btn {
@@ -603,7 +705,8 @@ fn screen_layout_zero_clipping_across_text_scales_and_taskbar_mode() {
                     let st = l.search_tile_rect(0);
                     let sub_h = (l.typo.sub_label_size * 1.35 + 2.0).ceil();
                     assert!(
-                        6.0 + l.icon_size + 5.0 + l.typo.tile_label_line_h + 3.0 + sub_h <= st.h + 0.5,
+                        6.0 + l.icon_size + 5.0 + l.typo.tile_label_line_h + 3.0 + sub_h
+                            <= st.h + 0.5,
                         "search tile overflow on {w}x{h} ts={ts}: st={st:?}"
                     );
 

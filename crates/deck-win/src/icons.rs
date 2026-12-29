@@ -63,7 +63,12 @@ impl IconStore {
                     });
                     // Coalesce bursts of finished icons into a single UI wake message.
                     if !wake_worker.swap(true, Ordering::AcqRel) {
-                        let _ = PostMessageW(Some(hwnd(host_hwnd)), WM_ICON_READY, WPARAM(0), LPARAM(0));
+                        let _ = PostMessageW(
+                            Some(hwnd(host_hwnd)),
+                            WM_ICON_READY,
+                            WPARAM(0),
+                            LPARAM(0),
+                        );
                     }
                 }
                 CoUninitialize();

@@ -168,13 +168,9 @@ pub(crate) fn query_process_path(pid: u32) -> Option<String> {
         let proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buf = [0u16; 1024];
         let mut len = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(
-            proc,
-            PROCESS_NAME_WIN32,
-            PWSTR(buf.as_mut_ptr()),
-            &mut len,
-        )
-        .is_ok();
+        let ok =
+            QueryFullProcessImageNameW(proc, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len)
+                .is_ok();
         let _ = CloseHandle(proc);
         if ok && len > 0 {
             Some(String::from_utf16_lossy(&buf[..len as usize]))
@@ -262,9 +258,7 @@ pub fn find_desktop_shell_handles() -> Option<DesktopShellHandles> {
         // 3. Windows 11 22H2/23H2 raised desktop: SHELLDLL_DefView is reparented under a top-level WorkerW.
         if def_view.is_none() {
             let mut after: Option<HWND> = None;
-            while let Ok(worker) =
-                FindWindowExW(None, after, w!("WorkerW"), PCWSTR::null())
-            {
+            while let Ok(worker) = FindWindowExW(None, after, w!("WorkerW"), PCWSTR::null()) {
                 if worker.is_invalid() {
                     break;
                 }
@@ -282,7 +276,10 @@ pub fn find_desktop_shell_handles() -> Option<DesktopShellHandles> {
         let def_view = def_view?;
         let list_view =
             FindWindowExW(Some(def_view), None, w!("SysListView32"), PCWSTR::null()).ok()?;
-        Some(DesktopShellHandles { host_top, list_view })
+        Some(DesktopShellHandles {
+            host_top,
+            list_view,
+        })
     }
 }
 
@@ -638,7 +635,8 @@ pub fn settle_taskbar_autohide() {
                 return false;
             }
             let m = info.rcMonitor;
-            let bar_area = ((rc.right - rc.left).max(0) as i64) * ((rc.bottom - rc.top).max(0) as i64);
+            let bar_area =
+                ((rc.right - rc.left).max(0) as i64) * ((rc.bottom - rc.top).max(0) as i64);
             let overlap_w = (rc.right.min(m.right) - rc.left.max(m.left)).max(0) as i64;
             let overlap_h = (rc.bottom.min(m.bottom) - rc.top.max(m.top)).max(0) as i64;
             bar_area > 0 && overlap_w * overlap_h * 2 > bar_area && !PtInRect(&rc, cursor).as_bool()
@@ -656,7 +654,15 @@ pub fn toggle_show_desktop() -> bool {
     let Some(bar) = explorer_taskbar_windows().into_iter().next() else {
         return false;
     };
-    unsafe { PostMessageW(Some(bar), WM_COMMAND, WPARAM(EXPLORER_SHOW_DESKTOP_CMD), LPARAM(0)).is_ok() }
+    unsafe {
+        PostMessageW(
+            Some(bar),
+            WM_COMMAND,
+            WPARAM(EXPLORER_SHOW_DESKTOP_CMD),
+            LPARAM(0),
+        )
+        .is_ok()
+    }
 }
 
 /// RAII Windows AppBar reservation along the bottom edge of a monitor.

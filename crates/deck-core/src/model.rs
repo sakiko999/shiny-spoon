@@ -46,7 +46,10 @@ pub struct Page {
 
 impl Page {
     pub fn new(id: impl Into<String>) -> Self {
-        Self { id: id.into(), slots: Vec::new() }
+        Self {
+            id: id.into(),
+            slots: Vec::new(),
+        }
     }
 }
 
@@ -101,7 +104,9 @@ impl AppItem {
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AppTarget {
-    ShellApp { aumid: String },
+    ShellApp {
+        aumid: String,
+    },
     Executable {
         path: String,
         #[serde(default)]
@@ -109,8 +114,12 @@ pub enum AppTarget {
         #[serde(default)]
         workdir: String,
     },
-    Url { url: String },
-    FolderPath { path: String },
+    Url {
+        url: String,
+    },
+    FolderPath {
+        path: String,
+    },
 }
 
 impl AppTarget {
@@ -254,21 +263,48 @@ pub const VK_SPACE: u32 = 0x20;
 
 impl Default for HotkeySpec {
     fn default() -> Self {
-        Self { modifiers: MOD_ALT, vk: VK_SPACE }
+        Self {
+            modifiers: MOD_ALT,
+            vk: VK_SPACE,
+        }
     }
 }
 
 impl HotkeySpec {
     pub fn presets() -> &'static [HotkeySpec] {
         &[
-            HotkeySpec { modifiers: MOD_ALT, vk: VK_SPACE },
-            HotkeySpec { modifiers: MOD_CONTROL, vk: VK_SPACE },
-            HotkeySpec { modifiers: MOD_WIN | MOD_SHIFT, vk: VK_SPACE },
-            HotkeySpec { modifiers: MOD_CONTROL | MOD_ALT, vk: VK_SPACE },
-            HotkeySpec { modifiers: MOD_ALT, vk: 0x51 }, // Alt+Q
-            HotkeySpec { modifiers: 0, vk: 0x77 },       // F8
-            HotkeySpec { modifiers: 0, vk: 0x78 },       // F9
-            HotkeySpec { modifiers: 0, vk: 0x79 },       // F10
+            HotkeySpec {
+                modifiers: MOD_ALT,
+                vk: VK_SPACE,
+            },
+            HotkeySpec {
+                modifiers: MOD_CONTROL,
+                vk: VK_SPACE,
+            },
+            HotkeySpec {
+                modifiers: MOD_WIN | MOD_SHIFT,
+                vk: VK_SPACE,
+            },
+            HotkeySpec {
+                modifiers: MOD_CONTROL | MOD_ALT,
+                vk: VK_SPACE,
+            },
+            HotkeySpec {
+                modifiers: MOD_ALT,
+                vk: 0x51,
+            }, // Alt+Q
+            HotkeySpec {
+                modifiers: 0,
+                vk: 0x77,
+            }, // F8
+            HotkeySpec {
+                modifiers: 0,
+                vk: 0x78,
+            }, // F9
+            HotkeySpec {
+                modifiers: 0,
+                vk: 0x79,
+            }, // F10
         ]
     }
 }
@@ -468,10 +504,24 @@ pub enum BackgroundKind {
     FrostedGlass,
     LiveDesktopBlur,
     BuiltinShader(BuiltinPreset),
-    CustomImage { id: String, path: String },
-    CustomVideo { id: String, path: String, #[serde(default = "default_true")] muted: bool },
-    CustomShader { id: String, path: String },
-    CustomModel3D { id: String, path: String },
+    CustomImage {
+        id: String,
+        path: String,
+    },
+    CustomVideo {
+        id: String,
+        path: String,
+        #[serde(default = "default_true")]
+        muted: bool,
+    },
+    CustomShader {
+        id: String,
+        path: String,
+    },
+    CustomModel3D {
+        id: String,
+        path: String,
+    },
 }
 
 impl Default for BackgroundKind {
@@ -549,7 +599,10 @@ impl BuiltinPreset {
     }
 
     pub const fn is_soft(self) -> bool {
-        matches!(self, BuiltinPreset::AuroraSilk | BuiltinPreset::LiquidNebula)
+        matches!(
+            self,
+            BuiltinPreset::AuroraSilk | BuiltinPreset::LiquidNebula
+        )
     }
 }
 
@@ -617,9 +670,18 @@ impl CustomBackground {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ItemLocation {
-    PageSlot { page: usize, slot: usize },
-    FolderItem { page: usize, folder: usize, item: usize },
-    Dock { index: usize },
+    PageSlot {
+        page: usize,
+        slot: usize,
+    },
+    FolderItem {
+        page: usize,
+        folder: usize,
+        item: usize,
+    },
+    Dock {
+        index: usize,
+    },
 }
 
 pub fn make_id(prefix: &str, seed: &str) -> String {

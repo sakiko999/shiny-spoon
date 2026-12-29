@@ -22,10 +22,6 @@ use std::rc::Rc;
 use windows::core::{Error, Interface, Result, BOOL, HSTRING};
 use windows::Foundation::Size;
 use windows::Graphics::DirectX::{DirectXAlphaMode, DirectXPixelFormat};
-use windows::UI::Composition::{
-    CompositionDrawingSurface, CompositionGraphicsDevice, CompositionStretch,
-    CompositionSurfaceBrush, SpriteVisual,
-};
 use windows::Win32::Foundation::{HMODULE, POINT, SIZE};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_COMPOSITE_MODE_SOURCE_OVER,
@@ -51,17 +47,20 @@ use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, DWRITE_FONT_STRETCH_NORMAL, DWRITE_FONT_STYLE_NORMAL,
     DWRITE_FONT_WEIGHT, DWRITE_GRID_FIT_MODE_ENABLED, DWRITE_LINE_METRICS,
     DWRITE_LINE_SPACING_METHOD_UNIFORM, DWRITE_OPTICAL_ALIGNMENT_NO_SIDE_BEARINGS,
-    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR,
-    DWRITE_PIXEL_GEOMETRY_FLAT, DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC,
-    DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC, DWRITE_TEXT_ALIGNMENT_CENTER,
-    DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING, DWRITE_TEXT_METRICS,
-    DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
+    DWRITE_PARAGRAPH_ALIGNMENT_CENTER, DWRITE_PARAGRAPH_ALIGNMENT_NEAR, DWRITE_PIXEL_GEOMETRY_FLAT,
+    DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC,
+    DWRITE_TEXT_ALIGNMENT_CENTER, DWRITE_TEXT_ALIGNMENT_LEADING, DWRITE_TEXT_ALIGNMENT_TRAILING,
+    DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_TRIMMING, DWRITE_TRIMMING_GRANULARITY_CHARACTER,
     DWRITE_WORD_WRAPPING_EMERGENCY_BREAK, DWRITE_WORD_WRAPPING_NO_WRAP,
 };
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Graphics::Dxgi::{IDXGIDevice, IDXGIDevice3};
 use windows::Win32::System::WinRT::Composition::{
     ICompositionDrawingSurfaceInterop, ICompositionGraphicsDeviceInterop, ICompositorInterop,
+};
+use windows::UI::Composition::{
+    CompositionDrawingSurface, CompositionGraphicsDevice, CompositionStretch,
+    CompositionSurfaceBrush, SpriteVisual,
 };
 use windows_numerics::{Matrix3x2, Vector2, Vector3};
 
@@ -91,7 +90,12 @@ pub fn snap_rect(r: Rect, scale: f32) -> Rect {
     if scale <= 0.0 || !scale.is_finite() {
         let x = r.x.round();
         let y = r.y.round();
-        return rect(x, y, (r.right().round() - x).max(1.0), (r.bottom().round() - y).max(1.0));
+        return rect(
+            x,
+            y,
+            (r.right().round() - x).max(1.0),
+            (r.bottom().round() - y).max(1.0),
+        );
     }
     let x = (r.x * scale).round();
     let y = (r.y * scale).round();
@@ -136,7 +140,12 @@ impl LabelTone {
 
     /// Select the appropriate tone for icons floating directly over the active background.
     pub fn for_wallpaper(bg: &BackgroundKind, dark: bool) -> Self {
-        if !dark && matches!(bg, BackgroundKind::FrostedGlass | BackgroundKind::LiveDesktopBlur) {
+        if !dark
+            && matches!(
+                bg,
+                BackgroundKind::FrostedGlass | BackgroundKind::LiveDesktopBlur
+            )
+        {
             LabelTone::WallpaperDarkOnLight
         } else {
             // Built-in shaders, custom images/videos/3D, and dark glass always use bright
@@ -296,7 +305,8 @@ fn has_font_family(dwrite: &IDWriteFactory, name: &str) -> bool {
         let mut exists = BOOL(0);
         dwrite.GetSystemFontCollection(&mut col, false).is_ok()
             && col.is_some_and(|c| {
-                c.FindFamilyName(&HSTRING::from(name), &mut index, &mut exists).is_ok()
+                c.FindFamilyName(&HSTRING::from(name), &mut index, &mut exists)
+                    .is_ok()
             })
             && exists.as_bool()
     }
@@ -370,13 +380,20 @@ impl TextEngine {
 
             let small_family = resolve_family(
                 &dwrite,
-                &["Segoe UI Variable Small", "Segoe UI Variable Text", "Segoe UI"],
+                &[
+                    "Segoe UI Variable Small",
+                    "Segoe UI Variable Text",
+                    "Segoe UI",
+                ],
             );
-            let text_family =
-                resolve_family(&dwrite, &["Segoe UI Variable Text", "Segoe UI"]);
+            let text_family = resolve_family(&dwrite, &["Segoe UI Variable Text", "Segoe UI"]);
             let display_family = resolve_family(
                 &dwrite,
-                &["Segoe UI Variable Display", "Segoe UI Variable Text", "Segoe UI"],
+                &[
+                    "Segoe UI Variable Display",
+                    "Segoe UI Variable Text",
+                    "Segoe UI",
+                ],
             );
 
             Ok(Rc::new(Self {
@@ -482,7 +499,11 @@ impl TextEngine {
             return (0.0, line_h);
         }
         let size = size.max(6.0);
-        let line_h = if line_h > 0.0 { line_h } else { default_line_h(size) };
+        let line_h = if line_h > 0.0 {
+            line_h
+        } else {
+            default_line_h(size)
+        };
         let cache_key = WidthKey {
             text: text.to_string(),
             size_centi: (size * 100.0).round() as u32,
@@ -651,7 +672,11 @@ impl TextEngine {
         tabular_figures: bool,
     ) -> Result<IDWriteTextLayout> {
         let size = size.max(6.0);
-        let line_h = if line_h > 0.0 { line_h } else { default_line_h(size) };
+        let line_h = if line_h > 0.0 {
+            line_h
+        } else {
+            default_line_h(size)
+        };
         let utf16: Vec<u16> = text.encode_utf16().collect();
 
         if max_lines <= 1 {
@@ -779,9 +804,15 @@ impl TextEngine {
             ..Default::default()
         };
         let bmp = unsafe {
-            self.scratch_dc
-                .borrow()
-                .CreateBitmap(D2D_SIZE_U { width: w, height: h }, None, 0, &props)?
+            self.scratch_dc.borrow().CreateBitmap(
+                D2D_SIZE_U {
+                    width: w,
+                    height: h,
+                },
+                None,
+                0,
+                &props,
+            )?
         };
         *self.scratch_bmp.borrow_mut() = Some(ScratchBitmap {
             w,
@@ -911,7 +942,10 @@ impl TextSurface {
                 sdc.Clear(None);
                 let mask_brush = sdc.CreateSolidColorBrush(&d2d_color(Color::WHITE), None)?;
                 sdc.DrawTextLayout(
-                    Vector2 { X: pad_dip, Y: pad_dip },
+                    Vector2 {
+                        X: pad_dip,
+                        Y: pad_dip,
+                    },
                     &layout,
                     &mask_brush,
                     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP,
@@ -959,7 +993,10 @@ impl TextSurface {
 
                 let fg_brush = dc.CreateSolidColorBrush(&d2d_color(fg), None)?;
                 dc.DrawTextLayout(
-                    Vector2 { X: pad_dip, Y: pad_dip },
+                    Vector2 {
+                        X: pad_dip,
+                        Y: pad_dip,
+                    },
                     &layout,
                     &fg_brush,
                     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP,
@@ -1075,7 +1112,10 @@ impl TextSurface {
                 sdc.Clear(None);
                 let p_mask = sdc.CreateSolidColorBrush(&d2d_color(Color::WHITE), None)?;
                 sdc.DrawTextLayout(
-                    Vector2 { X: pad_dip, Y: pad_dip },
+                    Vector2 {
+                        X: pad_dip,
+                        Y: pad_dip,
+                    },
                     &primary_layout,
                     &p_mask,
                     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP,
@@ -1141,7 +1181,10 @@ impl TextSurface {
 
                 let p_brush = dc.CreateSolidColorBrush(&d2d_color(fg_primary), None)?;
                 dc.DrawTextLayout(
-                    Vector2 { X: pad_dip, Y: pad_dip },
+                    Vector2 {
+                        X: pad_dip,
+                        Y: pad_dip,
+                    },
                     &primary_layout,
                     &p_brush,
                     D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP,

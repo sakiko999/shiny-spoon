@@ -18,10 +18,6 @@ use windows::Foundation::{Size, Uri};
 use windows::Graphics::Effects::IGraphicsEffectSource;
 use windows::Media::Core::MediaSource;
 use windows::Media::Playback::{MediaPlayer, MediaPlayerSurface};
-use windows::UI::Composition::{
-    CompositionBrush, CompositionEffectSourceParameter, CompositionStretch, ContainerVisual,
-    SpriteVisual, Visual,
-};
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::{
     ID3DBlob, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
@@ -41,6 +37,10 @@ use windows::Win32::System::LibraryLoader::{
     GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32,
 };
 use windows::Win32::System::WinRT::Composition::ICompositorInterop;
+use windows::UI::Composition::{
+    CompositionBrush, CompositionEffectSourceParameter, CompositionStretch, ContainerVisual,
+    SpriteVisual, Visual,
+};
 use windows_numerics::{Vector2, Vector3};
 
 #[repr(C)]
@@ -232,7 +232,10 @@ impl GpuCore {
             Height: h,
             Format: DXGI_FORMAT_B8G8R8A8_UNORM,
             Stereo: false.into(),
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             BufferUsage: DXGI_USAGE_RENDER_TARGET_OUTPUT,
             BufferCount: 2,
             Scaling: DXGI_SCALING_STRETCH,
@@ -246,7 +249,8 @@ impl GpuCore {
                 .map_err(|e| format!("CreateSwapChainForComposition failed: {}", e.message()))?
         };
 
-        let back_buf: ID3D11Texture2D = unsafe { swap_chain.GetBuffer(0).map_err(|e| e.message())? };
+        let back_buf: ID3D11Texture2D =
+            unsafe { swap_chain.GetBuffer(0).map_err(|e| e.message())? };
         let mut rtv = None;
         unsafe {
             device
@@ -270,7 +274,8 @@ impl GpuCore {
         let bg_vs = bg_vs.ok_or("bg_vs None")?;
         let bg_ps = bg_ps.ok_or("bg_ps None")?;
 
-        let frame_cb = create_constant_buffer(&device, std::mem::size_of::<FrameConstants>() as u32)?;
+        let frame_cb =
+            create_constant_buffer(&device, std::mem::size_of::<FrameConstants>() as u32)?;
         let model = match mesh {
             Some(m) => Some(create_model_pipeline(&device, w, h, m)?),
             None => None,
@@ -290,10 +295,16 @@ impl GpuCore {
         brush
             .SetStretch(CompositionStretch::Fill)
             .map_err(|e| e.message())?;
-        let visual = gfx.compositor.CreateSpriteVisual().map_err(|e| e.message())?;
+        let visual = gfx
+            .compositor
+            .CreateSpriteVisual()
+            .map_err(|e| e.message())?;
         visual.SetBrush(&brush).map_err(|e| e.message())?;
         visual
-            .SetSize(Vector2 { X: display_w as f32, Y: display_h as f32 })
+            .SetSize(Vector2 {
+                X: display_w as f32,
+                Y: display_h as f32,
+            })
             .map_err(|e| e.message())?;
 
         Ok((
@@ -340,14 +351,17 @@ impl GpuCore {
             let dsv_opt = self.model.as_ref().map(|m| m.dsv.clone());
             self.ctx.OMSetRenderTargets(Some(&rtvs), dsv_opt.as_ref());
             if let Some(ref dsv) = dsv_opt {
-                self.ctx.ClearDepthStencilView(dsv, D3D11_CLEAR_DEPTH.0, 1.0, 0);
+                self.ctx
+                    .ClearDepthStencilView(dsv, D3D11_CLEAR_DEPTH.0, 1.0, 0);
             }
 
             self.ctx.IASetInputLayout(None);
-            self.ctx.IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            self.ctx
+                .IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
             self.ctx.VSSetShader(&self.bg_vs, None);
             self.ctx.PSSetShader(&self.bg_ps, None);
-            self.ctx.PSSetConstantBuffers(0, Some(&[Some(self.frame_cb.clone())]));
+            self.ctx
+                .PSSetConstantBuffers(0, Some(&[Some(self.frame_cb.clone())]));
             self.ctx.Draw(3, 0);
 
             if let Some(ref m) = self.model {
@@ -373,12 +387,20 @@ impl GpuCore {
                 self.ctx.IASetInputLayout(&m.input_layout);
                 let stride = std::mem::size_of::<Vertex3D>() as u32;
                 let offset = 0u32;
-                self.ctx.IASetVertexBuffers(0, 1, Some(&Some(m.vb.clone())), Some(&stride), Some(&offset));
+                self.ctx.IASetVertexBuffers(
+                    0,
+                    1,
+                    Some(&Some(m.vb.clone())),
+                    Some(&stride),
+                    Some(&offset),
+                );
                 self.ctx.IASetIndexBuffer(&m.ib, DXGI_FORMAT_R32_UINT, 0);
                 self.ctx.VSSetShader(&m.vs, None);
-                self.ctx.VSSetConstantBuffers(0, Some(&[Some(m.cb.clone())]));
+                self.ctx
+                    .VSSetConstantBuffers(0, Some(&[Some(m.cb.clone())]));
                 self.ctx.PSSetShader(&m.ps, None);
-                self.ctx.PSSetConstantBuffers(0, Some(&[Some(m.cb.clone())]));
+                self.ctx
+                    .PSSetConstantBuffers(0, Some(&[Some(m.cb.clone())]));
                 self.ctx.DrawIndexed(m.index_count, 0, 0);
                 self.ctx.RSSetState(None);
                 self.ctx.OMSetDepthStencilState(None, 0);
@@ -396,7 +418,13 @@ struct ThreadedShader {
 }
 
 impl ThreadedShader {
-    fn start(mut core: GpuCore, visual: SpriteVisual, visible: bool, parallax: bool, target_fps: u32) -> Self {
+    fn start(
+        mut core: GpuCore,
+        visual: SpriteVisual,
+        visible: bool,
+        parallax: bool,
+        target_fps: u32,
+    ) -> Self {
         // Render frame 0 synchronously so there is zero blank flash on first open/switch.
         core.render(0.0, (0.5, 0.5));
         let shared = RenderShared::new(visible, parallax, target_fps);
@@ -408,7 +436,9 @@ impl ThreadedShader {
                 while !s.stop.load(Ordering::Acquire) {
                     if !s.visible.load(Ordering::Acquire) {
                         if let Ok(mut guard) = s.wake_mu.lock() {
-                            while !s.visible.load(Ordering::Acquire) && !s.stop.load(Ordering::Acquire) {
+                            while !s.visible.load(Ordering::Acquire)
+                                && !s.stop.load(Ordering::Acquire)
+                            {
                                 *guard = false;
                                 guard = match s.wake_cv.wait(guard) {
                                     Ok(g) => g,
@@ -420,7 +450,10 @@ impl ThreadedShader {
                         continue;
                     }
                     let now = Instant::now();
-                    let dt = now.saturating_duration_since(last).as_secs_f32().clamp(0.0, 0.08);
+                    let dt = now
+                        .saturating_duration_since(last)
+                        .as_secs_f32()
+                        .clamp(0.0, 0.08);
                     last = now;
                     let mouse = if s.parallax.load(Ordering::Acquire) {
                         unpack_xy(s.mouse_xy.load(Ordering::Acquire))
@@ -443,7 +476,11 @@ impl ThreadedShader {
             })
             .ok();
 
-        Self { visual, shared, thread }
+        Self {
+            visual,
+            shared,
+            thread,
+        }
     }
 }
 
@@ -496,7 +533,9 @@ fn create_constant_buffer(device: &ID3D11Device, byte_width: u32) -> Result<ID3D
     };
     let mut buf = None;
     unsafe {
-        device.CreateBuffer(&desc, None, Some(&mut buf)).map_err(|e| e.message())?;
+        device
+            .CreateBuffer(&desc, None, Some(&mut buf))
+            .map_err(|e| e.message())?;
     }
     buf.ok_or_else(|| "constant buffer None".to_string())
 }
@@ -504,7 +543,9 @@ fn create_constant_buffer(device: &ID3D11Device, byte_width: u32) -> Result<ID3D
 fn update_cb<T: Copy>(ctx: &ID3D11DeviceContext, cb: &ID3D11Buffer, val: &T) {
     unsafe {
         let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-        if ctx.Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped)).is_ok()
+        if ctx
+            .Map(cb, 0, D3D11_MAP_WRITE_DISCARD, 0, Some(&mut mapped))
+            .is_ok()
             && !mapped.pData.is_null()
         {
             std::ptr::copy_nonoverlapping(
@@ -528,8 +569,12 @@ fn create_model_pipeline(
     unsafe {
         let mut vs = None;
         let mut ps = None;
-        device.CreateVertexShader(&vs_bytes, None, Some(&mut vs)).map_err(|e| e.message())?;
-        device.CreatePixelShader(&ps_bytes, None, Some(&mut ps)).map_err(|e| e.message())?;
+        device
+            .CreateVertexShader(&vs_bytes, None, Some(&mut vs))
+            .map_err(|e| e.message())?;
+        device
+            .CreatePixelShader(&ps_bytes, None, Some(&mut ps))
+            .map_err(|e| e.message())?;
         let vs = vs.ok_or("model vs None")?;
         let ps = ps.ok_or("model ps None")?;
 
@@ -570,7 +615,9 @@ fn create_model_pipeline(
             ..Default::default()
         };
         let mut vb = None;
-        device.CreateBuffer(&vb_desc, Some(&vb_data), Some(&mut vb)).map_err(|e| e.message())?;
+        device
+            .CreateBuffer(&vb_desc, Some(&vb_data), Some(&mut vb))
+            .map_err(|e| e.message())?;
         let vb = vb.ok_or("vb None")?;
 
         let ib_desc = D3D11_BUFFER_DESC {
@@ -584,7 +631,9 @@ fn create_model_pipeline(
             ..Default::default()
         };
         let mut ib = None;
-        device.CreateBuffer(&ib_desc, Some(&ib_data), Some(&mut ib)).map_err(|e| e.message())?;
+        device
+            .CreateBuffer(&ib_desc, Some(&ib_data), Some(&mut ib))
+            .map_err(|e| e.message())?;
         let ib = ib.ok_or("ib None")?;
 
         let cb = create_constant_buffer(device, std::mem::size_of::<ModelConstants>() as u32)?;
@@ -595,16 +644,23 @@ fn create_model_pipeline(
             MipLevels: 1,
             ArraySize: 1,
             Format: DXGI_FORMAT_D24_UNORM_S8_UINT,
-            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            SampleDesc: DXGI_SAMPLE_DESC {
+                Count: 1,
+                Quality: 0,
+            },
             Usage: D3D11_USAGE_DEFAULT,
             BindFlags: D3D11_BIND_DEPTH_STENCIL.0 as u32,
             ..Default::default()
         };
         let mut depth_tex = None;
-        device.CreateTexture2D(&tex_desc, None, Some(&mut depth_tex)).map_err(|e| e.message())?;
+        device
+            .CreateTexture2D(&tex_desc, None, Some(&mut depth_tex))
+            .map_err(|e| e.message())?;
         let depth_tex = depth_tex.ok_or("depth_tex None")?;
         let mut dsv = None;
-        device.CreateDepthStencilView(&depth_tex, None, Some(&mut dsv)).map_err(|e| e.message())?;
+        device
+            .CreateDepthStencilView(&depth_tex, None, Some(&mut dsv))
+            .map_err(|e| e.message())?;
         let dsv = dsv.ok_or("dsv None")?;
 
         let rast_desc = D3D11_RASTERIZER_DESC {
@@ -614,7 +670,9 @@ fn create_model_pipeline(
             ..Default::default()
         };
         let mut raster = None;
-        device.CreateRasterizerState(&rast_desc, Some(&mut raster)).map_err(|e| e.message())?;
+        device
+            .CreateRasterizerState(&rast_desc, Some(&mut raster))
+            .map_err(|e| e.message())?;
         let raster = raster.ok_or("raster None")?;
 
         let dss_desc = D3D11_DEPTH_STENCIL_DESC {
@@ -624,7 +682,9 @@ fn create_model_pipeline(
             ..Default::default()
         };
         let mut dss = None;
-        device.CreateDepthStencilState(&dss_desc, Some(&mut dss)).map_err(|e| e.message())?;
+        device
+            .CreateDepthStencilState(&dss_desc, Some(&mut dss))
+            .map_err(|e| e.message())?;
         let dss = dss.ok_or("dss None")?;
 
         Ok(ModelPipeline {
@@ -643,7 +703,12 @@ fn create_model_pipeline(
     }
 }
 
-fn compute_render_size(width_px: u32, height_px: u32, quality: BgQuality, is_soft: bool) -> (u32, u32, u32) {
+fn compute_render_size(
+    width_px: u32,
+    height_px: u32,
+    quality: BgQuality,
+    is_soft: bool,
+) -> (u32, u32, u32) {
     let (ratio, max_w, max_h, fps) = quality.shader_scale_cap(is_soft);
     let mut rw = (width_px as f32 * ratio).round() as u32;
     let mut rh = (height_px as f32 * ratio).round() as u32;
@@ -665,8 +730,14 @@ fn compute_render_size(width_px: u32, height_px: u32, quality: BgQuality, is_sof
 
 enum Backend {
     GlassBackdrop(ContainerVisual),
-    Image { layer: Layer },
-    Video { player: MediaPlayer, _surface: MediaPlayerSurface, visual: SpriteVisual },
+    Image {
+        layer: Layer,
+    },
+    Video {
+        player: MediaPlayer,
+        _surface: MediaPlayerSurface,
+        visual: SpriteVisual,
+    },
     Shader(ThreadedShader),
 }
 
@@ -686,12 +757,23 @@ pub struct BackgroundEngine {
 }
 
 impl BackgroundEngine {
-    pub fn new(gfx: &Rc<Gfx>, width_px: u32, height_px: u32, scale: f32) -> windows::core::Result<Self> {
+    pub fn new(
+        gfx: &Rc<Gfx>,
+        width_px: u32,
+        height_px: u32,
+        scale: f32,
+    ) -> windows::core::Result<Self> {
         let c = &gfx.compositor;
         let root = c.CreateContainerVisual()?;
-        root.SetSize(Vector2 { X: width_px as f32, Y: height_px as f32 })?;
+        root.SetSize(Vector2 {
+            X: width_px as f32,
+            Y: height_px as f32,
+        })?;
         let scrim = c.CreateSpriteVisual()?;
-        scrim.SetSize(Vector2 { X: width_px as f32, Y: height_px as f32 })?;
+        scrim.SetSize(Vector2 {
+            X: width_px as f32,
+            Y: height_px as f32,
+        })?;
         scrim.SetBrush(&c.CreateColorBrushWithColor(ui_color(Color::BLACK.alpha(0.22)))?)?;
         root.Children()?.InsertAtTop(&scrim)?;
 
@@ -723,8 +805,14 @@ impl BackgroundEngine {
         self.width_px = width_px;
         self.height_px = height_px;
         self.scale = scale;
-        let _ = self.root.SetSize(Vector2 { X: width_px as f32, Y: height_px as f32 });
-        let _ = self.scrim.SetSize(Vector2 { X: width_px as f32, Y: height_px as f32 });
+        let _ = self.root.SetSize(Vector2 {
+            X: width_px as f32,
+            Y: height_px as f32,
+        });
+        let _ = self.scrim.SetSize(Vector2 {
+            X: width_px as f32,
+            Y: height_px as f32,
+        });
         self.apply(cfg, quality, dark);
     }
 
@@ -812,13 +900,19 @@ impl BackgroundEngine {
         if let Some(old) = self.backend.take() {
             if let Ok(kids) = self.root.Children() {
                 match old {
-                    Backend::GlassBackdrop(v) => { let _ = kids.Remove(&v); }
-                    Backend::Image { layer } => { let _ = kids.Remove(&layer.visual); }
+                    Backend::GlassBackdrop(v) => {
+                        let _ = kids.Remove(&v);
+                    }
+                    Backend::Image { layer } => {
+                        let _ = kids.Remove(&layer.visual);
+                    }
                     Backend::Video { player, visual, .. } => {
                         let _ = player.Pause();
                         let _ = kids.Remove(&visual);
                     }
-                    Backend::Shader(s) => { let _ = kids.Remove(&s.visual); }
+                    Backend::Shader(s) => {
+                        let _ = kids.Remove(&s.visual);
+                    }
                 }
             }
         }
@@ -837,7 +931,10 @@ impl BackgroundEngine {
     fn install_glass_backdrop(&mut self, airy_glass: bool, dark: bool) -> Result<(), String> {
         let c = &self.gfx.compositor;
         let container = c.CreateContainerVisual().map_err(|e| e.message())?;
-        let size = Vector2 { X: self.width_px as f32, Y: self.height_px as f32 };
+        let size = Vector2 {
+            X: self.width_px as f32,
+            Y: self.height_px as f32,
+        };
         container.SetSize(size).map_err(|e| e.message())?;
 
         let blur_sprite = c.CreateSpriteVisual().map_err(|e| e.message())?;
@@ -865,10 +962,15 @@ impl BackgroundEngine {
             } else {
                 Color::from_hsl(220.0, 0.20, 0.92).alpha(0.92)
             };
-            let b = c.CreateColorBrushWithColor(ui_color(fallback)).map_err(|e| e.message())?;
+            let b = c
+                .CreateColorBrushWithColor(ui_color(fallback))
+                .map_err(|e| e.message())?;
             blur_sprite.SetBrush(&b).map_err(|e| e.message())?;
         }
-        container.Children().and_then(|k| k.InsertAtTop(&blur_sprite)).map_err(|e| e.message())?;
+        container
+            .Children()
+            .and_then(|k| k.InsertAtTop(&blur_sprite))
+            .map_err(|e| e.message())?;
 
         // Luminous glass sheen veil so Transparent Glass reads as real crystal frosted glass.
         let veil = c.CreateSpriteVisual().map_err(|e| e.message())?;
@@ -878,14 +980,26 @@ impl BackgroundEngine {
         let _ = grad.SetEndPoint(Vector2 { X: 1.0, Y: 1.0 });
         let (top_col, bot_col) = if airy_glass {
             if dark {
-                (Color::WHITE.alpha(0.14), Color::from_hsl(212.0, 0.65, 0.85).alpha(0.06))
+                (
+                    Color::WHITE.alpha(0.14),
+                    Color::from_hsl(212.0, 0.65, 0.85).alpha(0.06),
+                )
             } else {
-                (Color::WHITE.alpha(0.38), Color::from_hsl(212.0, 0.55, 0.94).alpha(0.22))
+                (
+                    Color::WHITE.alpha(0.38),
+                    Color::from_hsl(212.0, 0.55, 0.94).alpha(0.22),
+                )
             }
         } else if dark {
-            (Color::from_hsl(225.0, 0.30, 0.09).alpha(0.42), Color::from_hsl(232.0, 0.28, 0.06).alpha(0.52))
+            (
+                Color::from_hsl(225.0, 0.30, 0.09).alpha(0.42),
+                Color::from_hsl(232.0, 0.28, 0.06).alpha(0.52),
+            )
         } else {
-            (Color::from_hsl(215.0, 0.35, 0.96).alpha(0.46), Color::from_hsl(220.0, 0.30, 0.92).alpha(0.56))
+            (
+                Color::from_hsl(215.0, 0.35, 0.96).alpha(0.46),
+                Color::from_hsl(220.0, 0.30, 0.92).alpha(0.56),
+            )
         };
         if let Ok(stops) = grad.ColorStops() {
             if let Ok(s0) = c.CreateColorGradientStopWithOffsetAndColor(0.0, ui_color(top_col)) {
@@ -896,7 +1010,10 @@ impl BackgroundEngine {
             }
         }
         veil.SetBrush(&grad).map_err(|e| e.message())?;
-        container.Children().and_then(|k| k.InsertAtTop(&veil)).map_err(|e| e.message())?;
+        container
+            .Children()
+            .and_then(|k| k.InsertAtTop(&veil))
+            .map_err(|e| e.message())?;
 
         self.insert_bottom(&container.cast().map_err(|e| e.message())?)?;
         self.accent_color = Some(Color::from_hsl(210.0, 0.78, 0.64));
@@ -911,8 +1028,10 @@ impl BackgroundEngine {
             BuiltinPreset::CyberGrid3D => shaders::CYBER_GRID_PS,
             BuiltinPreset::CrystalWarp3D => shaders::CRYSTAL_WARP_PS,
         };
-        let (rw, rh, fps) = compute_render_size(self.width_px, self.height_px, quality, preset.is_soft());
-        let (core, visual) = GpuCore::create(&self.gfx, self.width_px, self.height_px, rw, rh, ps, None)?;
+        let (rw, rh, fps) =
+            compute_render_size(self.width_px, self.height_px, quality, preset.is_soft());
+        let (core, visual) =
+            GpuCore::create(&self.gfx, self.width_px, self.height_px, rw, rh, ps, None)?;
         self.insert_bottom(&visual.cast().map_err(|e| e.message())?)?;
         self.accent_color = Some(match preset {
             BuiltinPreset::AuroraSilk => Color::from_hsl(165.0, 0.78, 0.62),
@@ -926,15 +1045,20 @@ impl BackgroundEngine {
     }
 
     fn install_image(&mut self, path: &str) -> Result<(), String> {
-        let px = load_image_wic(path, 2560)
-            .ok_or_else(|| format!("Failed to load image: {path}"))?;
+        let px =
+            load_image_wic(path, 2560).ok_or_else(|| format!("Failed to load image: {path}"))?;
         let mut rgba = Vec::with_capacity((px.w.min(64) * px.h.min(64) * 4) as usize);
         let step_x = (px.w / 48).max(1) as usize;
         let step_y = (px.h / 48).max(1) as usize;
         for y in (0..px.h as usize).step_by(step_y) {
             for x in (0..px.w as usize).step_by(step_x) {
                 let i = (y * px.w as usize + x) * 4;
-                rgba.extend_from_slice(&[px.bgra[i + 2], px.bgra[i + 1], px.bgra[i], px.bgra[i + 3]]);
+                rgba.extend_from_slice(&[
+                    px.bgra[i + 2],
+                    px.bgra[i + 1],
+                    px.bgra[i],
+                    px.bgra[i + 3],
+                ]);
             }
         }
         self.accent_color = extract_accent(&rgba);
@@ -948,7 +1072,11 @@ impl BackgroundEngine {
             .map_err(|e| e.message())?;
         layer
             .visual
-            .SetOffset(Vector3 { X: -16.0 * self.scale, Y: -12.0 * self.scale, Z: 0.0 })
+            .SetOffset(Vector3 {
+                X: -16.0 * self.scale,
+                Y: -12.0 * self.scale,
+                Z: 0.0,
+            })
             .map_err(|e| e.message())?;
         self.insert_bottom(&layer.visual.cast().map_err(|e| e.message())?)?;
         self.backend = Some(Backend::Image { layer });
@@ -966,9 +1094,14 @@ impl BackgroundEngine {
         player.SetIsMuted(muted).map_err(|e| e.message())?;
         player.SetSource(&source).map_err(|e| e.message())?;
         player
-            .SetSurfaceSize(Size { Width: self.width_px as f32, Height: self.height_px as f32 })
+            .SetSurfaceSize(Size {
+                Width: self.width_px as f32,
+                Height: self.height_px as f32,
+            })
             .map_err(|e| e.message())?;
-        let surface = player.GetSurface(&self.gfx.compositor).map_err(|e| e.message())?;
+        let surface = player
+            .GetSurface(&self.gfx.compositor)
+            .map_err(|e| e.message())?;
         let comp_surface = surface.CompositionSurface().map_err(|e| e.message())?;
         let brush = self
             .gfx
@@ -978,16 +1111,27 @@ impl BackgroundEngine {
         brush
             .SetStretch(CompositionStretch::UniformToFill)
             .map_err(|e| e.message())?;
-        let visual = self.gfx.compositor.CreateSpriteVisual().map_err(|e| e.message())?;
+        let visual = self
+            .gfx
+            .compositor
+            .CreateSpriteVisual()
+            .map_err(|e| e.message())?;
         visual.SetBrush(&brush).map_err(|e| e.message())?;
         visual
-            .SetSize(Vector2 { X: self.width_px as f32, Y: self.height_px as f32 })
+            .SetSize(Vector2 {
+                X: self.width_px as f32,
+                Y: self.height_px as f32,
+            })
             .map_err(|e| e.message())?;
         self.insert_bottom(&visual.cast().map_err(|e| e.message())?)?;
         if self.visible {
             let _ = player.Play();
         }
-        self.backend = Some(Backend::Video { player, _surface: surface, visual });
+        self.backend = Some(Backend::Video {
+            player,
+            _surface: surface,
+            visual,
+        });
         Ok(())
     }
 
@@ -995,7 +1139,15 @@ impl BackgroundEngine {
         let source = std::fs::read_to_string(path)
             .map_err(|e| format!("Failed to read shader '{path}': {e}"))?;
         let (rw, rh, fps) = compute_render_size(self.width_px, self.height_px, quality, false);
-        let (core, visual) = GpuCore::create(&self.gfx, self.width_px, self.height_px, rw, rh, &source, None)?;
+        let (core, visual) = GpuCore::create(
+            &self.gfx,
+            self.width_px,
+            self.height_px,
+            rw,
+            rh,
+            &source,
+            None,
+        )?;
         self.insert_bottom(&visual.cast().map_err(|e| e.message())?)?;
         let runner = ThreadedShader::start(core, visual, self.visible, self.parallax, fps);
         self.backend = Some(Backend::Shader(runner));
@@ -1039,20 +1191,14 @@ fn mat4_mul(a: [f32; 16], b: [f32; 16]) -> [f32; 16] {
 fn mat4_rot_y(rad: f32) -> [f32; 16] {
     let (s, c) = rad.sin_cos();
     [
-        c, 0.0, -s, 0.0,
-        0.0, 1.0, 0.0, 0.0,
-        s, 0.0, c, 0.0,
-        0.0, 0.0, 0.0, 1.0,
+        c, 0.0, -s, 0.0, 0.0, 1.0, 0.0, 0.0, s, 0.0, c, 0.0, 0.0, 0.0, 0.0, 1.0,
     ]
 }
 
 fn mat4_rot_x(rad: f32) -> [f32; 16] {
     let (s, c) = rad.sin_cos();
     [
-        1.0, 0.0, 0.0, 0.0,
-        0.0, c, s, 0.0,
-        0.0, -s, c, 0.0,
-        0.0, 0.0, 0.0, 1.0,
+        1.0, 0.0, 0.0, 0.0, 0.0, c, s, 0.0, 0.0, -s, c, 0.0, 0.0, 0.0, 0.0, 1.0,
     ]
 }
 
@@ -1075,19 +1221,43 @@ fn mat4_look_at(eye: [f32; 3], target: [f32; 3], up: [f32; 3]) -> [f32; 16] {
     let x = norm(cross(up, z));
     let y = cross(z, x);
     [
-        x[0], y[0], z[0], 0.0,
-        x[1], y[1], z[1], 0.0,
-        x[2], y[2], z[2], 0.0,
-        -dot(x, eye), -dot(y, eye), -dot(z, eye), 1.0,
+        x[0],
+        y[0],
+        z[0],
+        0.0,
+        x[1],
+        y[1],
+        z[1],
+        0.0,
+        x[2],
+        y[2],
+        z[2],
+        0.0,
+        -dot(x, eye),
+        -dot(y, eye),
+        -dot(z, eye),
+        1.0,
     ]
 }
 
 fn mat4_perspective(fov_y: f32, aspect: f32, znear: f32, zfar: f32) -> [f32; 16] {
     let f = 1.0 / (fov_y * 0.5).tan();
     [
-        f / aspect.max(0.1), 0.0, 0.0, 0.0,
-        0.0, f, 0.0, 0.0,
-        0.0, 0.0, zfar / (znear - zfar), -1.0,
-        0.0, 0.0, (znear * zfar) / (znear - zfar), 0.0,
+        f / aspect.max(0.1),
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        f,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        zfar / (znear - zfar),
+        -1.0,
+        0.0,
+        0.0,
+        (znear * zfar) / (znear - zfar),
+        0.0,
     ]
 }

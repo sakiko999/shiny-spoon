@@ -105,7 +105,13 @@ impl TrayIcon {
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
 
             if let Ok(bg_menu) = CreatePopupMenu() {
-                let mark = |on: bool| if on { MF_STRING | MF_CHECKED } else { MF_STRING | MF_UNCHECKED };
+                let mark = |on: bool| {
+                    if on {
+                        MF_STRING | MF_CHECKED
+                    } else {
+                        MF_STRING | MF_UNCHECKED
+                    }
+                };
                 let _ = AppendMenuW(
                     bg_menu,
                     mark(matches!(active_bg, BackgroundKind::FrostedGlass)),
@@ -124,11 +130,17 @@ impl TrayIcon {
                     (CMD_BG_CYBER, BuiltinPreset::CyberGrid3D),
                     (CMD_BG_CRYSTAL, BuiltinPreset::CrystalWarp3D),
                 ] {
-                    let is_on = matches!(active_bg, BackgroundKind::BuiltinShader(p) if *p == preset);
+                    let is_on =
+                        matches!(active_bg, BackgroundKind::BuiltinShader(p) if *p == preset);
                     let _ = AppendMenuW(bg_menu, mark(is_on), cmd, &HSTRING::from(preset.label()));
                 }
                 let _ = AppendMenuW(bg_menu, MF_SEPARATOR, 0, None);
-                let _ = AppendMenuW(bg_menu, MF_STRING, CMD_BG_STUDIO, w!("Open Background Studio..."));
+                let _ = AppendMenuW(
+                    bg_menu,
+                    MF_STRING,
+                    CMD_BG_STUDIO,
+                    w!("Open Background Studio..."),
+                );
                 let _ = AppendMenuW(menu, MF_POPUP, bg_menu.0 as usize, w!("Switch Background"));
             }
 
@@ -137,7 +149,11 @@ impl TrayIcon {
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(
                 menu,
-                if startup { MF_STRING | MF_CHECKED } else { MF_STRING | MF_UNCHECKED },
+                if startup {
+                    MF_STRING | MF_CHECKED
+                } else {
+                    MF_STRING | MF_UNCHECKED
+                },
                 CMD_STARTUP,
                 w!("Launch at Startup"),
             );

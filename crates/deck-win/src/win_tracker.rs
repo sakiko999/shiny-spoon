@@ -14,7 +14,8 @@ use windows::core::{w, BOOL, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, ERROR_SUCCESS, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTONULL,
+    GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTONULL,
 };
 use windows::Win32::Storage::EnhancedStorage::PKEY_AppUserModel_ID;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
@@ -28,16 +29,16 @@ use windows::Win32::UI::Shell::PropertiesSystem::{IPropertyStore, SHGetPropertyS
 use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, EnumWindows, FindWindowExW, GetAncestor, GetForegroundWindow,
-    GetLastActivePopup, GetMessageW, GetParent, GetPropW, GetWindow, GetWindowLongW,
-    GetWindowRect, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed,
-    PeekMessageW, PostMessageW, PostThreadMessageW, SetForegroundWindow, ShowWindowAsync,
-    SwitchToThisWindow, EVENT_OBJECT_CLOAKED, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED,
-    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
-    EVENT_SYSTEM_MOVESIZEEND, GA_ROOTOWNER, GWL_EXSTYLE, GWL_STYLE, GW_OWNER, MSG, OBJID_WINDOW,
-    PM_NOREMOVE, SC_CLOSE, SC_MINIMIZE, SW_MINIMIZE, SW_RESTORE, WINDOW_EX_STYLE, WINDOW_STYLE,
-    WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS, WM_APP, WM_QUIT, WM_SYSCOMMAND, WM_USER,
-    WS_CAPTION, WS_EX_APPWINDOW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-    WS_EX_TRANSPARENT, WS_MAXIMIZE, WS_POPUP, WS_THICKFRAME,
+    GetLastActivePopup, GetMessageW, GetParent, GetPropW, GetWindow, GetWindowLongW, GetWindowRect,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, IsZoomed, PeekMessageW,
+    PostMessageW, PostThreadMessageW, SetForegroundWindow, ShowWindowAsync, SwitchToThisWindow,
+    EVENT_OBJECT_CLOAKED, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED, EVENT_SYSTEM_FOREGROUND,
+    EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND, GA_ROOTOWNER,
+    GWL_EXSTYLE, GWL_STYLE, GW_OWNER, MSG, OBJID_WINDOW, PM_NOREMOVE, SC_CLOSE, SC_MINIMIZE,
+    SW_MINIMIZE, SW_RESTORE, WINDOW_EX_STYLE, WINDOW_STYLE, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_QUIT, WM_SYSCOMMAND, WM_USER, WS_CAPTION, WS_EX_APPWINDOW,
+    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT, WS_MAXIMIZE, WS_POPUP,
+    WS_THICKFRAME,
 };
 
 /// Host-window wake message posted when one or more `TrackerEvent`s arrive.
@@ -73,10 +74,8 @@ impl WatcherBus {
             if q.back() == Some(&event) && !matches!(event, TrackerEvent::ForegroundChanged(_)) {
                 return;
             }
-            if let (
-                TrackerEvent::ForegroundChanged(_),
-                Some(TrackerEvent::ForegroundChanged(_)),
-            ) = (event, q.back())
+            if let (TrackerEvent::ForegroundChanged(_), Some(TrackerEvent::ForegroundChanged(_))) =
+                (event, q.back())
             {
                 q.pop_back();
             }
@@ -268,9 +267,7 @@ impl WindowTracker {
             .ok();
 
         if let Some(h) = handle {
-            self.watcher_tid = tid_rx
-                .recv_timeout(Duration::from_millis(500))
-                .unwrap_or(0);
+            self.watcher_tid = tid_rx.recv_timeout(Duration::from_millis(500)).unwrap_or(0);
             self.watcher_thread = Some(h);
         }
     }
@@ -299,7 +296,10 @@ impl WindowTracker {
 
         let mut raw_hwnds: Vec<HWND> = Vec::with_capacity(256);
         unsafe {
-            let _ = EnumWindows(Some(collect_hwnd), LPARAM(&mut raw_hwnds as *mut _ as isize));
+            let _ = EnumWindows(
+                Some(collect_hwnd),
+                LPARAM(&mut raw_hwnds as *mut _ as isize),
+            );
         }
 
         let self_pid = unsafe { GetCurrentProcessId() };
@@ -437,7 +437,9 @@ fn read_window_title(h: HWND) -> String {
     let mut buf = [0u16; 512];
     let n = unsafe { GetWindowTextW(h, &mut buf) };
     if n > 0 {
-        String::from_utf16_lossy(&buf[..n as usize]).trim().to_string()
+        String::from_utf16_lossy(&buf[..n as usize])
+            .trim()
+            .to_string()
     } else {
         String::new()
     }
@@ -491,9 +493,12 @@ fn resolve_window_owner(h: HWND) -> CachedOwner {
         // Packaged UWP/Store apps live inside an ApplicationFrameHost shell frame.
         // Inspect the hosted CoreWindow child to recover the true app process PID.
         if window_class_name(h) == "ApplicationFrameWindow" {
-            if let Ok(core) =
-                FindWindowExW(Some(h), None, w!("Windows.UI.Core.CoreWindow"), PCWSTR::null())
-            {
+            if let Ok(core) = FindWindowExW(
+                Some(h),
+                None,
+                w!("Windows.UI.Core.CoreWindow"),
+                PCWSTR::null(),
+            ) {
                 if !core.is_invalid() {
                     let mut inner_pid = 0u32;
                     GetWindowThreadProcessId(core, Some(&mut inner_pid));
@@ -544,7 +549,10 @@ fn bring_to_foreground(target: HWND) {
     unsafe {
         // Sending a zero-delta mouse input packet satisfies Windows' foreground lock
         // when triggered from a non-activating taskbar click.
-        let noop = [INPUT { r#type: INPUT_MOUSE, ..Default::default() }];
+        let noop = [INPUT {
+            r#type: INPUT_MOUSE,
+            ..Default::default()
+        }];
         if SendInput(&noop, std::mem::size_of::<INPUT>() as i32) == 1 {
             let _ = SetForegroundWindow(target);
         } else {
@@ -578,7 +586,12 @@ pub fn minimize_window(h: isize) {
     let w = hwnd(h);
     unsafe {
         if !ShowWindowAsync(w, SW_MINIMIZE).as_bool() {
-            let _ = PostMessageW(Some(w), WM_SYSCOMMAND, WPARAM(SC_MINIMIZE as usize), LPARAM(0));
+            let _ = PostMessageW(
+                Some(w),
+                WM_SYSCOMMAND,
+                WPARAM(SC_MINIMIZE as usize),
+                LPARAM(0),
+            );
         }
     }
 }
@@ -589,7 +602,12 @@ pub fn close_window(h: isize) {
         return;
     }
     unsafe {
-        let _ = PostMessageW(Some(hwnd(h)), WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize), LPARAM(0));
+        let _ = PostMessageW(
+            Some(hwnd(h)),
+            WM_SYSCOMMAND,
+            WPARAM(SC_CLOSE as usize),
+            LPARAM(0),
+        );
     }
 }
 

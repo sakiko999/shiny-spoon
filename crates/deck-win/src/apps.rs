@@ -2,6 +2,7 @@ use crate::win_util::{hwnd, take_pwstr};
 use deck_core::model::{make_id, AppItem, AppTarget};
 use std::path::Path;
 use windows::core::{w, Interface, HSTRING, PWSTR};
+use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, LPARAM, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC,
@@ -13,17 +14,16 @@ use windows::Win32::Graphics::Imaging::{
     WICBitmapEncoderNoCache, WICBitmapInterpolationModeFant, WICBitmapPaletteTypeCustom,
     WICDecodeMetadataCacheOnDemand,
 };
+use windows::Win32::Storage::EnhancedStorage::{PKEY_Link_Arguments, PKEY_Link_TargetParsingPath};
 use windows::Win32::System::Com::{
     CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ,
 };
 use windows::Win32::UI::Shell::Common::ITEMIDLIST;
-use windows::Win32::Foundation::PROPERTYKEY;
-use windows::Win32::Storage::EnhancedStorage::{PKEY_Link_Arguments, PKEY_Link_TargetParsingPath};
 use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
-    FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellItem2, IShellItemImageFactory,
-    IShellLinkW, SHCreateItemFromParsingName, SHGetKnownFolderItem, ShellExecuteW, ShellLink,
-    BHID_EnumItems, KF_FLAG_DEFAULT, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
+    BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellItem2,
+    IShellItemImageFactory, IShellLinkW, SHCreateItemFromParsingName, SHGetKnownFolderItem,
+    ShellExecuteW, ShellLink, KF_FLAG_DEFAULT, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
     SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
@@ -126,7 +126,10 @@ pub fn load_image_wic(path: &str, max_dim: u32) -> Option<Pixels> {
             )
             .ok()?;
         let frame_count = dec.GetFrameCount().ok()?.min(16);
-        let mut best: Option<(u32, windows::Win32::Graphics::Imaging::IWICBitmapFrameDecode)> = None;
+        let mut best: Option<(
+            u32,
+            windows::Win32::Graphics::Imaging::IWICBitmapFrameDecode,
+        )> = None;
         for i in 0..frame_count {
             let Ok(fr) = dec.GetFrame(i) else { continue };
             let (mut w, mut h) = (0u32, 0u32);
@@ -179,7 +182,9 @@ pub fn save_png_wic(path: &Path, px: &Pixels) -> bool {
         ) else {
             return false;
         };
-        let Ok(conv) = f.CreateFormatConverter() else { return false };
+        let Ok(conv) = f.CreateFormatConverter() else {
+            return false;
+        };
         if conv
             .Initialize(
                 &bmp,
@@ -193,7 +198,9 @@ pub fn save_png_wic(path: &Path, px: &Pixels) -> bool {
         {
             return false;
         }
-        let Ok(stream) = f.CreateStream() else { return false };
+        let Ok(stream) = f.CreateStream() else {
+            return false;
+        };
         if stream
             .InitializeFromFilename(&HSTRING::from(path.as_os_str()), GENERIC_WRITE.0)
             .is_err()
@@ -229,7 +236,11 @@ pub fn save_png_wic(path: &Path, px: &Pixels) -> bool {
     }
 }
 
-pub fn extract_app_icon(target: &AppTarget, custom_icon: Option<&str>, size_px: u32) -> Option<Pixels> {
+pub fn extract_app_icon(
+    target: &AppTarget,
+    custom_icon: Option<&str>,
+    size_px: u32,
+) -> Option<Pixels> {
     if let Some(icon_path) = custom_icon {
         if let Some(px) = load_image_wic(icon_path, size_px) {
             return Some(px);
@@ -250,7 +261,10 @@ fn shell_item_icon(parsing_name: &str, size_px: u32) -> Option<Pixels> {
             SHCreateItemFromParsingName(&HSTRING::from(parsing_name), None).ok()?;
         let sz = size_px.clamp(32, 256) as i32;
         let hbmp: HBITMAP = factory
-            .GetImage(SIZE { cx: sz, cy: sz }, SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK)
+            .GetImage(
+                SIZE { cx: sz, cy: sz },
+                SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK,
+            )
             .ok()?;
         let px = hbitmap_to_pbgra(hbmp);
         let _ = DeleteObject(hbmp.into());
@@ -373,7 +387,9 @@ fn hicon_to_pbgra(hicon: HICON, size_px: u32) -> Option<Pixels> {
             );
             if got > 0 && obj.bmWidth > 0 && obj.bmHeight > 0 {
                 color_dim = obj.bmWidth.max(obj.bmHeight);
-                if obj.bmBitsPixel == 32 && hbitmap_has_alpha(info.hbmColor, obj.bmWidth as u32, obj.bmHeight as u32) {
+                if obj.bmBitsPixel == 32
+                    && hbitmap_has_alpha(info.hbmColor, obj.bmWidth as u32, obj.bmHeight as u32)
+                {
                     hbitmap_to_pbgra(info.hbmColor)
                 } else {
                     None
@@ -535,7 +551,11 @@ pub fn resolve_dropped_path(path: &Path) -> Option<AppItem> {
                     return Some(AppItem {
                         id: make_id("lnk", &seed),
                         name: stem,
-                        target: AppTarget::Executable { path: target, args, workdir },
+                        target: AppTarget::Executable {
+                            path: target,
+                            args,
+                            workdir,
+                        },
                         icon_path: None,
                         accent_hex: None,
                     });
@@ -597,7 +617,9 @@ fn resolve_shortcut(path: &Path) -> Option<(String, String, String)> {
     unsafe {
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).ok()?;
         let persist: IPersistFile = link.cast().ok()?;
-        persist.Load(&HSTRING::from(path.as_os_str()), STGM_READ).ok()?;
+        persist
+            .Load(&HSTRING::from(path.as_os_str()), STGM_READ)
+            .ok()?;
         let mut target_buf = [0u16; 1024];
         let _ = link.GetPath(&mut target_buf, std::ptr::null_mut(), 0);
         let mut args_buf = [0u16; 1024];
@@ -610,7 +632,11 @@ fn resolve_shortcut(path: &Path) -> Option<(String, String, String)> {
             String::from_utf16_lossy(&b[..end])
         };
         let _unused: Option<(*mut ITEMIDLIST, IPropertyStore, PWSTR)> = None;
-        Some((from_buf(&target_buf), from_buf(&args_buf), from_buf(&dir_buf)))
+        Some((
+            from_buf(&target_buf),
+            from_buf(&args_buf),
+            from_buf(&dir_buf),
+        ))
     }
 }
 
@@ -622,9 +648,11 @@ pub fn launch_app(owner: isize, target: &AppTarget, as_admin: bool) -> bool {
             String::new(),
             String::new(),
         ),
-        AppTarget::Executable { path, args, workdir } => {
-            (path.clone(), args.clone(), workdir.clone())
-        }
+        AppTarget::Executable {
+            path,
+            args,
+            workdir,
+        } => (path.clone(), args.clone(), workdir.clone()),
         AppTarget::Url { url } => (url.clone(), String::new(), String::new()),
         AppTarget::FolderPath { path } => (path.clone(), String::new(), String::new()),
     };
@@ -643,14 +671,7 @@ pub fn launch_app(owner: isize, target: &AppTarget, as_admin: bool) -> bool {
             windows::core::PCWSTR(dir_h.as_ptr())
         };
         let owner_hwnd = if owner != 0 { Some(hwnd(owner)) } else { None };
-        let res = ShellExecuteW(
-            owner_hwnd,
-            verb,
-            &file_h,
-            params_p,
-            dir_p,
-            SW_SHOWNORMAL,
-        );
+        let res = ShellExecuteW(owner_hwnd, verb, &file_h, params_p, dir_p, SW_SHOWNORMAL);
         res.0 as isize > 32
     }
 }

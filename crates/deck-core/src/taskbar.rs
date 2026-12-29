@@ -508,7 +508,9 @@ pub fn merge_taskbar_entries(
     // Ensure the active window is always first within each entry's window list.
     for entry in &mut entries {
         if entry.windows.len() > 1 {
-            entry.windows.sort_by_key(|w| (!w.is_active, w.is_minimized));
+            entry
+                .windows
+                .sort_by_key(|w| (!w.is_active, w.is_minimized));
         }
     }
 
@@ -562,11 +564,14 @@ pub fn compute_taskbar_layout(
     let right_divider_x = rx + TASKBAR_DIVIDER_SLOT * 0.5;
     rx += TASKBAR_DIVIDER_SLOT;
 
-    let show_desktop_x = (right_island.right() - TASKBAR_RIGHT_PAD_X - TASKBAR_SHOW_DESKTOP_W)
-        .max(rx + 48.0);
+    let show_desktop_x =
+        (right_island.right() - TASKBAR_RIGHT_PAD_X - TASKBAR_SHOW_DESKTOP_W).max(rx + 48.0);
     let avail_clock_w = (show_desktop_x - 4.0 - rx).max(40.0);
     let clock_btn = rect(rx, quick_y, avail_clock_w, quick_btn_h);
-    let actual_date_w = clock.date_w.min((avail_clock_w - clock_pad_x * 2.0) * 0.48).max(0.0);
+    let actual_date_w = clock
+        .date_w
+        .min((avail_clock_w - clock_pad_x * 2.0) * 0.48)
+        .max(0.0);
     let clock_date_rect = rect(
         clock_btn.x + clock_pad_x,
         clock_btn.y,
@@ -588,8 +593,8 @@ pub fn compute_taskbar_layout(
     );
 
     // --- 2. Main App Island (centered when space allows, nudged left before overflowing) ---
-    let max_main_w =
-        (right_island.x - TASKBAR_ISLAND_GAP - TASKBAR_OUTER_MARGIN).max(TASKBAR_HOME_WIDTH + TASKBAR_PAD_X * 2.0);
+    let max_main_w = (right_island.x - TASKBAR_ISLAND_GAP - TASKBAR_OUTER_MARGIN)
+        .max(TASKBAR_HOME_WIDTH + TASKBAR_PAD_X * 2.0);
     let pinned_count = entries.iter().filter(|e| e.is_pinned).count();
     let total_entries = entries.len();
 
@@ -763,7 +768,10 @@ pub fn tooltip_rect(
     content_h: f32,
     magnified: bool,
 ) -> Rect {
-    let w = content_w.clamp(48.0, (layout.screen_w - TASKBAR_OUTER_MARGIN * 2.0).max(48.0));
+    let w = content_w.clamp(
+        48.0,
+        (layout.screen_w - TASKBAR_OUTER_MARGIN * 2.0).max(48.0),
+    );
     let h = content_h.clamp(28.0, 96.0);
     let gap = if magnified { 18.0 } else { 10.0 };
     let x = (anchor.cx() - w * 0.5).clamp(

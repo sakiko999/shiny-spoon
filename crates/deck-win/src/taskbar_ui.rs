@@ -15,7 +15,9 @@ use deck_core::taskbar::{
 use smooth_compose::glass::scale;
 use smooth_compose::parts::{glide, Frame, Lens};
 use smooth_compose::play::{bloom, dip, hop, Away, Carrier, Held};
-use smooth_compose::{Align, Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Painter, Shape, TextStyle};
+use smooth_compose::{
+    Align, Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Painter, Shape, TextStyle,
+};
 use smooth_motion::{Motion, Spring};
 use smooth_shapes::color::{Color, Palette};
 use smooth_shapes::{rect, Rect};
@@ -23,9 +25,9 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::Interface;
+use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{ContainerVisual, Visual};
-use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows_numerics::{Vector2, Vector3};
 
 const LENS_REACH_DIP: f32 = 112.0;
@@ -145,7 +147,10 @@ impl TrackedGlass {
             self.shown = true;
             let _ = self.glass.show();
         }
-        if self.last_shape.is_none_or(|prev| !shape_close(prev, target)) {
+        if self
+            .last_shape
+            .is_none_or(|prev| !shape_close(prev, target))
+        {
             self.last_shape = Some(target);
             let _ = self.glass.move_to(target, spring);
         }
@@ -278,7 +283,11 @@ impl TaskbarIconVisual {
         let (w_dip, h_dip) = self.size_dip;
         let k = self.scale;
         let (pw, ph) = ((w_dip * k).round().max(1.0), (h_dip * k).round().max(1.0));
-        if self.layer.paint(w_dip, h_dip, k * ICON_OVERSAMPLE, draw).is_ok() {
+        if self
+            .layer
+            .paint(w_dip, h_dip, k * ICON_OVERSAMPLE, draw)
+            .is_ok()
+        {
             let _ = self.layer.stretch();
             let _ = self.layer.visual.SetSize(Vector2 { X: pw, Y: ph });
         }
@@ -411,8 +420,10 @@ impl TaskbarUi {
         let scale = (monitor.scale * ui_scale).clamp(0.75, 4.5);
         let pal_bar = make_bar_palette(dark, accent);
         let pal_pop = make_popover_palette(dark, accent);
-        let style_bar = make_glass_style(&gfx, transparency, scale, if dark { 0.48 } else { 0.26 })?;
-        let style_pop = make_glass_style(&gfx, transparency, scale, if dark { 0.56 } else { 0.34 })?;
+        let style_bar =
+            make_glass_style(&gfx, transparency, scale, if dark { 0.48 } else { 0.26 })?;
+        let style_pop =
+            make_glass_style(&gfx, transparency, scale, if dark { 0.56 } else { 0.34 })?;
 
         let (dw, dh) = monitor.dip_size_with_ui(ui_scale);
         let init_clock = ClockMetrics::estimated(text_scale, 6, 8);
@@ -425,7 +436,10 @@ impl TaskbarUi {
         let main_chrome_layer = gfx.layer()?;
         let main_bloom_layer = c.CreateContainerVisual()?;
         main_bloom_layer.SetSize(Vector2 { X: pw, Y: ph })?;
-        main_g.content.Children()?.InsertAtTop(&main_chrome_layer.visual)?;
+        main_g
+            .content
+            .Children()?
+            .InsertAtTop(&main_chrome_layer.visual)?;
         main_g.content.Children()?.InsertAtTop(&main_bloom_layer)?;
         let main_carrier = Carrier::new(&gfx, &main_g)?;
         root.Children()?.InsertAtTop(&main_carrier.visual)?;
@@ -443,9 +457,18 @@ impl TaskbarUi {
         let right_layer = gfx.layer()?;
         let right_bloom_layer = c.CreateContainerVisual()?;
         right_bloom_layer.SetSize(Vector2 { X: pw, Y: ph })?;
-        right_g.content.Children()?.InsertAtTop(&right_hover.visual)?;
-        right_g.content.Children()?.InsertAtTop(&right_layer.visual)?;
-        right_g.content.Children()?.InsertAtTop(&right_bloom_layer)?;
+        right_g
+            .content
+            .Children()?
+            .InsertAtTop(&right_hover.visual)?;
+        right_g
+            .content
+            .Children()?
+            .InsertAtTop(&right_layer.visual)?;
+        right_g
+            .content
+            .Children()?
+            .InsertAtTop(&right_bloom_layer)?;
         let right_carrier = Carrier::new(&gfx, &right_g)?;
         root.Children()?.InsertAtTop(&right_carrier.visual)?;
         let right_glass = TrackedGlass::new(right_g);
@@ -456,7 +479,10 @@ impl TaskbarUi {
         tip_g.over()?;
         tip_g.style(&style_pop, &pal_pop)?;
         let tooltip_layer = gfx.layer()?;
-        tip_g.content.Children()?.InsertAtTop(&tooltip_layer.visual)?;
+        tip_g
+            .content
+            .Children()?
+            .InsertAtTop(&tooltip_layer.visual)?;
         root.Children()?.InsertAtTop(&tip_g.root)?;
         let tooltip_glass = TrackedGlass::new(tip_g);
 
@@ -467,8 +493,12 @@ impl TaskbarUi {
         ov_g.style(&style_pop, &pal_pop)?;
         let overflow_hover = Frame::new(&gfx, (pw, ph), 0.0, pal_pop.glow)?;
         let overflow_layer = gfx.layer()?;
-        ov_g.content.Children()?.InsertAtTop(&overflow_hover.visual)?;
-        ov_g.content.Children()?.InsertAtTop(&overflow_layer.visual)?;
+        ov_g.content
+            .Children()?
+            .InsertAtTop(&overflow_hover.visual)?;
+        ov_g.content
+            .Children()?
+            .InsertAtTop(&overflow_layer.visual)?;
         root.Children()?.InsertAtTop(&ov_g.root)?;
         let overflow_glass = TrackedGlass::new(ov_g);
 
@@ -596,16 +626,32 @@ impl TaskbarUi {
     pub fn refresh_theme(&mut self, dark: bool, accent: Color, transparency: bool) {
         self.pal_bar = make_bar_palette(dark, accent);
         self.pal_pop = make_popover_palette(dark, accent);
-        if let Ok(s) = make_glass_style(&self.gfx, transparency, self.scale, if dark { 0.48 } else { 0.26 }) {
+        if let Ok(s) = make_glass_style(
+            &self.gfx,
+            transparency,
+            self.scale,
+            if dark { 0.48 } else { 0.26 },
+        ) {
             self.style_bar = s;
         }
-        if let Ok(s) = make_glass_style(&self.gfx, transparency, self.scale, if dark { 0.56 } else { 0.34 }) {
+        if let Ok(s) = make_glass_style(
+            &self.gfx,
+            transparency,
+            self.scale,
+            if dark { 0.56 } else { 0.34 },
+        ) {
             self.style_pop = s;
         }
         let _ = self.main_glass.glass.style(&self.style_bar, &self.pal_bar);
         let _ = self.right_glass.glass.style(&self.style_bar, &self.pal_bar);
-        let _ = self.tooltip_glass.glass.style(&self.style_pop, &self.pal_pop);
-        let _ = self.overflow_glass.glass.style(&self.style_pop, &self.pal_pop);
+        let _ = self
+            .tooltip_glass
+            .glass
+            .style(&self.style_pop, &self.pal_pop);
+        let _ = self
+            .overflow_glass
+            .glass
+            .style(&self.style_pop, &self.pal_pop);
         let _ = self.menu_glass.glass.style(&self.style_pop, &self.pal_pop);
         let _ = self.right_hover.color(&self.gfx, self.pal_bar.glow);
         let _ = self.overflow_hover.color(&self.gfx, self.pal_pop.glow);
@@ -668,7 +714,8 @@ impl TaskbarUi {
         self.sync_right_island(st, motion);
 
         if self.overflow_state.is_some() {
-            if self.layout.overflow_btn.is_none() || entries.len() <= self.layout.visible_app_count {
+            if self.layout.overflow_btn.is_none() || entries.len() <= self.layout.visible_app_count
+            {
                 self.close_overflow(motion);
             } else {
                 self.render_overflow(entries, icons, motion, false);
@@ -715,14 +762,16 @@ impl TaskbarUi {
         } else {
             None
         };
-        self.main_glass.place(l.main_island, l.radius, k, spring_panel);
+        self.main_glass
+            .place(l.main_island, l.radius, k, spring_panel);
 
         // Paint main chrome (dividers, active backing, running dots, +N overflow badge).
         let mp = px(l.main_island, k);
-        let _ = self
-            .main_chrome_layer
-            .visual
-            .SetOffset(Vector3 { X: mp.x, Y: mp.y, Z: 0.0 });
+        let _ = self.main_chrome_layer.visual.SetOffset(Vector3 {
+            X: mp.x,
+            Y: mp.y,
+            Z: 0.0,
+        });
         let vis = l.visible_app_count.min(entries.len());
         let hidden_count = entries.len().saturating_sub(vis);
 
@@ -767,7 +816,11 @@ impl TaskbarUi {
                     // Subtle active halo under Home button when Desktop is focused.
                     if desk_focused {
                         let hr = home_local.center(36.0, (bar_h - 10.0).max(32.0));
-                        p.fill(hr, 12.0, pal.accent.alpha(if pal.dark { 0.22 } else { 0.18 }));
+                        p.fill(
+                            hr,
+                            12.0,
+                            pal.accent.alpha(if pal.dark { 0.22 } else { 0.18 }),
+                        );
                         p.stroke(hr, 12.0, 1.0, pal.accent.alpha(0.36));
                     }
 
@@ -775,10 +828,18 @@ impl TaskbarUi {
                     let div_h = (bar_h * 0.44).round();
                     let div_y = snap_dip((bar_h - div_h) * 0.5, k);
                     if let Some(dx) = home_div {
-                        p.fill(rect(snap_dip(dx - origin_x, k), div_y, 1.0, div_h), 0.5, pal.line);
+                        p.fill(
+                            rect(snap_dip(dx - origin_x, k), div_y, 1.0, div_h),
+                            0.5,
+                            pal.line,
+                        );
                     }
                     if let Some(dx) = pin_div {
-                        p.fill(rect(snap_dip(dx - origin_x, k), div_y, 1.0, div_h), 0.5, pal.line);
+                        p.fill(
+                            rect(snap_dip(dx - origin_x, k), div_y, 1.0, div_h),
+                            0.5,
+                            pal.line,
+                        );
                     }
 
                     // Active slot glass backing + running indicator pills beneath icons
@@ -791,7 +852,12 @@ impl TaskbarUi {
                                 Color::WHITE.alpha(0.58)
                             };
                             p.fill(bg, 12.0, fill);
-                            p.stroke(bg, 12.0, 1.0, pal.accent.alpha(if pal.dark { 0.24 } else { 0.30 }));
+                            p.stroke(
+                                bg,
+                                12.0,
+                                1.0,
+                                pal.accent.alpha(if pal.dark { 0.24 } else { 0.30 }),
+                            );
                         }
 
                         let dot = match indicator {
@@ -829,8 +895,7 @@ impl TaskbarUi {
 
         // Home button visual (SmoothDeck 2×2 emblem, participates in Lens!).
         self.home_slot.resize(l.home_btn.w, l.home_btn.h, k);
-        self.home_slot
-            .sync_lens(&self.lens, self.magnify_enabled);
+        self.home_slot.sync_lens(&self.lens, self.magnify_enabled);
         self.home_slot
             .set_pos(l.home_btn.x * k, l.home_btn.y * k, motion.follow());
         let mut hh = Hasher64::new();
@@ -981,10 +1046,11 @@ impl TaskbarUi {
             .place(l.right_island, l.radius, k, spring_panel);
 
         let rp = px(l.right_island, k);
-        let _ = self
-            .right_layer
-            .visual
-            .SetOffset(Vector3 { X: rp.x, Y: rp.y, Z: 0.0 });
+        let _ = self.right_layer.visual.SetOffset(Vector3 {
+            X: rp.x,
+            Y: rp.y,
+            Z: 0.0,
+        });
 
         let (date_font, time_font) = clock_font_sizes(self.text_scale);
         let mut rh = Hasher64::new();
@@ -1028,11 +1094,19 @@ impl TaskbarUi {
                             p.fill(r.inset(1.0, 1.0), 11.0, pal.accent.alpha(0.32));
                             p.stroke(r.inset(1.0, 1.0), 11.0, 1.0, pal.accent.alpha(0.55));
                         }
-                        let col = if active { pal.text } else { pal.text.alpha(0.90) };
+                        let col = if active {
+                            pal.text
+                        } else {
+                            pal.text.alpha(0.90)
+                        };
                         p.icon(glyph, r, 15.0, col);
                     };
 
-                    paint_quick(edit_r, if edit_on { '\u{E73E}' } else { '\u{E70F}' }, edit_on);
+                    paint_quick(
+                        edit_r,
+                        if edit_on { '\u{E73E}' } else { '\u{E70F}' },
+                        edit_on,
+                    );
                     paint_quick(bg_r, '\u{E790}', bg_on);
                     paint_quick(set_r, '\u{E713}', set_on);
 
@@ -1044,7 +1118,12 @@ impl TaskbarUi {
                     if date_r.w > 4.0 {
                         p.text(
                             &date_s,
-                            rect(snap_dip(date_r.x, k), snap_dip(date_r.y, k), date_r.w, date_r.h),
+                            rect(
+                                snap_dip(date_r.x, k),
+                                snap_dip(date_r.y, k),
+                                date_r.w,
+                                date_r.h,
+                            ),
                             TextStyle {
                                 size: date_font,
                                 weight: 550,
@@ -1056,7 +1135,12 @@ impl TaskbarUi {
                     }
                     p.text(
                         &time_s,
-                        rect(snap_dip(time_r.x, k), snap_dip(time_r.y, k), time_r.w, time_r.h),
+                        rect(
+                            snap_dip(time_r.x, k),
+                            snap_dip(time_r.y, k),
+                            time_r.w,
+                            time_r.h,
+                        ),
                         TextStyle {
                             size: time_font,
                             weight: 600,
@@ -1099,9 +1183,12 @@ impl TaskbarUi {
                             ms.rect_dip.w - 12.0,
                             ms.row_h_dip,
                         );
-                        let _ = self
-                            .menu_hover
-                            .go(px(row, k), 8.0 * k, motion.follow(), motion.content_in());
+                        let _ = self.menu_hover.go(
+                            px(row, k),
+                            8.0 * k,
+                            motion.follow(),
+                            motion.content_in(),
+                        );
                     } else {
                         let _ = self.menu_hover.hide(motion.content_out());
                     }
@@ -1127,9 +1214,12 @@ impl TaskbarUi {
                             ov.rect_dip.w - 12.0,
                             ov.row_h_dip,
                         );
-                        let _ = self
-                            .overflow_hover
-                            .go(px(row, k), 8.0 * k, motion.follow(), motion.content_in());
+                        let _ = self.overflow_hover.go(
+                            px(row, k),
+                            8.0 * k,
+                            motion.follow(),
+                            motion.content_in(),
+                        );
                     } else {
                         let _ = self.overflow_hover.hide(motion.content_out());
                     }
@@ -1167,9 +1257,9 @@ impl TaskbarUi {
             self.last_hovered_right = next_sys;
             if let Some(btn) = next_sys {
                 let r = self.system_button_rect(btn);
-                let _ = self
-                    .right_hover
-                    .go(px(r, k), 11.0 * k, motion.follow(), motion.content_in());
+                let _ =
+                    self.right_hover
+                        .go(px(r, k), 11.0 * k, motion.follow(), motion.content_in());
             } else {
                 let _ = self.right_hover.hide(motion.content_out());
             }
@@ -1241,7 +1331,9 @@ impl TaskbarUi {
             }
             Some(TaskbarHit::SystemBtn(_)) => {
                 self.pressed_sys = true;
-                let _ = self.right_hover.squeeze(2.0 * self.scale, motion.feedback());
+                let _ = self
+                    .right_hover
+                    .squeeze(2.0 * self.scale, motion.feedback());
             }
             _ => {}
         }
@@ -1358,7 +1450,12 @@ impl TaskbarUi {
         let pad_x = 12.0;
         let pad_y = 7.0;
 
-        let title_w = self.gfx.shared.measure(&title, title_sz, 600, None).0.ceil();
+        let title_w = self
+            .gfx
+            .shared
+            .measure(&title, title_sz, 600, None)
+            .0
+            .ceil();
         let sub_w = subtitle
             .as_deref()
             .map(|s| self.gfx.shared.measure(s, sub_sz, 500, None).0.ceil())
@@ -1381,10 +1478,10 @@ impl TaskbarUi {
             self.tooltip_glass.place(tr, 10.0, k, motion.follow());
         } else {
             self.tooltip_glass.jump(tr, 10.0, k);
-            let _ = self
-                .tooltip_glass
-                .glass
-                .pop_in((anchor.cx() * k, self.layout.main_island.y * k), motion.popover());
+            let _ = self.tooltip_glass.glass.pop_in(
+                (anchor.cx() * k, self.layout.main_island.y * k),
+                motion.popover(),
+            );
         }
 
         let tp = px(tr, k);
@@ -1471,11 +1568,19 @@ impl TaskbarUi {
         let row_h = (font_sz * 1.65 + 10.0).ceil().clamp(32.0, 54.0);
         let max_label_w = items
             .iter()
-            .map(|it| self.gfx.shared.measure(&it.label, font_sz, 550, None).0.ceil())
+            .map(|it| {
+                self.gfx
+                    .shared
+                    .measure(&it.label, font_sz, 550, None)
+                    .0
+                    .ceil()
+            })
             .fold(0.0f32, f32::max);
         let base_r = context_menu_rect(&self.layout, anchor_x_dip, items.len(), self.text_scale);
-        let desired_w = (max_label_w + 46.0)
-            .clamp(base_r.w, (400.0f32).min(self.layout.screen_w - TASKBAR_OUTER_MARGIN * 2.0));
+        let desired_w = (max_label_w + 46.0).clamp(
+            base_r.w,
+            (400.0f32).min(self.layout.screen_w - TASKBAR_OUTER_MARGIN * 2.0),
+        );
         let mx = (anchor_x_dip - desired_w * 0.5).clamp(
             TASKBAR_OUTER_MARGIN,
             (self.layout.screen_w - TASKBAR_OUTER_MARGIN - desired_w).max(TASKBAR_OUTER_MARGIN),
@@ -1483,16 +1588,17 @@ impl TaskbarUi {
         let mr = rect(mx.round(), base_r.y, desired_w.ceil(), base_r.h);
 
         self.menu_glass.jump(mr, 14.0, k);
-        let _ = self
-            .menu_glass
-            .glass
-            .pop_in((anchor_x_dip * k, self.layout.main_island.y * k), motion.popover());
+        let _ = self.menu_glass.glass.pop_in(
+            (anchor_x_dip * k, self.layout.main_island.y * k),
+            motion.popover(),
+        );
         let _ = self.menu_hover.hide(Duration::ZERO);
         let mp = px(mr, k);
-        let _ = self
-            .menu_layer
-            .visual
-            .SetOffset(Vector3 { X: mp.x, Y: mp.y, Z: 0.0 });
+        let _ = self.menu_layer.visual.SetOffset(Vector3 {
+            X: mp.x,
+            Y: mp.y,
+            Z: 0.0,
+        });
 
         let pal = self.pal_pop;
         let _ = self.menu_layer.paint(mr.w, mr.h, k, |p| {
@@ -1505,11 +1611,20 @@ impl TaskbarUi {
                 if item.active_mark {
                     p.circle(row.x + 11.0, row.cy(), 3.2, pal.accent);
                 }
-                let text_x = if item.active_mark { row.x + 21.0 } else { row.x + 12.0 };
+                let text_x = if item.active_mark {
+                    row.x + 21.0
+                } else {
+                    row.x + 12.0
+                };
                 let col = if item.destructive { pal.bad } else { pal.text };
                 p.text(
                     &item.label,
-                    rect(text_x, row.y, (row.right() - text_x - 10.0).max(20.0), row.h),
+                    rect(
+                        text_x,
+                        row.y,
+                        (row.right() - text_x - 10.0).max(20.0),
+                        row.h,
+                    ),
                     TextStyle {
                         size: font_sz,
                         weight: 550,
@@ -1578,7 +1693,8 @@ impl TaskbarUi {
         let Some(ov_btn) = self.layout.overflow_btn else {
             return;
         };
-        let hidden: Vec<&TaskbarEntry> = entries.iter().skip(self.layout.visible_app_count).collect();
+        let hidden: Vec<&TaskbarEntry> =
+            entries.iter().skip(self.layout.visible_app_count).collect();
         if hidden.is_empty() {
             return;
         }
@@ -1602,19 +1718,20 @@ impl TaskbarUi {
 
         if animate_open {
             self.overflow_glass.jump(ov_r, 14.0, k);
-            let _ = self
-                .overflow_glass
-                .glass
-                .pop_in((ov_btn.cx() * k, self.layout.main_island.y * k), motion.popover());
+            let _ = self.overflow_glass.glass.pop_in(
+                (ov_btn.cx() * k, self.layout.main_island.y * k),
+                motion.popover(),
+            );
             let _ = self.overflow_hover.hide(Duration::ZERO);
         } else {
             self.overflow_glass.place(ov_r, 14.0, k, motion.follow());
         }
         let op = px(ov_r, k);
-        let _ = self
-            .overflow_layer
-            .visual
-            .SetOffset(Vector3 { X: op.x, Y: op.y, Z: 0.0 });
+        let _ = self.overflow_layer.visual.SetOffset(Vector3 {
+            X: op.x,
+            Y: op.y,
+            Z: 0.0,
+        });
 
         let pal = self.pal_pop;
         let mut keys = Vec::with_capacity(shown);
@@ -1639,7 +1756,11 @@ impl TaskbarUi {
         }
         let osig = oh.finish();
 
-        let prev_sig = self.overflow_state.as_ref().map(|s| s.paint_sig).unwrap_or(0);
+        let prev_sig = self
+            .overflow_state
+            .as_ref()
+            .map(|s| s.paint_sig)
+            .unwrap_or(0);
         let prev_hover = self
             .overflow_state
             .as_ref()
@@ -1651,11 +1772,8 @@ impl TaskbarUi {
                 .iter()
                 .take(shown)
                 .map(|e| {
-                    let bmp = icons.get_for_target(
-                        &e.target,
-                        e.icon_path.as_deref(),
-                        e.primary_hwnd(),
-                    );
+                    let bmp =
+                        icons.get_for_target(&e.target, e.icon_path.as_deref(), e.primary_hwnd());
                     (e.tooltip_title(), e.name.clone(), bmp, e.indicator())
                 })
                 .collect();
@@ -1739,7 +1857,11 @@ impl TaskbarUi {
         let sz = self.layout.icon_size;
         let k = self.scale;
         let px_sz = (sz * k).ceil().max(1.0) as u32;
-        let bmp_opt = icons.get_for_target(&entry.target, entry.icon_path.as_deref(), entry.primary_hwnd());
+        let bmp_opt = icons.get_for_target(
+            &entry.target,
+            entry.icon_path.as_deref(),
+            entry.primary_hwnd(),
+        );
         let name = entry.name.clone();
         let Ok(bgra) = self.gfx.offscreen(px_sz, px_sz, k, |p| {
             paint_app_icon(p, bmp_opt.as_deref(), &name, rect(0.0, 0.0, sz, sz));
@@ -1748,9 +1870,19 @@ impl TaskbarUi {
         };
         let bmp = Bitmap::new(px_sz, px_sz, bgra);
         let half = (sz * k) * 0.5;
-        if let Ok(h) = Held::new(&self.gfx, &bmp, (sz * k, sz * k), (half, half), k, motion.bounce()) {
+        if let Ok(h) = Held::new(
+            &self.gfx,
+            &bmp,
+            (sz * k, sz * k),
+            (half, half),
+            k,
+            motion.bounce(),
+        ) {
             let _ = h.at(cursor_dip.0 * k, cursor_dip.1 * k);
-            let _ = self.drag_layer.Children().and_then(|kids| kids.InsertAtTop(&h.root));
+            let _ = self
+                .drag_layer
+                .Children()
+                .and_then(|kids| kids.InsertAtTop(&h.root));
             self.held = Some(h);
             self.dragging_key = Some(entry.key.clone());
         }
@@ -1786,7 +1918,10 @@ impl TaskbarUi {
         self.dragging_key = None;
         if let Some(h) = self.held.take() {
             let _ = h.leave(motion.retreat(), Duration::from_millis(110));
-            let _ = self.drag_layer.Children().and_then(|kids| kids.Remove(&h.root));
+            let _ = self
+                .drag_layer
+                .Children()
+                .and_then(|kids| kids.Remove(&h.root));
         }
     }
 
@@ -1806,12 +1941,9 @@ impl TaskbarUi {
             self.hide_tooltip(motion);
             let _ = self.close_menu(motion);
             let _ = self.close_overflow(motion);
-            let _ = self.main_carrier.leave(
-                away,
-                motion.sink(),
-                Duration::ZERO,
-                motion.content_out(),
-            );
+            let _ =
+                self.main_carrier
+                    .leave(away, motion.sink(), Duration::ZERO, motion.content_out());
             let _ = self.right_carrier.leave(
                 away,
                 motion.sink(),

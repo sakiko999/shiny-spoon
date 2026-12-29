@@ -51,7 +51,8 @@ impl Mesh {
                     }
                     let mut face_indices = Vec::with_capacity(face_tokens.len());
                     for tok in face_tokens {
-                        let (vi, ni) = parse_face_token(tok, positions.len(), normals.len(), line_no)?;
+                        let (vi, ni) =
+                            parse_face_token(tok, positions.len(), normals.len(), line_no)?;
                         let pos = positions[vi];
                         let normal = match ni {
                             Some(n) => normals[n],
@@ -123,7 +124,10 @@ impl Mesh {
             }
         }
 
-        Ok(Mesh { vertices: raw_vertices, indices })
+        Ok(Mesh {
+            vertices: raw_vertices,
+            indices,
+        })
     }
 }
 

@@ -281,7 +281,12 @@ impl ScreenLayout {
             (Rect::default(), right)
         };
         let settings_btn = rect(settings_right - icon_btn_w, top_y, icon_btn_w, bar_h);
-        let bg_btn = rect(settings_btn.x - btn_gap - icon_btn_w, top_y, icon_btn_w, bar_h);
+        let bg_btn = rect(
+            settings_btn.x - btn_gap - icon_btn_w,
+            top_y,
+            icon_btn_w,
+            bar_h,
+        );
         let add_btn = rect(bg_btn.x - btn_gap - add_w, top_y, add_w, bar_h);
         let edit_btn = rect(add_btn.x - btn_gap - edit_w, top_y, edit_w, bar_h);
 
@@ -364,8 +369,16 @@ impl ScreenLayout {
         // Choose 2-line or 1-line desktop labels so icons and labels never clip at 100%..=225% text scale.
         let two_line_h = typo.tile_label_line_h * 2.0 + 4.0;
         let one_line_h = typo.tile_label_line_h + 4.0;
-        let tile_max_lines: u8 = if cell_h >= 40.0 + two_line_h + 16.0 { 2 } else { 1 };
-        let tile_label_h = if tile_max_lines == 2 { two_line_h } else { one_line_h };
+        let tile_max_lines: u8 = if cell_h >= 40.0 + two_line_h + 16.0 {
+            2
+        } else {
+            1
+        };
+        let tile_label_h = if tile_max_lines == 2 {
+            two_line_h
+        } else {
+            one_line_h
+        };
         let card_label_h = typo.card_label_line_h + 4.0;
 
         let eff_icon = opts
@@ -389,12 +402,7 @@ impl ScreenLayout {
             .min(screen_w - 28.0);
         let drawer_top = top_bar.bottom() + 10.0;
         let drawer_h = (bottom_floor - drawer_top - 12.0).max(240.0);
-        let drawer_rect = rect(
-            screen_w - drawer_w - 16.0,
-            drawer_top,
-            drawer_w,
-            drawer_h,
-        );
+        let drawer_rect = rect(screen_w - drawer_w - 16.0, drawer_top, drawer_w, drawer_h);
 
         Self {
             screen_w,
@@ -438,14 +446,20 @@ impl ScreenLayout {
         DrawerMetrics {
             pad: 18.0,
             body_top: (t.drawer_title_size * 1.55 + 28.0).ceil().clamp(56.0, 76.0),
-            section_h: (t.drawer_section_size * 1.45 + 4.0).ceil().clamp(22.0, 36.0),
-            option_row_h: (option_title_h + option_sub_h + 12.0).ceil().clamp(44.0, 74.0),
+            section_h: (t.drawer_section_size * 1.45 + 4.0)
+                .ceil()
+                .clamp(22.0, 36.0),
+            option_row_h: (option_title_h + option_sub_h + 12.0)
+                .ceil()
+                .clamp(44.0, 74.0),
             option_title_h,
             option_sub_h,
             btn_h: (t.drawer_btn_size * 1.65 + 12.0).ceil().clamp(34.0, 50.0),
             chip_h: (t.drawer_btn_size * 1.55 + 10.0).ceil().clamp(30.0, 46.0),
             input_h: (t.drawer_input_size * 1.65 + 16.0).ceil().clamp(40.0, 58.0),
-            catalog_row_h: (t.drawer_row_title_size * 1.7 + 20.0).ceil().clamp(42.0, 62.0),
+            catalog_row_h: (t.drawer_row_title_size * 1.7 + 20.0)
+                .ceil()
+                .clamp(42.0, 62.0),
             wrap_grid_presets: t.text_scale >= 1.6,
             menu_row_h: (t.menu_text_size * 1.65 + 10.0).ceil().clamp(32.0, 54.0),
         }
@@ -592,7 +606,12 @@ impl ScreenLayout {
         let pitch = 16.0;
         let total = self.page_count as f32 * pitch;
         let start_x = self.dots_pill.cx() - total * 0.5;
-        rect(start_x + page as f32 * pitch, self.dots_pill.y, pitch, self.dots_pill.h)
+        rect(
+            start_x + page as f32 * pitch,
+            self.dots_pill.y,
+            pitch,
+            self.dots_pill.h,
+        )
     }
 
     /// Icon rect for dock item `index`.
@@ -678,14 +697,8 @@ impl ScreenLayout {
     /// Computes tile rect inside the search results grid with full room for icon + app name + folder subtitle.
     pub fn search_tile_rect(&self, index: usize) -> Rect {
         let sub_h = (self.typo.sub_label_size * 1.35 + 2.0).ceil();
-        let tile_h = (6.0
-            + self.icon_size
-            + 5.0
-            + self.typo.tile_label_line_h
-            + 3.0
-            + sub_h
-            + 4.0)
-            .ceil();
+        let tile_h =
+            (6.0 + self.icon_size + 5.0 + self.typo.tile_label_line_h + 3.0 + sub_h + 4.0).ceil();
         let tile_w = (self.icon_size + 54.0 * self.typo.text_scale.sqrt()).max(114.0);
         let cols = (self.search_grid_bounds.w / (tile_w + 10.0))
             .floor()

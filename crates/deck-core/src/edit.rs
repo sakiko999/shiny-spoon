@@ -49,8 +49,12 @@ fn push_slot_with_overflow(board: &mut Board, page_idx: usize, slot_idx: usize, 
 
     // Cascade overflow slots to subsequent pages using actual Bento cell occupancy.
     let mut cur = page_idx;
-    while page_exceeds_rows(&board.pages[cur].slots, board.settings.cols, board.settings.rows, cap)
-        && board.pages[cur].slots.len() > 1
+    while page_exceeds_rows(
+        &board.pages[cur].slots,
+        board.settings.cols,
+        board.settings.rows,
+        cap,
+    ) && board.pages[cur].slots.len() > 1
     {
         let overflow = board.pages[cur].slots.pop().expect("len > 1");
         cur += 1;
@@ -144,7 +148,12 @@ pub fn merge_into_folder(
     target_slot: usize,
     default_name: &str,
 ) -> Option<(usize, usize)> {
-    if from == (ItemLocation::PageSlot { page: target_page, slot: target_slot }) {
+    if from
+        == (ItemLocation::PageSlot {
+            page: target_page,
+            slot: target_slot,
+        })
+    {
         return None;
     }
     let target_id = match board.pages.get(target_page)?.slots.get(target_slot)? {
@@ -173,8 +182,12 @@ pub fn merge_into_folder(
     // Reflow if upgrading 1×1 -> 2×2 pushes past row count.
     let cap = board.settings.capacity();
     let mut cur = tp;
-    while page_exceeds_rows(&board.pages[cur].slots, board.settings.cols, board.settings.rows, cap)
-        && board.pages[cur].slots.len() > 1
+    while page_exceeds_rows(
+        &board.pages[cur].slots,
+        board.settings.cols,
+        board.settings.rows,
+        cap,
+    ) && board.pages[cur].slots.len() > 1
     {
         let overflow = board.pages[cur].slots.pop().expect("len > 1");
         cur += 1;
@@ -218,7 +231,10 @@ pub fn reorder_in_folder(
     from: usize,
     to: usize,
 ) -> bool {
-    let Some(Slot::Folder(f)) = board.pages.get_mut(page).and_then(|p| p.slots.get_mut(folder))
+    let Some(Slot::Folder(f)) = board
+        .pages
+        .get_mut(page)
+        .and_then(|p| p.slots.get_mut(folder))
     else {
         return false;
     };
@@ -248,7 +264,10 @@ pub fn extract_from_folder(
 }
 
 pub fn set_folder_size(board: &mut Board, page: usize, slot: usize, size: FolderSize) -> bool {
-    let Some(Slot::Folder(f)) = board.pages.get_mut(page).and_then(|p| p.slots.get_mut(slot))
+    let Some(Slot::Folder(f)) = board
+        .pages
+        .get_mut(page)
+        .and_then(|p| p.slots.get_mut(slot))
     else {
         return false;
     };
@@ -259,8 +278,12 @@ pub fn set_folder_size(board: &mut Board, page: usize, slot: usize, size: Folder
     // Allow overflow to next page cleanly if resized card exceeds page rows.
     let cap = board.settings.capacity();
     let mut cur = page;
-    while page_exceeds_rows(&board.pages[cur].slots, board.settings.cols, board.settings.rows, cap)
-        && board.pages[cur].slots.len() > 1
+    while page_exceeds_rows(
+        &board.pages[cur].slots,
+        board.settings.cols,
+        board.settings.rows,
+        cap,
+    ) && board.pages[cur].slots.len() > 1
     {
         let overflow = board.pages[cur].slots.pop().expect("len > 1");
         cur += 1;
@@ -285,7 +308,13 @@ pub fn create_empty_folder(
     size: FolderSize,
 ) -> (usize, usize) {
     ensure_page(board, page);
-    let seed = format!("{name}-{}-{}", board.pages[page].slots.len(), std::time::SystemTime::now().elapsed().map_or(0, |d| d.as_nanos()));
+    let seed = format!(
+        "{name}-{}-{}",
+        board.pages[page].slots.len(),
+        std::time::SystemTime::now()
+            .elapsed()
+            .map_or(0, |d| d.as_nanos())
+    );
     let folder = FolderItem {
         id: make_id("folder", &seed),
         name: name.to_string(),
@@ -409,7 +438,11 @@ pub fn rename_item(board: &mut Board, loc: ItemLocation, new_name: &str) -> bool
     }
     match loc {
         ItemLocation::PageSlot { page, slot } => {
-            let Some(s) = board.pages.get_mut(page).and_then(|p| p.slots.get_mut(slot)) else {
+            let Some(s) = board
+                .pages
+                .get_mut(page)
+                .and_then(|p| p.slots.get_mut(slot))
+            else {
                 return false;
             };
             match s {
@@ -419,8 +452,10 @@ pub fn rename_item(board: &mut Board, loc: ItemLocation, new_name: &str) -> bool
             true
         }
         ItemLocation::FolderItem { page, folder, item } => {
-            let Some(Slot::Folder(f)) =
-                board.pages.get_mut(page).and_then(|p| p.slots.get_mut(folder))
+            let Some(Slot::Folder(f)) = board
+                .pages
+                .get_mut(page)
+                .and_then(|p| p.slots.get_mut(folder))
             else {
                 return false;
             };
@@ -445,7 +480,10 @@ pub fn rename_folder(board: &mut Board, page: usize, folder: usize, new_name: &s
     if trimmed.is_empty() {
         return false;
     }
-    let Some(Slot::Folder(f)) = board.pages.get_mut(page).and_then(|p| p.slots.get_mut(folder))
+    let Some(Slot::Folder(f)) = board
+        .pages
+        .get_mut(page)
+        .and_then(|p| p.slots.get_mut(folder))
     else {
         return false;
     };
@@ -501,13 +539,154 @@ pub fn all_board_keys(board: &Board) -> HashSet<String> {
 /// Automatically group a flat list of apps into readable Bento folder cards.
 pub fn smart_group_apps(apps: Vec<AppItem>) -> Vec<FolderItem> {
     const CATEGORIES: [(&str, &[&str]); 7] = [
-        ("Web & Browsers", &["edge", "chrome", "firefox", "brave", "opera", "arc", "vivaldi", "browser", "safari"]),
-        ("Dev & Tools", &["code", "studio", "terminal", "powershell", "cmd", "command", "git", "python", "rust", "docker", "postman", "wsl", "node", "jetbrains", "intellij", "pycharm", "rider", "cursor", "vim", "neovim", "wireshark", "putty", "winscp"]),
-        ("Communication", &["discord", "slack", "teams", "zoom", "telegram", "wechat", "qq", "outlook", "mail", "thunderbird", "skype", "whatsapp", "signal"]),
-        ("Media & Design", &["spotify", "music", "vlc", "player", "video", "obs", "blender", "photoshop", "illustrator", "figma", "gimp", "premiere", "davinci", "audacity", "photos", "camera", "paint", "canva", "netflix", "twitch"]),
-        ("Office & Notes", &["word", "excel", "powerpoint", "onenote", "notion", "obsidian", "notepad", "typora", "pdf", "acrobat", "libreoffice", "wps", "todo", "calendar", "calculator", "calc", "sticky", "wordpad"]),
-        ("Games", &["steam", "epic", "xbox", "battle.net", "riot", "ubisoft", "origin", "gog", "minecraft", "genshin", "honkai", "valorant", "league", "game"]),
-        ("System & Utilities", &["settings", "control panel", "task manager", "explorer", "registry", "device", "disk", "resource", "services", "event viewer", "snip", "defender", "security", "store", "backup", "zip", "7-zip", "winrar", "everything", "powertoys", "nvidia", "amd", "intel"]),
+        (
+            "Web & Browsers",
+            &[
+                "edge", "chrome", "firefox", "brave", "opera", "arc", "vivaldi", "browser",
+                "safari",
+            ],
+        ),
+        (
+            "Dev & Tools",
+            &[
+                "code",
+                "studio",
+                "terminal",
+                "powershell",
+                "cmd",
+                "command",
+                "git",
+                "python",
+                "rust",
+                "docker",
+                "postman",
+                "wsl",
+                "node",
+                "jetbrains",
+                "intellij",
+                "pycharm",
+                "rider",
+                "cursor",
+                "vim",
+                "neovim",
+                "wireshark",
+                "putty",
+                "winscp",
+            ],
+        ),
+        (
+            "Communication",
+            &[
+                "discord",
+                "slack",
+                "teams",
+                "zoom",
+                "telegram",
+                "wechat",
+                "qq",
+                "outlook",
+                "mail",
+                "thunderbird",
+                "skype",
+                "whatsapp",
+                "signal",
+            ],
+        ),
+        (
+            "Media & Design",
+            &[
+                "spotify",
+                "music",
+                "vlc",
+                "player",
+                "video",
+                "obs",
+                "blender",
+                "photoshop",
+                "illustrator",
+                "figma",
+                "gimp",
+                "premiere",
+                "davinci",
+                "audacity",
+                "photos",
+                "camera",
+                "paint",
+                "canva",
+                "netflix",
+                "twitch",
+            ],
+        ),
+        (
+            "Office & Notes",
+            &[
+                "word",
+                "excel",
+                "powerpoint",
+                "onenote",
+                "notion",
+                "obsidian",
+                "notepad",
+                "typora",
+                "pdf",
+                "acrobat",
+                "libreoffice",
+                "wps",
+                "todo",
+                "calendar",
+                "calculator",
+                "calc",
+                "sticky",
+                "wordpad",
+            ],
+        ),
+        (
+            "Games",
+            &[
+                "steam",
+                "epic",
+                "xbox",
+                "battle.net",
+                "riot",
+                "ubisoft",
+                "origin",
+                "gog",
+                "minecraft",
+                "genshin",
+                "honkai",
+                "valorant",
+                "league",
+                "game",
+            ],
+        ),
+        (
+            "System & Utilities",
+            &[
+                "settings",
+                "control panel",
+                "task manager",
+                "explorer",
+                "registry",
+                "device",
+                "disk",
+                "resource",
+                "services",
+                "event viewer",
+                "snip",
+                "defender",
+                "security",
+                "store",
+                "backup",
+                "zip",
+                "7-zip",
+                "winrar",
+                "everything",
+                "powertoys",
+                "nvidia",
+                "amd",
+                "intel",
+            ],
+        ),
     ];
 
     let mut buckets: Vec<(&'static str, Vec<AppItem>)> = CATEGORIES
@@ -517,7 +696,11 @@ pub fn smart_group_apps(apps: Vec<AppItem>) -> Vec<FolderItem> {
     let mut other: Vec<AppItem> = Vec::new();
 
     for app in apps {
-        let hay = format!("{} {}", app.name.to_lowercase(), app.target.display_summary().to_lowercase());
+        let hay = format!(
+            "{} {}",
+            app.name.to_lowercase(),
+            app.target.display_summary().to_lowercase()
+        );
         let mut matched = false;
         for (idx, (_, keywords)) in CATEGORIES.iter().enumerate() {
             if keywords.iter().any(|kw| hay.contains(kw)) {
@@ -648,7 +831,9 @@ pub fn populate_initial_board(board: &mut Board, discovered: Vec<AppItem>) {
     let mut rest = Vec::new();
     for app in unique {
         let lower = app.name.to_lowercase();
-        let rank = preferred.iter().position(|p| lower == *p || lower.contains(p));
+        let rank = preferred
+            .iter()
+            .position(|p| lower == *p || lower.contains(p));
         if let Some(r) = rank {
             dock_candidates.push((r, app));
         } else {

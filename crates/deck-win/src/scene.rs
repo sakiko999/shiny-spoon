@@ -27,12 +27,12 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use windows::core::{h, Interface};
 use windows::Graphics::Effects::IGraphicsEffectSource;
+use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows::UI::Composition::Desktop::DesktopWindowTarget;
 use windows::UI::Composition::{
     AnimationIterationBehavior, CompositionBrush, CompositionEffectSourceParameter,
     ContainerVisual, SpriteVisual, Visual,
 };
-use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows_numerics::{Vector2, Vector3};
 
 const BADGE_PAD: f32 = 4.0;
@@ -40,7 +40,10 @@ const BADGE_PAD: f32 = 4.0;
 #[derive(Clone, Debug, PartialEq)]
 pub enum DrawerMode {
     BackgroundStudio,
-    AddApp { filter: String, scroll: usize },
+    AddApp {
+        filter: String,
+        scroll: usize,
+    },
     Settings,
     EditItem {
         loc: ItemLocation,
@@ -223,7 +226,10 @@ impl TrackedGlass {
             self.shown = true;
             let _ = self.glass.show();
         }
-        if self.last_shape.is_none_or(|prev| !shape_close(prev, target)) {
+        if self
+            .last_shape
+            .is_none_or(|prev| !shape_close(prev, target))
+        {
             self.last_shape = Some(target);
             let _ = self.glass.move_to(target, spring);
         }
@@ -430,8 +436,22 @@ impl TileVisual {
             let _ = put(&self.outer, h!("Offset.X"), rx);
             let _ = put(&self.outer, h!("Offset.Y"), ry);
         } else {
-            let _ = go(&self.outer, h!("Offset.X"), None, rx, spring, Duration::ZERO);
-            let _ = go(&self.outer, h!("Offset.Y"), None, ry, spring, Duration::ZERO);
+            let _ = go(
+                &self.outer,
+                h!("Offset.X"),
+                None,
+                rx,
+                spring,
+                Duration::ZERO,
+            );
+            let _ = go(
+                &self.outer,
+                h!("Offset.Y"),
+                None,
+                ry,
+                spring,
+                Duration::ZERO,
+            );
         }
     }
 
@@ -458,7 +478,9 @@ impl TileVisual {
             let dur_ms = (if gentle { 290 } else { 240 }) + (seed % 7) * 18;
             let _ = anim.SetDuration(span(Duration::from_millis(dur_ms as u64)));
             let _ = anim.SetIterationBehavior(AnimationIterationBehavior::Forever);
-            let _ = self.jiggle.StartAnimation(h!("RotationAngleInDegrees"), &anim);
+            let _ = self
+                .jiggle
+                .StartAnimation(h!("RotationAngleInDegrees"), &anim);
         } else {
             let _ = put(&self.jiggle, h!("RotationAngleInDegrees"), 0.0);
         }
@@ -538,7 +560,13 @@ impl TileVisual {
     }
 
     fn trigger_bounce(&self, motion: Motion) {
-        let _ = scale(&self.jiggle, Some(1.14), 1.0, motion.bounce(), Duration::ZERO);
+        let _ = scale(
+            &self.jiggle,
+            Some(1.14),
+            1.0,
+            motion.bounce(),
+            Duration::ZERO,
+        );
     }
 
     fn trigger_dip(&self, motion: Motion) {
@@ -728,8 +756,22 @@ impl FolderCardVisual {
             let _ = put(&self.outer, h!("Offset.X"), rx);
             let _ = put(&self.outer, h!("Offset.Y"), ry);
         } else {
-            let _ = go(&self.outer, h!("Offset.X"), None, rx, spring, Duration::ZERO);
-            let _ = go(&self.outer, h!("Offset.Y"), None, ry, spring, Duration::ZERO);
+            let _ = go(
+                &self.outer,
+                h!("Offset.X"),
+                None,
+                rx,
+                spring,
+                Duration::ZERO,
+            );
+            let _ = go(
+                &self.outer,
+                h!("Offset.Y"),
+                None,
+                ry,
+                spring,
+                Duration::ZERO,
+            );
         }
     }
 
@@ -752,7 +794,9 @@ impl FolderCardVisual {
             let dur_ms = 310 + (seed % 5) * 20;
             let _ = anim.SetDuration(span(Duration::from_millis(dur_ms as u64)));
             let _ = anim.SetIterationBehavior(AnimationIterationBehavior::Forever);
-            let _ = self.jiggle.StartAnimation(h!("RotationAngleInDegrees"), &anim);
+            let _ = self
+                .jiggle
+                .StartAnimation(h!("RotationAngleInDegrees"), &anim);
         } else {
             let _ = put(&self.jiggle, h!("RotationAngleInDegrees"), 0.0);
         }
@@ -781,7 +825,13 @@ impl FolderCardVisual {
     }
 
     fn trigger_bounce(&self, motion: Motion) {
-        let _ = scale(&self.jiggle, Some(1.04), 1.0, motion.bounce(), Duration::ZERO);
+        let _ = scale(
+            &self.jiggle,
+            Some(1.04),
+            1.0,
+            motion.bounce(),
+            Duration::ZERO,
+        );
     }
 }
 
@@ -959,7 +1009,10 @@ impl Scene {
             Z: 0.0,
         })?;
         let pages_strip = c.CreateContainerVisual()?;
-        pages_strip.SetSize(Vector2 { X: pw * 24.0, Y: ph })?;
+        pages_strip.SetSize(Vector2 {
+            X: pw * 24.0,
+            Y: ph,
+        })?;
         pages_viewport.Children()?.InsertAtTop(&pages_strip)?;
         root.Children()?.InsertAtTop(&pages_viewport)?;
 
@@ -976,44 +1029,88 @@ impl Scene {
         let search_layer = gfx.layer()?;
         let search_caret = Caret::new(&gfx, pal.accent)?;
         search_caret.visual.SetIsVisible(false)?;
-        search_glass.glass.content.Children()?.InsertAtTop(&search_layer.visual)?;
-        search_glass.glass.content.Children()?.InsertAtTop(&search_caret.visual)?;
-        chrome_root.Children()?.InsertAtTop(&search_glass.glass.root)?;
+        search_glass
+            .glass
+            .content
+            .Children()?
+            .InsertAtTop(&search_layer.visual)?;
+        search_glass
+            .glass
+            .content
+            .Children()?
+            .InsertAtTop(&search_caret.visual)?;
+        chrome_root
+            .Children()?
+            .InsertAtTop(&search_glass.glass.root)?;
 
         let edit_glass = make_glass(false)?;
         let edit_layer = gfx.layer()?;
-        edit_glass.glass.content.Children()?.InsertAtTop(&edit_layer.visual)?;
-        chrome_root.Children()?.InsertAtTop(&edit_glass.glass.root)?;
+        edit_glass
+            .glass
+            .content
+            .Children()?
+            .InsertAtTop(&edit_layer.visual)?;
+        chrome_root
+            .Children()?
+            .InsertAtTop(&edit_glass.glass.root)?;
 
         let add_glass = make_glass(false)?;
         let add_layer = gfx.layer()?;
-        add_glass.glass.content.Children()?.InsertAtTop(&add_layer.visual)?;
+        add_glass
+            .glass
+            .content
+            .Children()?
+            .InsertAtTop(&add_layer.visual)?;
         chrome_root.Children()?.InsertAtTop(&add_glass.glass.root)?;
 
         let bg_glass = make_glass(false)?;
         let bg_layer = gfx.layer()?;
-        bg_glass.glass.content.Children()?.InsertAtTop(&bg_layer.visual)?;
+        bg_glass
+            .glass
+            .content
+            .Children()?
+            .InsertAtTop(&bg_layer.visual)?;
         chrome_root.Children()?.InsertAtTop(&bg_glass.glass.root)?;
 
         let settings_glass = make_glass(false)?;
         let settings_layer = gfx.layer()?;
-        settings_glass.glass.content.Children()?.InsertAtTop(&settings_layer.visual)?;
-        chrome_root.Children()?.InsertAtTop(&settings_glass.glass.root)?;
+        settings_glass
+            .glass
+            .content
+            .Children()?
+            .InsertAtTop(&settings_layer.visual)?;
+        chrome_root
+            .Children()?
+            .InsertAtTop(&settings_glass.glass.root)?;
 
         let close_glass = make_glass(false)?;
         let close_layer = gfx.layer()?;
-        close_glass.glass.content.Children()?.InsertAtTop(&close_layer.visual)?;
-        chrome_root.Children()?.InsertAtTop(&close_glass.glass.root)?;
+        close_glass
+            .glass
+            .content
+            .Children()?
+            .InsertAtTop(&close_layer.visual)?;
+        chrome_root
+            .Children()?
+            .InsertAtTop(&close_glass.glass.root)?;
 
         let dots_glass = make_glass(false)?;
         let dots_layer = gfx.layer()?;
-        dots_glass.glass.content.Children()?.InsertAtTop(&dots_layer.visual)?;
+        dots_glass
+            .glass
+            .content
+            .Children()?
+            .InsertAtTop(&dots_layer.visual)?;
         root.Children()?.InsertAtTop(&dots_glass.glass.root)?;
 
         let dock_glass = make_glass(false)?;
         let dock_tiles_root = c.CreateContainerVisual()?;
         dock_tiles_root.SetSize(Vector2 { X: pw, Y: ph })?;
-        dock_glass.glass.above.Children()?.InsertAtTop(&dock_tiles_root)?;
+        dock_glass
+            .glass
+            .above
+            .Children()?
+            .InsertAtTop(&dock_tiles_root)?;
         root.Children()?.InsertAtTop(&dock_glass.glass.root)?;
 
         let folder_dim = c.CreateSpriteVisual()?;
@@ -1029,22 +1126,46 @@ impl Scene {
         folder_caret.visual.SetIsVisible(false)?;
         let folder_tiles_root = c.CreateContainerVisual()?;
         folder_tiles_root.SetSize(Vector2 { X: pw, Y: ph })?;
-        folder_glass.glass.content.Children()?.InsertAtTop(&folder_header.visual)?;
-        folder_glass.glass.content.Children()?.InsertAtTop(&folder_caret.visual)?;
-        folder_glass.glass.content.Children()?.InsertAtTop(&folder_tiles_root)?;
+        folder_glass
+            .glass
+            .content
+            .Children()?
+            .InsertAtTop(&folder_header.visual)?;
+        folder_glass
+            .glass
+            .content
+            .Children()?
+            .InsertAtTop(&folder_caret.visual)?;
+        folder_glass
+            .glass
+            .content
+            .Children()?
+            .InsertAtTop(&folder_tiles_root)?;
         root.Children()?.InsertAtTop(&folder_glass.glass.root)?;
 
         let drawer_glass = make_glass(true)?;
         let drawer_layer = gfx.layer()?;
         let drawer_caret = Caret::new(&gfx, pal.accent)?;
         drawer_caret.visual.SetIsVisible(false)?;
-        drawer_glass.glass.content.Children()?.InsertAtTop(&drawer_layer.visual)?;
-        drawer_glass.glass.content.Children()?.InsertAtTop(&drawer_caret.visual)?;
+        drawer_glass
+            .glass
+            .content
+            .Children()?
+            .InsertAtTop(&drawer_layer.visual)?;
+        drawer_glass
+            .glass
+            .content
+            .Children()?
+            .InsertAtTop(&drawer_caret.visual)?;
         root.Children()?.InsertAtTop(&drawer_glass.glass.root)?;
 
         let menu_glass = make_glass(true)?;
         let menu_layer = gfx.layer()?;
-        menu_glass.glass.content.Children()?.InsertAtTop(&menu_layer.visual)?;
+        menu_glass
+            .glass
+            .content
+            .Children()?
+            .InsertAtTop(&menu_layer.visual)?;
         root.Children()?.InsertAtTop(&menu_glass.glass.root)?;
 
         let fx_layer = c.CreateContainerVisual()?;
@@ -1135,7 +1256,9 @@ impl Scene {
             last_hovered_key: None,
             last_merge_key: None,
         };
-        scene.bg.apply(&board.background, board.settings.bg_quality, dark);
+        scene
+            .bg
+            .apply(&board.background, board.settings.bg_quality, dark);
         scene.refresh_palette(dark);
         Ok(scene)
     }
@@ -1311,7 +1434,10 @@ impl Scene {
             Y: ph * 0.5,
             Z: 0.0,
         });
-        let _ = self.pages_strip.SetSize(Vector2 { X: pw * 24.0, Y: ph });
+        let _ = self.pages_strip.SetSize(Vector2 {
+            X: pw * 24.0,
+            Y: ph,
+        });
         let _ = self.search_root.SetSize(Vector2 { X: pw, Y: ph });
         let _ = self.dock_tiles_root.SetSize(Vector2 { X: pw, Y: ph });
         let _ = self.folder_dim.SetSize(Vector2 { X: pw, Y: ph });
@@ -1369,7 +1495,13 @@ impl Scene {
 
     pub fn animate_open(&mut self, motion: Motion) {
         self.bg.set_visible(true);
-        let _ = fade(&self.root, Some(0.0), 1.0, motion.content_in(), Duration::ZERO);
+        let _ = fade(
+            &self.root,
+            Some(0.0),
+            1.0,
+            motion.content_in(),
+            Duration::ZERO,
+        );
         let _ = scale(
             &self.pages_viewport,
             Some(1.05),
@@ -1400,7 +1532,13 @@ impl Scene {
     pub fn animate_close(&mut self, motion: Motion) -> Duration {
         let d = motion.content_out().max(Duration::from_millis(110));
         let _ = fade(&self.root, None, 0.0, d, Duration::ZERO);
-        let _ = scale(&self.pages_viewport, None, 1.03, motion.retreat(), Duration::ZERO);
+        let _ = scale(
+            &self.pages_viewport,
+            None,
+            1.03,
+            motion.retreat(),
+            Duration::ZERO,
+        );
         if self.show_dock {
             let _ = go(
                 &self.dock_glass.glass.root,
@@ -1463,7 +1601,10 @@ impl Scene {
             self.pal.accent.alpha(0.32),
             d,
         ) {
-            let _ = self.fx_layer.Children().and_then(|kids| kids.InsertAtTop(&v));
+            let _ = self
+                .fx_layer
+                .Children()
+                .and_then(|kids| kids.InsertAtTop(&v));
             self.fx_items
                 .push((v, Instant::now() + d + Duration::from_millis(40)));
         }
@@ -1603,7 +1744,10 @@ impl Scene {
             k,
             motion.bounce(),
         ) {
-            let _ = self.drag_layer.Children().and_then(|kids| kids.InsertAtTop(&h.root));
+            let _ = self
+                .drag_layer
+                .Children()
+                .and_then(|kids| kids.InsertAtTop(&h.root));
             self.held = Some(h);
         }
     }
@@ -1702,10 +1846,11 @@ impl Scene {
         self.search_glass
             .place(l.search_pill, l.search_pill.h * 0.5, k, None);
         let sp = px(l.search_pill, k);
-        let _ = self
-            .search_layer
-            .visual
-            .SetOffset(Vector3 { X: sp.x, Y: sp.y, Z: 0.0 });
+        let _ = self.search_layer.visual.SetOffset(Vector3 {
+            X: sp.x,
+            Y: sp.y,
+            Z: 0.0,
+        });
         let mut sh = Hasher64::new();
         sh.mix_str(search_query);
         sh.mix_f32(sp_w);
@@ -1721,7 +1866,12 @@ impl Scene {
             let _ = self.search_layer.paint(sp_w, sp_h, k, |p| {
                 p.icon(
                     '\u{E721}',
-                    rect(snap_dip(12.0, k), 0.0, snap_dip(search_icon_sz + 8.0, k), sp_h),
+                    rect(
+                        snap_dip(12.0, k),
+                        0.0,
+                        snap_dip(search_icon_sz + 8.0, k),
+                        sp_h,
+                    ),
                     search_icon_sz,
                     pal.dim,
                 );
@@ -1750,7 +1900,12 @@ impl Scene {
                             wrap: false,
                         },
                     );
-                    let clr = rect(snap_dip(sp_w - 34.0, k), snap_dip((sp_h - 24.0) * 0.5, k), 24.0, 24.0);
+                    let clr = rect(
+                        snap_dip(sp_w - 34.0, k),
+                        snap_dip((sp_h - 24.0) * 0.5, k),
+                        24.0,
+                        24.0,
+                    );
                     p.circle(clr.cx(), clr.cy(), 10.5, pal.track);
                     p.icon('\u{E711}', clr, 9.5, pal.dim);
                 }
@@ -1773,9 +1928,15 @@ impl Scene {
             });
         }
         if search_focused && drawer.is_none() {
-            let tw = self.gfx.shared.measure(search_query, t.bar_text_size, 500, None).0;
+            let tw = self
+                .gfx
+                .shared
+                .measure(search_query, t.bar_text_size, 500, None)
+                .0;
             let cx = (l.search_pill.x + text_left + tw + 1.0).min(l.search_pill.right() - 38.0);
-            let ch = (t.bar_text_size * 1.45).min(l.search_pill.h - 14.0).max(14.0);
+            let ch = (t.bar_text_size * 1.45)
+                .min(l.search_pill.h - 14.0)
+                .max(14.0);
             let cy = l.search_pill.cy() - ch * 0.5;
             let _ = self.search_caret.visual.SetIsVisible(true);
             let _ = self
@@ -1799,9 +1960,11 @@ impl Scene {
             let rh = snap_dip(r_dip.h, k);
             glass.place(r_dip, r_dip.h * 0.5, k, None);
             let rp = px(r_dip, k);
-            let _ = layer
-                .visual
-                .SetOffset(Vector3 { X: rp.x, Y: rp.y, Z: 0.0 });
+            let _ = layer.visual.SetOffset(Vector3 {
+                X: rp.x,
+                Y: rp.y,
+                Z: 0.0,
+            });
             let mut h = Hasher64::new();
             h.mix_bool(active);
             h.mix_u64(glyph as u64);
@@ -1824,7 +1987,11 @@ impl Scene {
                             pal.accent.alpha(0.38),
                         );
                     }
-                    let col = if active { pal.text } else { pal.text.alpha(0.94) };
+                    let col = if active {
+                        pal.text
+                    } else {
+                        pal.text.alpha(0.94)
+                    };
                     if label.is_empty() {
                         p.icon(glyph, p.area(), solo_icon_sz, col);
                     } else {
@@ -2003,7 +2170,9 @@ impl Scene {
                         card_vis.resize(card_w, card_h, k);
                         card_vis.set_pos(page_off_x + card_r.x * k, card_r.y * k, motion.follow());
                         card_vis.set_jiggle(edit_mode && !is_dragged, p.slot_idx + pi * 17);
-                        let _ = card_vis.outer.SetOpacity(if is_dragged { 0.30 } else { 1.0 });
+                        let _ = card_vis
+                            .outer
+                            .SetOpacity(if is_dragged { 0.30 } else { 1.0 });
 
                         let shown_title = if is_editing_title {
                             folder_title_draft
@@ -2071,7 +2240,8 @@ impl Scene {
                                 );
                                 pt.stroke(a, rad, 1.0, rim);
 
-                                let title_right_pad = if edit_mode { sz_w + 18.0 } else { cnt_w + 18.0 };
+                                let title_right_pad =
+                                    if edit_mode { sz_w + 18.0 } else { cnt_w + 18.0 };
                                 let title_x = if edit_mode { 28.0 } else { 14.0 };
                                 if is_editing_title {
                                     let tr = rect(
@@ -2155,7 +2325,8 @@ impl Scene {
                             folder.items.len()
                         };
                         let local_card = rect(0.0, 0.0, card_w, card_h);
-                        let inner_icon_sz = snap_dip(layout.card_inner_icon_size(local_card, folder.size), k);
+                        let inner_icon_sz =
+                            snap_dip(layout.card_inner_icon_size(local_card, folder.size), k);
                         let mut alive_children = HashSet::new();
 
                         for idx in 0..direct_count {
@@ -2166,7 +2337,11 @@ impl Scene {
                             let child_dragged = dragging_id == Some(cid.as_str());
                             let show_label = layout.card_inner_show_label(tr);
                             let iy = snap_dip(
-                                if show_label { 4.0 } else { (tr.h - inner_icon_sz) * 0.5 },
+                                if show_label {
+                                    4.0
+                                } else {
+                                    (tr.h - inner_icon_sz) * 0.5
+                                },
                                 k,
                             );
                             let ir = rect(
@@ -2198,7 +2373,11 @@ impl Scene {
                             };
                             tv.resize(tr.w, tr.h, ir, k);
                             tv.set_pos(tr.x * k, tr.y * k, motion.follow());
-                            tv.set_jiggle(edit_mode && !child_dragged, idx + p.slot_idx * 13, false);
+                            tv.set_jiggle(
+                                edit_mode && !child_dragged,
+                                idx + p.slot_idx * 13,
+                                false,
+                            );
                             let _ = tv.outer.SetOpacity(if child_dragged { 0.25 } else { 1.0 });
 
                             let mut ih = Hasher64::new();
@@ -2247,11 +2426,16 @@ impl Scene {
                         if has_overflow {
                             let ov_id = format!("__ov_{}", folder.id);
                             alive_children.insert(ov_id.clone());
-                            let tr = layout.card_inner_tile_rect(local_card, folder.size, direct_count);
+                            let tr =
+                                layout.card_inner_tile_rect(local_card, folder.size, direct_count);
                             let remaining = folder.items.len() - direct_count;
                             let show_label = layout.card_inner_show_label(tr);
                             let iy = snap_dip(
-                                if show_label { 4.0 } else { (tr.h - inner_icon_sz) * 0.5 },
+                                if show_label {
+                                    4.0
+                                } else {
+                                    (tr.h - inner_icon_sz) * 0.5
+                                },
                                 k,
                             );
                             let ir = rect(
@@ -2506,10 +2690,11 @@ impl Scene {
         self.dots_glass
             .place(l.dots_pill, l.dots_pill.h * 0.5, k, None);
         let dp = px(l.dots_pill, k);
-        let _ = self
-            .dots_layer
-            .visual
-            .SetOffset(Vector3 { X: dp.x, Y: dp.y, Z: 0.0 });
+        let _ = self.dots_layer.visual.SetOffset(Vector3 {
+            X: dp.x,
+            Y: dp.y,
+            Z: 0.0,
+        });
 
         let mut h = Hasher64::new();
         h.mix_u64(count as u64);
@@ -2577,14 +2762,8 @@ impl Scene {
             let entry = if let Some(tv) = self.dock_tiles.get_mut(&id) {
                 tv
             } else {
-                let Ok(tv) = TileVisual::new(
-                    &self.gfx,
-                    &self.text_engine,
-                    r.w,
-                    r.h,
-                    icon_r,
-                    k,
-                ) else {
+                let Ok(tv) = TileVisual::new(&self.gfx, &self.text_engine, r.w, r.h, icon_r, k)
+                else {
                     continue;
                 };
                 let _ = self
@@ -2700,7 +2879,8 @@ impl Scene {
                 icon_sz,
                 icon_sz,
             );
-            let Ok(mut tv) = TileVisual::new(&self.gfx, &self.text_engine, tr.w, tr.h, ir, k) else {
+            let Ok(mut tv) = TileVisual::new(&self.gfx, &self.text_engine, tr.w, tr.h, ir, k)
+            else {
                 continue;
             };
             let _ = put(&tv.outer, h!("Offset.X"), (tr.x * k).round());
@@ -2812,10 +2992,11 @@ impl Scene {
         let tw_dip = snap_dip(title_r.w, k);
         let th_dip = snap_dip(title_r.h, k);
         let tp = px(title_r, k);
-        let _ = self
-            .folder_header
-            .visual
-            .SetOffset(Vector3 { X: tp.x, Y: tp.y, Z: 0.0 });
+        let _ = self.folder_header.visual.SetOffset(Vector3 {
+            X: tp.x,
+            Y: tp.y,
+            Z: 0.0,
+        });
         let shown_title = if editing_title {
             title_draft
         } else {
@@ -2856,7 +3037,11 @@ impl Scene {
             action: HitAction::FolderTitleEdit,
         });
         if editing_title {
-            let tw = self.gfx.shared.measure(title_draft, t.modal_title_size, 600, None).0;
+            let tw = self
+                .gfx
+                .shared
+                .measure(title_draft, t.modal_title_size, 600, None)
+                .0;
             let cx = title_r.cx() + tw * 0.5 + 2.0;
             let ch = (t.modal_title_size * 1.30).min(title_r.h - 10.0).max(16.0);
             let cy = title_r.cy() - ch * 0.5;
@@ -2996,10 +3181,11 @@ impl Scene {
         }
 
         let dp = px(dr, k);
-        let _ = self
-            .drawer_layer
-            .visual
-            .SetOffset(Vector3 { X: dp.x, Y: dp.y, Z: 0.0 });
+        let _ = self.drawer_layer.visual.SetOffset(Vector3 {
+            X: dp.x,
+            Y: dp.y,
+            Z: 0.0,
+        });
         let startup = crate::win_util::startup_enabled();
         let bg_err = self.bg.last_error.clone();
 
@@ -3148,9 +3334,10 @@ impl Scene {
             match mode {
                 DrawerMode::BackgroundStudio => {
                     if let Some(ref err) = bg_err {
-                        let eh = (p.height(err, t.drawer_row_sub_size, 500, (inner_w - 20.0).max(80.0))
-                            + 16.0)
-                            .max(44.0);
+                        let eh =
+                            (p.height(err, t.drawer_row_sub_size, 500, (inner_w - 20.0).max(80.0))
+                                + 16.0)
+                                .max(44.0);
                         let br = rect(pad, y, inner_w, eh);
                         p.fill(br, 10.0, pal.bad.alpha(0.20));
                         p.stroke(br, 10.0, 1.0, pal.bad.alpha(0.55));
@@ -3180,10 +3367,15 @@ impl Scene {
                         &t,
                         &dm,
                     );
-                    push_hit(&mut local_hits, gr, HitAction::SelectBg(BackgroundKind::FrostedGlass));
+                    push_hit(
+                        &mut local_hits,
+                        gr,
+                        HitAction::SelectBg(BackgroundKind::FrostedGlass),
+                    );
                     y += dm.option_row_h + 6.0;
 
-                    let live_on = matches!(board.background.active, BackgroundKind::LiveDesktopBlur);
+                    let live_on =
+                        matches!(board.background.active, BackgroundKind::LiveDesktopBlur);
                     let lr = rect(pad, y, inner_w, dm.option_row_h);
                     paint_option_row(
                         p,
@@ -3255,7 +3447,11 @@ impl Scene {
                     let track_r = rect(slider_r.x, slider_r.cy() - 3.0, slider_r.w, 6.0);
                     p.fill(track_r, 3.0, pal.track);
                     let frac = (board.background.dim_opacity / 0.78).clamp(0.0, 1.0);
-                    p.fill(rect(track_r.x, track_r.y, track_r.w * frac, 6.0), 3.0, pal.accent);
+                    p.fill(
+                        rect(track_r.x, track_r.y, track_r.w * frac, 6.0),
+                        3.0,
+                        pal.accent,
+                    );
                     p.circle(track_r.x + track_r.w * frac, track_r.cy(), 8.0, pal.text);
                     if slider_r.bottom() >= body_top && slider_r.y <= body_rect.bottom() {
                         local_slider = Some(slider_r.offset(dr.x, dr.y));
@@ -3272,7 +3468,11 @@ impl Scene {
                         },
                     );
                     p.text(
-                        if board.background.parallax { "Parallax" } else { "Static" },
+                        if board.background.parallax {
+                            "Parallax"
+                        } else {
+                            "Static"
+                        },
                         par_r,
                         TextStyle {
                             size: t.drawer_btn_size,
@@ -3321,16 +3521,7 @@ impl Scene {
                         for cb in &board.custom_backgrounds {
                             let on = board.background.active.custom_id() == Some(cb.id.as_str());
                             let row = rect(pad, y, inner_w - 34.0, dm.option_row_h);
-                            paint_option_row(
-                                p,
-                                row,
-                                &cb.name,
-                                cb.kind.label(),
-                                on,
-                                &pal,
-                                &t,
-                                &dm,
-                            );
+                            paint_option_row(p, row, &cb.name, cb.kind.label(), on, &pal, &t, &dm);
                             push_hit(
                                 &mut local_hits,
                                 row,
@@ -3432,8 +3623,18 @@ impl Scene {
                             wrap: false,
                         },
                     );
-                    let up_r = rect(dr_w - pad - 56.0, y + (dm.section_h - 22.0) * 0.5, 24.0, 22.0);
-                    let dn_r = rect(dr_w - pad - 26.0, y + (dm.section_h - 22.0) * 0.5, 24.0, 22.0);
+                    let up_r = rect(
+                        dr_w - pad - 56.0,
+                        y + (dm.section_h - 22.0) * 0.5,
+                        24.0,
+                        22.0,
+                    );
+                    let dn_r = rect(
+                        dr_w - pad - 26.0,
+                        y + (dm.section_h - 22.0) * 0.5,
+                        24.0,
+                        22.0,
+                    );
                     p.fill(up_r, 6.0, pal.track);
                     p.fill(dn_r, 6.0, pal.track);
                     p.icon('\u{E70E}', up_r, 10.0, pal.text);
@@ -3444,7 +3645,8 @@ impl Scene {
 
                     let row_h = dm.catalog_row_h;
                     let icon_sq = (row_h - 12.0).clamp(28.0, 36.0);
-                    let max_rows = ((body_rect.bottom() - y) / (row_h + 4.0)).floor().max(1.0) as usize;
+                    let max_rows =
+                        ((body_rect.bottom() - y) / (row_h + 4.0)).floor().max(1.0) as usize;
                     for (offset, app) in catalog.iter().skip(*scroll).take(max_rows).enumerate() {
                         let cat_idx = *scroll + offset;
                         let row = rect(pad, y, inner_w, row_h);
@@ -3453,14 +3655,24 @@ impl Scene {
                         paint_slot_icon_only(
                             p,
                             &slot,
-                            rect(row.x + 8.0, row.y + (row_h - icon_sq) * 0.5, icon_sq, icon_sq),
+                            rect(
+                                row.x + 8.0,
+                                row.y + (row_h - icon_sq) * 0.5,
+                                icon_sq,
+                                icon_sq,
+                            ),
                             icons,
                             &pal,
                         );
                         let text_x = row.x + 16.0 + icon_sq;
                         p.text(
                             &app.name,
-                            rect(text_x, row.y, (row.right() - text_x - 34.0).max(40.0), row.h),
+                            rect(
+                                text_x,
+                                row.y,
+                                (row.right() - text_x - 34.0).max(40.0),
+                                row.h,
+                            ),
                             TextStyle {
                                 size: t.drawer_row_title_size,
                                 weight: 500,
@@ -3469,7 +3681,12 @@ impl Scene {
                                 wrap: false,
                             },
                         );
-                        p.icon('\u{E710}', rect(row.right() - 32.0, row.y, 24.0, row.h), 12.0, pal.accent);
+                        p.icon(
+                            '\u{E710}',
+                            rect(row.right() - 32.0, row.y, 24.0, row.h),
+                            12.0,
+                            pal.accent,
+                        );
                         push_hit(&mut local_hits, row, HitAction::AddCatalogApp(cat_idx));
                         y += row_h + 4.0;
                     }
@@ -3560,7 +3777,11 @@ impl Scene {
                     }
 
                     let ts_pct = (t.text_scale * 100.0).round() as u32;
-                    paint_section(p, &mut y, &format!("UI Scale  •  Windows Text Size: {ts_pct}%"));
+                    paint_section(
+                        p,
+                        &mut y,
+                        &format!("UI Scale  •  Windows Text Size: {ts_pct}%"),
+                    );
                     let scales = [0.85f32, 1.0, 1.15, 1.25];
                     let uw = (inner_w - 18.0) / 4.0;
                     for (i, sc) in scales.iter().enumerate() {
@@ -3760,7 +3981,9 @@ impl Scene {
                     );
                     push_hit(&mut local_hits, field, HitAction::FocusItemName);
                     let tw = p.measure(name, t.drawer_input_size, 500);
-                    let ch = (t.drawer_input_size * 1.40).min(dm.input_h - 14.0).max(16.0);
+                    let ch = (t.drawer_input_size * 1.40)
+                        .min(dm.input_h - 14.0)
+                        .max(16.0);
                     caret_pos = Some(rect(
                         (dr.x + field.x + 12.0 + tw + 1.0).min(dr.x + field.right() - 10.0),
                         dr.y + field.cy() - ch * 0.5,
@@ -3930,10 +4153,11 @@ impl Scene {
             .glass
             .pop_in((m.origin_dip.0 * k, m.origin_dip.1 * k), motion.popover());
         let mp = px(mr, k);
-        let _ = self
-            .menu_layer
-            .visual
-            .SetOffset(Vector3 { X: mp.x, Y: mp.y, Z: 0.0 });
+        let _ = self.menu_layer.visual.SetOffset(Vector3 {
+            X: mp.x,
+            Y: mp.y,
+            Z: 0.0,
+        });
 
         let mut local_hits = Vec::new();
         let _ = self.menu_layer.paint(w, h, k, |p| {
@@ -4129,7 +4353,12 @@ fn paint_option_row(
     let top_pad = ((r.h - (dm.option_title_h + dm.option_sub_h + 1.0)) * 0.5).max(4.0);
     p.text(
         title,
-        rect(r.x + 12.0, r.y + top_pad, (r.w - 44.0).max(20.0), dm.option_title_h),
+        rect(
+            r.x + 12.0,
+            r.y + top_pad,
+            (r.w - 44.0).max(20.0),
+            dm.option_title_h,
+        ),
         TextStyle {
             size: typo.drawer_row_title_size,
             weight: 600,
@@ -4155,6 +4384,11 @@ fn paint_option_row(
         },
     );
     if active {
-        p.icon('\u{E73E}', rect(r.right() - 30.0, r.y, 24.0, r.h), 13.0, pal.accent);
+        p.icon(
+            '\u{E73E}',
+            rect(r.right() - 30.0, r.y, 24.0, r.h),
+            13.0,
+            pal.accent,
+        );
     }
 }

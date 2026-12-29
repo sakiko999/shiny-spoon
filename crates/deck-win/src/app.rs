@@ -32,8 +32,8 @@ use deck_core::model::*;
 use deck_core::search::{search_apps, SearchResult};
 use deck_core::store::{format_hotkey, load_board, save_board};
 use deck_core::taskbar::{
-    build_chrome_context_menu, build_item_context_menu, merge_taskbar_entries,
-    reserved_bottom_dip, RunningWindow, SystemButton, TaskbarEntry, TaskbarHit, TaskbarMenuCmd,
+    build_chrome_context_menu, build_item_context_menu, merge_taskbar_entries, reserved_bottom_dip,
+    RunningWindow, SystemButton, TaskbarEntry, TaskbarHit, TaskbarMenuCmd,
 };
 use smooth_motion::Motion;
 use smooth_shapes::color::Color;
@@ -70,10 +70,24 @@ struct DragState {
 }
 
 enum PressKind {
-    Item { loc: ItemLocation, item_id: String, on_delete_badge: bool },
-    FolderHeader { page: usize, slot: usize, on_delete: bool, on_resize: bool },
-    FolderOverflow { page: usize, slot: usize },
-    SearchItem { idx: usize },
+    Item {
+        loc: ItemLocation,
+        item_id: String,
+        on_delete_badge: bool,
+    },
+    FolderHeader {
+        page: usize,
+        slot: usize,
+        on_delete: bool,
+        on_resize: bool,
+    },
+    FolderOverflow {
+        page: usize,
+        slot: usize,
+    },
+    SearchItem {
+        idx: usize,
+    },
 }
 
 struct PendingPress {
@@ -497,7 +511,11 @@ impl App {
         if focus_search {
             self.search_focused = true;
         }
-        set_desktop_mode(self.desktop, DesktopMode::Overlay, self.taskbar_pair.as_ref());
+        set_desktop_mode(
+            self.desktop,
+            DesktopMode::Overlay,
+            self.taskbar_pair.as_ref(),
+        );
         self.sync_scene();
         self.dirty = false;
         self.scene.animate_open(self.motion());
@@ -519,7 +537,11 @@ impl App {
             false,
             &self.board,
         );
-        set_desktop_mode(self.desktop, DesktopMode::Desktop, self.taskbar_pair.as_ref());
+        set_desktop_mode(
+            self.desktop,
+            DesktopMode::Desktop,
+            self.taskbar_pair.as_ref(),
+        );
         self.schedule_zorder_guard();
         self.dirty = true;
         self.taskbar_dirty = true;
@@ -545,10 +567,7 @@ impl App {
         // If another application is currently in the foreground above Desktop, promote to Overlay
         // so Edit Mode / Background Studio / Settings are immediately visible and interactive.
         let fg = win_tracker::foreground_hwnd();
-        if self.desktop_mode == DesktopMode::Desktop
-            && fg != 0
-            && !win_tracker::is_own_window(fg)
-        {
+        if self.desktop_mode == DesktopMode::Desktop && fg != 0 && !win_tracker::is_own_window(fg) {
             self.enter_overlay(false);
         }
     }
@@ -722,9 +741,8 @@ impl App {
         let next_24h = system_uses_24h_clock();
 
         let ts_changed = (next_ts - self.text_scale).abs() > 0.005;
-        let theme_changed = next_dark != self.dark
-            || next_accent != self.accent
-            || next_trans != self.transparency;
+        let theme_changed =
+            next_dark != self.dark || next_accent != self.accent || next_trans != self.transparency;
         let clock_changed = next_24h != self.use_24h;
 
         if !ts_changed && !theme_changed && !clock_changed {
@@ -1055,8 +1073,11 @@ impl App {
     fn set_background(&mut self, kind: BackgroundKind) {
         self.board.background.active = kind;
         self.save();
-        self.scene
-            .apply_background(&self.board.background, self.board.settings.bg_quality, self.dark);
+        self.scene.apply_background(
+            &self.board.background,
+            self.board.settings.bg_quality,
+            self.dark,
+        );
         self.dirty = true;
     }
 
@@ -1421,7 +1442,8 @@ impl App {
             }
             TaskbarHit::OverflowButton { .. } => {
                 let opened = if let Some(ref mut ui) = self.taskbar_ui {
-                    let regions = ui.toggle_overflow(&self.taskbar_entries, &mut self.icons, motion);
+                    let regions =
+                        ui.toggle_overflow(&self.taskbar_entries, &mut self.icons, motion);
                     let is_open = ui.overflow_open();
                     self.apply_taskbar_regions(&regions);
                     is_open
@@ -1648,7 +1670,11 @@ impl App {
                     return None;
                 }
                 match p.kind {
-                    PressKind::Item { loc, on_delete_badge: false, .. } => Some(loc),
+                    PressKind::Item {
+                        loc,
+                        on_delete_badge: false,
+                        ..
+                    } => Some(loc),
                     PressKind::FolderHeader {
                         page,
                         slot,
@@ -1775,8 +1801,16 @@ impl App {
                                 false,
                             ),
                             ("New Page".into(), ContextCmd::NewPage, false),
-                            ("Background Studio...".into(), ContextCmd::OpenBgStudio, false),
-                            ("Rescan Installed Apps".into(), ContextCmd::RescanApps, false),
+                            (
+                                "Background Studio...".into(),
+                                ContextCmd::OpenBgStudio,
+                                false,
+                            ),
+                            (
+                                "Rescan Installed Apps".into(),
+                                ContextCmd::RescanApps,
+                                false,
+                            ),
                             ("Settings...".into(), ContextCmd::OpenSettings, false),
                         ],
                     });
@@ -1855,19 +1889,37 @@ impl App {
         // Board / Dock / Folder Card hit testing
         if let Some(target) = self.hit_test_board((dx, dy)) {
             match target {
-                HitTarget::Item { loc, item_id, on_delete_badge } => {
+                HitTarget::Item {
+                    loc,
+                    item_id,
+                    on_delete_badge,
+                } => {
                     self.scene.set_pressed(&item_id, true, motion);
                     self.pending_press = Some(PendingPress {
-                        kind: PressKind::Item { loc, item_id, on_delete_badge },
+                        kind: PressKind::Item {
+                            loc,
+                            item_id,
+                            on_delete_badge,
+                        },
                         start_dip: (dx, dy),
                     });
                     if !self.edit_mode && !on_delete_badge {
                         set_timer(self.host, TIMER_LONG_PRESS, 450);
                     }
                 }
-                HitTarget::FolderHeader { page, slot, on_delete, on_resize } => {
+                HitTarget::FolderHeader {
+                    page,
+                    slot,
+                    on_delete,
+                    on_resize,
+                } => {
                     self.pending_press = Some(PendingPress {
-                        kind: PressKind::FolderHeader { page, slot, on_delete, on_resize },
+                        kind: PressKind::FolderHeader {
+                            page,
+                            slot,
+                            on_delete,
+                            on_resize,
+                        },
                         start_dip: (dx, dy),
                     });
                 }
@@ -1950,7 +2002,12 @@ impl App {
                 self.folder_editing_title = false;
                 self.dirty = true;
             }
-            PressKind::FolderHeader { page, slot, on_delete, on_resize } => {
+            PressKind::FolderHeader {
+                page,
+                slot,
+                on_delete,
+                on_resize,
+            } => {
                 if self.edit_mode && on_delete {
                     remove_item(&mut self.board, ItemLocation::PageSlot { page, slot });
                     self.save();
@@ -1972,7 +2029,11 @@ impl App {
                     self.dirty = true;
                 }
             }
-            PressKind::Item { loc, item_id, on_delete_badge } => {
+            PressKind::Item {
+                loc,
+                item_id,
+                on_delete_badge,
+            } => {
                 self.scene.set_pressed(&item_id, false, motion);
                 if self.edit_mode && on_delete_badge {
                     self.scene.trigger_dip(&item_id, motion);
@@ -2101,7 +2162,11 @@ impl App {
                     changed = move_from_dock(&mut self.board, di, page, index);
                     dock_changed = changed;
                 }
-                ItemLocation::FolderItem { page: fp, folder, item } => {
+                ItemLocation::FolderItem {
+                    page: fp,
+                    folder,
+                    item,
+                } => {
                     changed = extract_from_folder(&mut self.board, fp, folder, item, page, index);
                     self.open_folder = None;
                 }
@@ -2112,7 +2177,12 @@ impl App {
                 }
             }
             DragIntent::ExtractFromFolder { page, index } => {
-                if let ItemLocation::FolderItem { page: fp, folder, item } = drag.from {
+                if let ItemLocation::FolderItem {
+                    page: fp,
+                    folder,
+                    item,
+                } = drag.from
+                {
                     changed = extract_from_folder(&mut self.board, fp, folder, item, page, index);
                     self.open_folder = None;
                 }
@@ -2401,12 +2471,7 @@ impl App {
                         let clk = read_local_clock(self.use_24h);
                         let motion = self.motion();
                         if let Some(ref mut ui) = self.taskbar_ui {
-                            ui.show_tooltip(
-                                &target,
-                                &self.taskbar_entries,
-                                &clk.date_long,
-                                motion,
-                            );
+                            ui.show_tooltip(&target, &self.taskbar_entries, &clk.date_long, motion);
                         }
                         self.update_frame_timer();
                     }
@@ -2437,7 +2502,10 @@ impl App {
                 if matches!(self.drawer, Some(DrawerMode::AddApp { .. })) {
                     self.drawer = None;
                 } else {
-                    self.open_drawer(DrawerMode::AddApp { filter: String::new(), scroll: 0 });
+                    self.open_drawer(DrawerMode::AddApp {
+                        filter: String::new(),
+                        scroll: 0,
+                    });
                 }
                 self.dirty = true;
             }
@@ -2497,8 +2565,7 @@ impl App {
                     CustomBgType::Model3D => &[("3D Wavefront OBJ", "*.obj")],
                     CustomBgType::Shader => &[("HLSL Pixel Shaders", "*.hlsl;*.ps")],
                 };
-                if let Some(src) =
-                    open_file_dialog(self.desktop, "Choose Background File", filters)
+                if let Some(src) = open_file_dialog(self.desktop, "Choose Background File", filters)
                 {
                     self.import_custom_bg(&src, kind);
                 }
@@ -2644,14 +2711,22 @@ impl App {
                     "Choose Custom Icon",
                     &[("Images & Icons", "*.png;*.ico;*.jpg;*.jpeg;*.webp")],
                 ) {
-                    if let Some(DrawerMode::EditItem { ref mut icon_path, .. }) = self.drawer {
+                    if let Some(DrawerMode::EditItem {
+                        ref mut icon_path, ..
+                    }) = self.drawer
+                    {
                         *icon_path = Some(p.to_string_lossy().to_string());
                     }
                     self.dirty = true;
                 }
             }
             HitAction::SaveItemEdit => {
-                if let Some(DrawerMode::EditItem { loc, name, icon_path, .. }) = self.drawer.take()
+                if let Some(DrawerMode::EditItem {
+                    loc,
+                    name,
+                    icon_path,
+                    ..
+                }) = self.drawer.take()
                 {
                     rename_item(&mut self.board, loc, &name);
                     match loc {
@@ -2888,7 +2963,10 @@ impl App {
             items.push(("Remove".into(), ContextCmd::RemoveItem, true));
         }
 
-        self.context_menu = Some(ContextMenuState { origin_dip: at_dip, items });
+        self.context_menu = Some(ContextMenuState {
+            origin_dip: at_dip,
+            items,
+        });
         self.dirty = true;
     }
 
@@ -2918,12 +2996,20 @@ impl App {
                 for (i, item) in f.items.iter().enumerate() {
                     let r = l.folder_item_rect(modal, i, f.items.len());
                     if r.contains(pt.0, pt.1) {
-                        let icon_r =
-                            rect(r.cx() - l.icon_size * 0.5, r.y + 6.0, l.icon_size, l.icon_size);
+                        let icon_r = rect(
+                            r.cx() - l.icon_size * 0.5,
+                            r.y + 6.0,
+                            l.icon_size,
+                            l.icon_size,
+                        );
                         let del_hit =
                             (pt.0 - (icon_r.x + 8.0)).hypot(pt.1 - (icon_r.y + 8.0)) <= 12.0;
                         return Some(HitTarget::Item {
-                            loc: ItemLocation::FolderItem { page: fp, folder: fs, item: i },
+                            loc: ItemLocation::FolderItem {
+                                page: fp,
+                                folder: fs,
+                                item: i,
+                            },
                             item_id: item.id.clone(),
                             on_delete_badge: del_hit,
                         });
@@ -3065,10 +3151,25 @@ impl App {
 }
 
 enum HitTarget {
-    Item { loc: ItemLocation, item_id: String, on_delete_badge: bool },
-    FolderHeader { page: usize, slot: usize, on_delete: bool, on_resize: bool },
-    FolderOverflow { page: usize, slot: usize },
-    FolderEmpty { page: usize, slot: usize },
+    Item {
+        loc: ItemLocation,
+        item_id: String,
+        on_delete_badge: bool,
+    },
+    FolderHeader {
+        page: usize,
+        slot: usize,
+        on_delete: bool,
+        on_resize: bool,
+    },
+    FolderOverflow {
+        page: usize,
+        slot: usize,
+    },
+    FolderEmpty {
+        page: usize,
+        slot: usize,
+    },
 }
 
 fn effective_dark(s: &Settings) -> bool {
