@@ -21,10 +21,27 @@ A **Windows 11** native Bento Desktop and floating Glass Taskbar replacement bui
 - **Right System & Control Island**: Quick buttons for **Edit Desktop**, **Background Studio**, **Settings**, tabular-numeral live **Clock & Date** (minute-aligned timer, 12h/24h system format), and far-right **Show Desktop** button with Fitts's Law corner hit area.
 - **Fullscreen Game & Video Auto-Hide**: Detects exclusive Direct3D fullscreen (`SHQueryUserNotificationState`) and borderless fullscreen video/games, smoothly sliding the taskbar off-screen (`Carrier::leave`), clearing input hit regions, and pausing background GPU shaders until fullscreen or session lock ends.
 
-### Crash-Safe Shell Restoration & Watchdog
-- **Atomic Restore Journal**: Before hiding the native Windows taskbar (`Shell_TrayWnd` / `Shell_SecondaryTrayWnd` + `ABS_AUTOHIDE`) or desktop icons (`SysListView32`), SmoothDeck atomically writes the original Explorer state to `%LOCALAPPDATA%\SmoothDeck\native_shell_state.json`. The journal is removed only after restoration succeeds.
-- **Two-Stage Detached Watchdog (`--guard` → `--watch`)**: Launches a detached trampoline that immediately exits after spawning a low-memory (`SetProcessWorkingSetSize`) watcher outside SmoothDeck's process tree — surviving even Task Manager's **"End process tree"** and guaranteeing native taskbar and desktop icon restoration on crash, kill, or Explorer downtime (retrying automatically until Explorer returns).
-- **Multi-Layer Safety**: Also restores cleanly on normal exit, `--quit`, Rust panics (`catch_unwind` + panic hook writing `crash.txt`), Windows logoff/shutdown (`WM_QUERYENDSESSION` / `WM_ENDSESSION`), tray/settings/taskbar **"Restore Native Desktop & Taskbar"**, and handles `TaskbarCreated` Explorer restarts seamlessly (re-hiding native chrome, recreating AppBar reservation, and re-registering the tray icon).
+### Explorer recovery
+
+SmoothDeck records the taskbar auto-hide setting, each taskbar's visibility
+and desktop icon visibility in `native_shell_state.json` before hiding anything
+or reserving the bottom edge. The state file lives beside `board.json`.
+Startup stops if the profile is unreadable, a previous recovery is still
+pending, or the recovery watcher cannot confirm that it is ready.
+
+One desktop can own Explorer in a Windows session. The watcher holds the
+same session lock and waits for the main process to exit. After a crash it
+tries to restore Explorer up to 30 times, leaving the app closed. Recovery
+checks actual visibility and the auto-hide flag before clearing the relevant
+part of the journal. An unavailable Explorer or a stopped watcher may still
+require manual recovery.
+
+Run `smoothdeck.exe --restore` from a terminal using the same
+`SMOOTHDECK_HOME` as the original instance. This asks that instance to
+close first. A nonzero exit code means recovery could not be confirmed.
+Wait for Explorer to return and retry. Preserve an unreadable journal and
+the profile directory for diagnosis. Repeating recovery with no pending
+journal leaves Explorer unchanged.
 
 ### CLI Flags
 
@@ -32,9 +49,9 @@ A **Windows 11** native Bento Desktop and floating Glass Taskbar replacement bui
 |---|---|
 | `smoothdeck.exe` | Launch persistent Bento Desktop + Glass Taskbar (or toggle Overlay on existing instance) |
 | `smoothdeck.exe --try` | **Safe Trial Mode**: does **not** hide native taskbar or desktop icons, skips AppBar reservation and watchdog, and floats the Glass Taskbar cleanly above Windows' native taskbar |
-| `smoothdeck.exe --restore` | Immediately restore the native Windows taskbar and desktop icons (works standalone at any time) |
+| `smoothdeck.exe --restore` | Quit this profile and retry pending Explorer recovery |
 | `smoothdeck.exe --recover-layout` | Restore a missing or damaged layout from the newest readable local backup with SmoothDeck closed |
-| `smoothdeck.exe --quit` | Gracefully shut down the running SmoothDeck instance and wait for exit |
+| `smoothdeck.exe --quit` | Close this profile, wait for exit and report pending recovery |
 | `smoothdeck.exe --version` | Print version information |
 | `smoothdeck.exe --help` | Show CLI usage |
 

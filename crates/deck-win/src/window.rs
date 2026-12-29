@@ -33,9 +33,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DeregisterShellHookWindow, FindWindowW, GetWindowThreadProcessId, IsIconic, KillTimer,
     LoadCursorW, PostMessageW, PostThreadMessageW, RegisterClassExW, RegisterShellHookWindow,
     RegisterWindowMessageW, SetForegroundWindow, SetPropW, SetTimer, SetWindowPos, ShowWindow,
-    ASFW_ANY, CS_DBLCLKS, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MSGFLT_ALLOW, SC_MINIMIZE,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
-    SW_SHOW, SW_SHOWNOACTIVATE, WINDOWPOS, WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU,
+    CS_DBLCLKS, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MSGFLT_ALLOW, SC_MINIMIZE, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOW,
+    SW_SHOWNOACTIVATE, WINDOWPOS, WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU,
     WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES, WM_ENDSESSION,
     WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
     WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUERYENDSESSION,
@@ -135,6 +135,7 @@ thread_local! {
     static IPC_MSG: Cell<u32> = const { Cell::new(0) };
     static SHELLHOOK_MSG: Cell<u32> = const { Cell::new(0) };
     static TASKBAR_CREATED_MSG: Cell<u32> = const { Cell::new(0) };
+    static LIVE_SHELL: Cell<bool> = const { Cell::new(false) };
     static HOST_HWND: Cell<isize> = const { Cell::new(0) };
     static DESKTOP_HWND: Cell<isize> = const { Cell::new(0) };
     static DESKTOP_MODE: Cell<DesktopMode> = const { Cell::new(DesktopMode::Desktop) };
@@ -232,13 +233,13 @@ pub fn register_classes() -> windows::core::Result<()> {
 /// Uses `WS_POPUP` (never shown) rather than `HWND_MESSAGE` so top-level broadcasts
 /// (`TaskbarCreated`, `SHELLHOOK`, `WM_SETTINGCHANGE`, `WM_DISPLAYCHANGE`, `WM_ENDSESSION`)
 /// are reliably delivered.
-pub fn create_host_window() -> windows::core::Result<isize> {
+pub fn create_host_window(trial: bool) -> windows::core::Result<isize> {
     unsafe {
         let hinst = GetModuleHandleW(None)?;
         let h = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             HOST_CLASS,
-            w!("SmoothDeck Host"),
+            &crate::guard::host_title(),
             WS_POPUP,
             0,
             0,
@@ -253,6 +254,7 @@ pub fn create_host_window() -> windows::core::Result<isize> {
         let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
         let _ = ChangeWindowMessageFilterEx(h, ipc_message_id(), MSGFLT_ALLOW, None);
         let id = hwnd_id(h);
+        LIVE_SHELL.set(!trial);
         HOST_HWND.set(id);
         Ok(id)
     }
@@ -420,10 +422,15 @@ pub fn move_desktop(desktop: isize, m: &MonitorInfo) {
 /// Sends an IPC command (`Toggle` or `Quit`) to an already-running instance and returns its PID.
 pub fn send_ipc_command(cmd: IpcCommand) -> Option<u32> {
     unsafe {
-        let h = FindWindowW(HOST_CLASS, w!("SmoothDeck Host")).ok()?;
-        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let h = FindWindowW(HOST_CLASS, &crate::guard::host_title()).ok()?;
         let mut pid = 0u32;
         GetWindowThreadProcessId(h, Some(&mut pid));
+        if pid == 0 || ipc_message_id() == 0 {
+            return None;
+        }
+        if matches!(cmd, IpcCommand::Toggle) {
+            let _ = AllowSetForegroundWindow(pid);
+        }
         PostMessageW(Some(h), ipc_message_id(), WPARAM(cmd as usize), LPARAM(0))
             .ok()
             .map(|()| pid)
@@ -447,7 +454,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
     let is_desktop = hwnd_id(h) == DESKTOP_HWND.get();
 
     let ipc_msg = IPC_MSG.get();
-    if ipc_msg != 0 && msg == ipc_msg {
+    if is_host && ipc_msg != 0 && msg == ipc_msg {
         if w.0 == IpcCommand::Quit as usize {
             push_event(WinEvent::IpcQuit);
         } else {
@@ -557,7 +564,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
         WM_QUERYENDSESSION => LRESULT(1),
         WM_ENDSESSION => {
             if is_host && w.0 != 0 {
-                shell_native::restore_all_async(Duration::from_secs(2));
+                if LIVE_SHELL.get() {
+                    shell_native::restore_all_async(Duration::from_secs(2));
+                }
                 push_event(WinEvent::Quit);
             }
             LRESULT(0)

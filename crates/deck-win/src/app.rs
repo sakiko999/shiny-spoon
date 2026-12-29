@@ -192,15 +192,6 @@ pub struct App {
 
 fn layout_error(error: std::io::Error) -> windows::core::Error {
     let message = format!("Could not load or save {}. Check permissions and back up the profile folder. For a missing or damaged layout, close SmoothDeck and run smoothdeck.exe --recover-layout.\n\n{error}", board_path().display());
-    unsafe {
-        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
-        let _ = MessageBoxW(
-            None,
-            &HSTRING::from(&message),
-            windows::core::w!("SmoothDeck"),
-            MB_ICONERROR,
-        );
-    }
     windows::core::Error::new(windows::Win32::Foundation::E_FAIL, message)
 }
 
@@ -208,7 +199,7 @@ impl App {
     pub fn new(trial: bool) -> windows::core::Result<Self> {
         let path = board_path();
         let existing = load_existing_board(&path).map_err(layout_error)?;
-        let host = create_host_window()?;
+        let host = create_host_window(trial)?;
         let monitor = monitor_primary();
         let desktop = create_desktop_window(&monitor)?;
 
@@ -332,6 +323,10 @@ impl App {
         app.dirty = false;
         app.taskbar_dirty = false;
 
+        // Do not expose the replacement until the original desktop is recoverable.
+        if !trial {
+            shell_native::hide_native_shell(taskbar_active, true).map_err(crate::shell_error)?;
+        }
         // Show persistent Desktop window at the desktop layer and raise the Glass Taskbar.
         show_desktop_initial(app.desktop);
         if let Some(ref mut pair) = app.taskbar_pair {
@@ -339,17 +334,12 @@ impl App {
             pair.raise_topmost();
         }
 
-        // Hide native desktop icons & taskbar FIRST (queuing ABS_AUTOHIDE on the shell worker)
-        // BEFORE registering our AppBar WorkAreaStrip so Explorer never stacks reservations.
-        if !trial {
-            shell_native::hide_native_shell(taskbar_active, true);
-            if taskbar_active {
-                if let Some(ref pair) = app.taskbar_pair {
-                    let strip = WorkAreaStrip::new(pair.show_hwnd(), WM_APPBAR);
-                    strip.set(&app.monitor, app.reserved_strip_px);
-                    app.work_area_strip = Some(strip);
-                    app.strip_updated_at = Some(Instant::now());
-                }
+        if !trial && taskbar_active {
+            if let Some(ref pair) = app.taskbar_pair {
+                let strip = WorkAreaStrip::new(pair.show_hwnd(), WM_APPBAR);
+                strip.set(&app.monitor, app.reserved_strip_px);
+                app.work_area_strip = Some(strip);
+                app.strip_updated_at = Some(Instant::now());
             }
         }
 
@@ -418,7 +408,7 @@ impl App {
         match save_board_with_backups(&board_path(), &self.board) {
             Ok(()) => WARNED.store(false, Ordering::Relaxed),
             Err(error) if !WARNED.swap(true, Ordering::Relaxed) => {
-                let _ = layout_error(error);
+                crate::report_error(&layout_error(error).message());
             }
             Err(_) => {}
         }
@@ -659,7 +649,7 @@ impl App {
         let eff_scale = (self.monitor.scale * self.board.settings.ui_scale).clamp(0.75, 4.5);
 
         if want {
-            if let Ok((pair, ui, strip_px)) = create_taskbar_stack(
+            let stack = create_taskbar_stack(
                 &self.scene.gfx(),
                 &self.monitor,
                 native_bar_px,
@@ -668,29 +658,47 @@ impl App {
                 self.dark,
                 self.accent,
                 self.transparency,
-            ) {
-                self.taskbar_pair = pair;
-                self.taskbar_ui = ui;
-                self.reserved_strip_px = strip_px;
-                if let Some(ref mut p) = self.taskbar_pair {
-                    p.set_visible(true);
-                    p.raise_topmost();
+            );
+            let (pair, ui, strip_px) = match stack {
+                Ok(stack) => stack,
+                Err(error) => {
+                    self.board.settings.taskbar_enabled = false;
+                    crate::report_error(&format!("Could not create Glass Taskbar. {error}"));
+                    self.dirty = true;
+                    return;
                 }
-                // Hide native taskbar FIRST (ABS_AUTOHIDE) before registering WorkAreaStrip.
+            };
+            if !self.trial {
+                if let Err(error) = shell_native::hide_native_shell(true, true) {
+                    self.board.settings.taskbar_enabled = false;
+                    self.restore_and_quit();
+                    crate::report_error(&crate::shell_error(error).message());
+                    return;
+                }
+            }
+            self.taskbar_pair = pair;
+            self.taskbar_ui = ui;
+            self.reserved_strip_px = strip_px;
+            if let Some(ref mut p) = self.taskbar_pair {
+                p.set_visible(true);
+                p.raise_topmost();
                 if !self.trial {
-                    shell_native::hide_native_shell(true, true);
-                    if let Some(ref p) = self.taskbar_pair {
-                        let strip = WorkAreaStrip::new(p.show_hwnd(), WM_APPBAR);
-                        strip.set(&self.monitor, strip_px);
-                        self.work_area_strip = Some(strip);
-                        self.strip_updated_at = Some(Instant::now());
-                    }
+                    let strip = WorkAreaStrip::new(p.show_hwnd(), WM_APPBAR);
+                    strip.set(&self.monitor, strip_px);
+                    self.work_area_strip = Some(strip);
+                    self.strip_updated_at = Some(Instant::now());
                 }
             }
         } else {
             kill_timer(self.host, TIMER_TASKBAR_CLOCK);
             kill_timer(self.host, TIMER_TASKBAR_TOOLTIP);
             self.work_area_strip = None;
+            // Release the AppBar while its owner HWND still exists.
+            if !self.trial && !shell_native::restore_taskbar_only_async(Duration::from_secs(2)) {
+                self.restore_and_quit();
+                crate::report_error("Explorer taskbar recovery is pending. Close SmoothDeck and run smoothdeck.exe --restore.");
+                return;
+            }
             self.reserved_strip_px = 0;
             self.taskbar_ui = None;
             self.taskbar_pair = None;
@@ -698,10 +706,6 @@ impl App {
             self.pending_tb_tooltip = None;
             self.pending_tb_press = None;
             self.tb_pin_drag = None;
-            if !self.trial {
-                // Restore ONLY the native taskbar; keep desktop icons hidden and preserve journal.
-                shell_native::restore_taskbar_only_async(Duration::from_secs(2));
-            }
         }
 
         let active = self.taskbar_ui.is_some();
@@ -1277,8 +1281,8 @@ impl App {
             }
             HitAction::ToggleTaskbar => {
                 self.board.settings.taskbar_enabled = !self.board.settings.taskbar_enabled;
-                self.save();
                 self.reconcile_taskbar_enabled();
+                self.save();
             }
             HitAction::ToggleTaskbarMagnify => {
                 self.board.settings.taskbar_magnify = !self.board.settings.taskbar_magnify;

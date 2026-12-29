@@ -211,6 +211,28 @@
     "evidence": "复用核心原子日志，保存确认后才可隐藏窗口或提交 AppBar，恢复按实际可见性与自动隐藏状态确认。Windows GNU Clippy 通过，实机故障注入待验。"
   },
   {
+    "id": "SHELL-006",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "review",
+    "risk": "L4",
+    "scope": [
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/main.rs",
+      "crates/deck-win/src/guard.rs",
+      "crates/deck-win/src/window.rs",
+      "crates/deck-win/src/shell_native.rs",
+      "Cargo.toml",
+      "README.md"
+    ],
+    "depends": [
+      "SHELL-001",
+      "SHELL-005"
+    ],
+    "accept": "接管前确认恢复监护就绪；日志不可用或原状态待恢复时不占工作区。--restore 与 --quit 准确报告失败；只退出当前作用域实例。",
+    "evidence": "verify.py、Wine 命令行错误与幂等恢复用例通过。用 Win32 探针确认实际 --guard/--watch 信号、首段退出与独占句柄留存。实机回归待验。"
+  },
+  {
     "id": "QA-002",
     "milestone": "0.4",
     "priority": 0,

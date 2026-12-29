@@ -20,6 +20,8 @@ mod window;
 use guard::{CliCommand, SingleInstanceGuard, PANIC_EXIT_CODE};
 use std::panic::AssertUnwindSafe;
 use std::time::Duration;
+use windows::core::{w, Error, HSTRING};
+use windows::Win32::Foundation::E_FAIL;
 use windows::Win32::System::Ole::OleInitialize;
 use windows::Win32::System::WinRT::{
     CreateDispatcherQueueController, DispatcherQueueOptions, RoInitialize, DQTAT_COM_STA,
@@ -28,6 +30,7 @@ use windows::Win32::System::WinRT::{
 use windows::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
+use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
 
 const RESTORE_TIMEOUT: Duration = Duration::from_secs(2);
 
@@ -54,10 +57,14 @@ fn main() {
             println!("SmoothDeck {}", env!("CARGO_PKG_VERSION"));
         }
         CliCommand::Guard { pid } => {
-            guard::detach_trampoline(pid);
+            if guard::detach_trampoline(pid).is_err() {
+                std::process::exit(1);
+            }
         }
         CliCommand::Watch { pid } => {
-            guard::watch_parent(pid);
+            if guard::watch_parent(pid).is_err() {
+                std::process::exit(1);
+            }
         }
         CliCommand::RecoverLayout => {
             guard::attach_parent_console();
@@ -75,29 +82,98 @@ fn main() {
                 }
             }
         }
-        CliCommand::Restore => {
+        CliCommand::Restore | CliCommand::Quit => {
             guard::attach_parent_console();
-            shell_native::restore_all_blocking();
-            std::thread::sleep(Duration::from_millis(400));
-            shell_native::settle_taskbar_autohide();
-            println!("SmoothDeck: restored native Windows desktop icons and taskbar.");
-        }
-        CliCommand::Quit => {
-            if let Some(pid) = window::send_ipc_command(window::IpcCommand::Quit) {
-                let _ = guard::wait_for_exit(pid, Duration::from_secs(10));
-            }
-            if !guard::is_instance_running() && shell_native::has_pending_restore() {
-                shell_native::restore_all_blocking();
+            if let Err(message) = stop_profile(cmd == CliCommand::Restore) {
+                eprintln!("SmoothDeck: {message}");
+                std::process::exit(1);
             }
         }
-        CliCommand::Run { trial } => run_primary(trial),
+        CliCommand::Run { trial } => {
+            if let Err(error) = run_primary(trial) {
+                let message = error.message();
+                let _ = std::fs::write(
+                    win_util::data_dir().join("crash.txt"),
+                    format!("SmoothDeck startup error: {message}\n"),
+                );
+                report_error(&message);
+                std::process::exit(1);
+            }
+        }
     }
 }
 
-fn run_primary(trial: bool) {
+fn stop_profile(restore: bool) -> Result<(), &'static str> {
+    if guard::is_instance_running() {
+        let pid = window::send_ipc_command(window::IpcCommand::Quit)
+            .ok_or("Cannot reach this profile's host. Wait for startup and retry.")?;
+        if !guard::wait_for_exit(pid, Duration::from_secs(10)) {
+            return Err("SmoothDeck did not exit in time. Check the running instance.");
+        }
+    }
+    let _profile = SingleInstanceGuard::try_acquire().ok_or("This profile is still in use.")?;
+    if !shell_native::has_pending_restore() {
+        return Ok(());
+    }
+    if !restore {
+        return Err("Explorer recovery is pending. Run smoothdeck.exe --restore.");
+    }
+    // Let an exiting watcher finish first. Never compete with a live
+    // replacement desktop in another profile.
+    for _ in 0..20 {
+        if !shell_native::has_pending_restore() {
+            return Ok(());
+        }
+        if let Some(_lease) = SingleInstanceGuard::try_shell() {
+            return if shell_native::restore_all_async(RESTORE_TIMEOUT) {
+                Ok(())
+            } else {
+                Err("Recovery incomplete. Check Explorer and native_shell_state.json, then retry --restore.")
+            };
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Err("Another instance or recovery watcher still owns Explorer.")
+}
+
+fn report_error(message: &str) {
+    unsafe {
+        let _ = MessageBoxW(
+            None,
+            &HSTRING::from(message),
+            w!("SmoothDeck"),
+            MB_ICONERROR,
+        );
+    }
+}
+
+fn shell_error(error: std::io::Error) -> Error {
+    Error::new(E_FAIL, format!("Cannot safely take over Explorer. {error}\n\nCheck native_shell_state.json and run smoothdeck.exe --restore or use --try."))
+}
+
+fn run_primary(trial: bool) -> windows::core::Result<()> {
     let Some(_instance_guard) = SingleInstanceGuard::try_acquire() else {
-        let _ = window::send_ipc_command(window::IpcCommand::Toggle);
-        return;
+        return window::send_ipc_command(window::IpcCommand::Toggle)
+            .map(|_| ())
+            .ok_or_else(|| Error::new(E_FAIL, "Profile is busy or inaccessible."));
+    };
+    let _lease = if trial {
+        None
+    } else {
+        let shell = SingleInstanceGuard::try_shell().ok_or_else(|| {
+            Error::new(
+                E_FAIL,
+                "Another instance or recovery watcher owns Explorer. Try --try.",
+            )
+        })?;
+        if shell_native::has_pending_restore() && !shell_native::restore_all_async(RESTORE_TIMEOUT)
+        {
+            return Err(shell_error(std::io::Error::other(
+                "Previous recovery is incomplete.",
+            )));
+        }
+        guard::start_watchdog().map_err(shell_error)?;
+        Some(shell)
     };
 
     // Crash hook writes diagnostics and triggers emergency native-shell restoration.
@@ -115,37 +191,15 @@ fn run_primary(trial: bool) {
         prev_hook(info);
     }));
 
-    if !trial {
-        // Recover any orphaned restore journal left behind by a prior unclean shutdown,
-        // then start the detached two-stage watchdog before hiding any native chrome.
-        if shell_native::has_pending_restore() {
-            shell_native::restore_all_async(RESTORE_TIMEOUT);
-        }
-        guard::start_watchdog();
-    }
-
-    match std::panic::catch_unwind(AssertUnwindSafe(|| start(trial))) {
-        Ok(Ok(())) => {
-            if !trial {
-                shell_native::restore_all_async(RESTORE_TIMEOUT);
-            }
-        }
-        Ok(Err(e)) => {
-            let _ = std::fs::write(
-                win_util::data_dir().join("crash.txt"),
-                format!("SmoothDeck startup error: {}\n", e.message()),
-            );
-            if !trial {
-                shell_native::restore_all_async(RESTORE_TIMEOUT);
-            }
-            std::process::exit(1);
-        }
-        Err(_) => {
-            if !trial {
-                shell_native::restore_all_async(RESTORE_TIMEOUT);
-            }
-            std::process::exit(PANIC_EXIT_CODE as i32);
-        }
+    let result = std::panic::catch_unwind(AssertUnwindSafe(|| start(trial)));
+    let recovered = trial || shell_native::restore_all_async(RESTORE_TIMEOUT);
+    match result {
+        Ok(Ok(())) if !recovered => Err(Error::new(
+            E_FAIL,
+            "Explorer recovery is pending. Run smoothdeck.exe --restore.",
+        )),
+        Ok(result) => result,
+        Err(_) => std::process::exit(PANIC_EXIT_CODE as i32),
     }
 }
 

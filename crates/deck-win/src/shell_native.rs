@@ -43,7 +43,7 @@ const STATE_FILE_NAME: &str = "native_shell_state.json";
 const EXPLORER_SHOW_DESKTOP_CMD: usize = 407;
 
 /// Guards against late async re-hide jobs once teardown or restoration begins.
-static RESTORING: AtomicBool = AtomicBool::new(false);
+static RESTORING: AtomicBool = AtomicBool::new(true);
 
 /// Key handles inside Windows Explorer's desktop window tree.
 #[derive(Clone, Copy, Debug)]
@@ -371,9 +371,9 @@ pub fn has_pending_restore() -> bool {
 
 /// Save the original Explorer state before any visibility or AppBar changes.
 /// The worker doing disk I/O cannot proceed to hiding on its own after a timeout.
-pub fn hide_native_shell(hide_taskbar: bool, hide_desktop_icons: bool) -> bool {
+pub fn hide_native_shell(hide_taskbar: bool, hide_desktop_icons: bool) -> io::Result<()> {
     if !hide_taskbar && !hide_desktop_icons {
-        return true;
+        return Ok(());
     }
     RESTORING.store(false, Ordering::SeqCst);
     let saved = shell_call(Duration::from_secs(3), move || {
@@ -387,12 +387,15 @@ pub fn hide_native_shell(hide_taskbar: bool, hide_desktop_icons: bool) -> bool {
         };
         ShellJournal::prepare(&state_file_path(), bars, icons)
     });
-    if saved.is_err() || RESTORING.load(Ordering::SeqCst) {
+    if let Err(error) = saved {
         RESTORING.store(true, Ordering::SeqCst);
-        return false;
+        return Err(error);
+    }
+    if RESTORING.load(Ordering::SeqCst) {
+        return Err(io::Error::other("Shell restoration is in progress"));
     }
     rehide_after_explorer_restart(hide_taskbar, hide_desktop_icons);
-    true
+    Ok(())
 }
 
 pub fn rehide_taskbar() {
@@ -440,14 +443,15 @@ fn restore_visibility(window: HWND, visible: bool) -> bool {
 
 /// ShowWindowAsync merely queues a request. Confirm the resulting state on
 /// live Explorer handles before clearing either part of the durable claim.
-fn restore(taskbar_only: bool) -> io::Result<()> {
+fn restore(taskbar_only: bool) -> io::Result<bool> {
     let path = state_file_path();
     let Some(state) = ShellJournal::read(&path)? else {
-        return Ok(());
+        return Ok(true);
     };
     let need_icons = !taskbar_only && state.desktop_icons_hidden;
     let mut bars_ok = !state.taskbar_hidden;
     let mut icons_ok = !need_icons;
+    let mut settle = state.taskbar_state & ABS_AUTOHIDE != 0;
     if !bars_ok && !explorer_taskbar_windows().is_empty() {
         set_explorer_appbar_state(state.taskbar_state);
     }
@@ -467,6 +471,13 @@ fn restore(taskbar_only: bool) -> io::Result<()> {
             bars_ok = confirmed
                 && (query_explorer_appbar_state() ^ state.taskbar_state) & ABS_AUTOHIDE == 0;
         }
+        if bars_ok && state.taskbar_hidden && settle {
+            settle = false;
+            // Keep the journal until Explorer has also applied this workaround.
+            if settle_taskbar_autohide() {
+                bars_ok = false;
+            }
+        }
         if !icons_ok {
             icons_ok = find_desktop_shell_handles()
                 .is_some_and(|h| restore_visibility(h.list_view, state.desktop_icons_were_visible));
@@ -477,35 +488,28 @@ fn restore(taskbar_only: bool) -> io::Result<()> {
     }
     let restored_bar = state.taskbar_hidden && bars_ok;
     state.finish(&path, restored_bar, need_icons && icons_ok)?;
-    if bars_ok && icons_ok {
-        Ok(())
-    } else {
-        Err(io::Error::other("Explorer restoration remains pending"))
-    }
+    Ok(bars_ok && icons_ok)
 }
 
 pub fn restore_taskbar_only_async(timeout: Duration) -> bool {
-    shell_call(timeout, || restore(true)).is_ok()
+    shell_call(timeout, || restore(true)).unwrap_or(false)
 }
 
 pub fn restore_all_async(timeout: Duration) -> bool {
     RESTORING.store(true, Ordering::SeqCst);
-    shell_call(timeout, || restore(false)).is_ok()
+    shell_call(timeout, || restore(false)).unwrap_or(false)
 }
 
-pub fn restore_all_blocking() -> bool {
+pub fn restore_all_blocking() -> io::Result<bool> {
     RESTORING.store(true, Ordering::SeqCst);
-    restore(false).is_ok()
+    restore(false)
 }
 
-/// Unsticks an Explorer auto-hide taskbar that remained visible after restoration.
-pub fn settle_taskbar_autohide() {
-    if has_pending_restore() {
-        return;
-    }
+/// Unstick an Explorer auto-hide taskbar only while restoring a recorded bar.
+fn settle_taskbar_autohide() -> bool {
     let state = query_explorer_appbar_state();
     if state & ABS_AUTOHIDE == 0 {
-        return;
+        return false;
     }
     let stuck = unsafe {
         let mut cursor = POINT::default();
@@ -538,6 +542,7 @@ pub fn settle_taskbar_autohide() {
         set_explorer_appbar_state(ABS_ALWAYSONTOP);
         set_explorer_appbar_state(state);
     }
+    stuck
 }
 
 /// Asks Explorer to toggle Show Desktop (minimize/restore normal windows).
