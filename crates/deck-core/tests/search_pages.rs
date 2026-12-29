@@ -79,7 +79,7 @@ fn short_tail_and_empty_results_have_no_phantom_targets() {
     use SearchMove::*;
     let l = compact();
     let cap = l.search_page(24, 0).capacity;
-    assert!(cap >= 2 && cap < 24);
+    assert!((2..24).contains(&cap));
     assert_eq!(l.search_page(0, usize::MAX).items, 0..0);
     assert_eq!(l.search_move(0, usize::MAX, Last), None);
     let len = cap * 2 + 1;
