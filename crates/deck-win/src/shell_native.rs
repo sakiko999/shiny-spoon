@@ -10,8 +10,9 @@
 //!   raised `WorkerW`) so SmoothDeck stays below normal windows and survives `Win+D`.
 
 use crate::win_util::{data_dir, hwnd, MonitorInfo};
-use std::fs;
-use std::path::{Path, PathBuf};
+use deck_core::shell::{ShellJournal, TaskbarSnapshot};
+use std::io;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
 use std::sync::OnceLock;
@@ -19,7 +20,8 @@ use std::time::{Duration, Instant};
 use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromWindow, PtInRect, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    GetMonitorInfoW, MonitorFromWindow, PtInRect, HMONITOR, MONITORINFO, MONITORINFOEXW,
+    MONITOR_DEFAULTTONEAREST,
 };
 use windows::Win32::System::Threading::{
     GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
@@ -31,9 +33,10 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos, GetShellWindow, GetWindow,
-    GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible, PeekMessageW,
-    PostMessageW, ShowWindowAsync, GWL_EXSTYLE, GW_HWNDPREV, HWND_BOTTOM, HWND_TOP, MSG,
-    PM_NOREMOVE, PM_QS_SENDMESSAGE, SW_HIDE, SW_SHOWNA, WINDOW_EX_STYLE, WM_COMMAND, WS_EX_TOPMOST,
+    GetWindowLongW, GetWindowRect, GetWindowThreadProcessId, IsWindow, IsWindowVisible,
+    PeekMessageW, PostMessageW, ShowWindowAsync, GWL_EXSTYLE, GW_HWNDPREV, HWND_BOTTOM, HWND_TOP,
+    MSG, PM_NOREMOVE, PM_QS_SENDMESSAGE, SW_HIDE, SW_SHOWNA, WINDOW_EX_STYLE, WM_COMMAND,
+    WS_EX_TOPMOST,
 };
 
 const STATE_FILE_NAME: &str = "native_shell_state.json";
@@ -62,101 +65,19 @@ pub enum DesktopAnchor {
     InsertAfter(HWND),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct NativeShellState {
-    taskbar_state: u32,
-    taskbar_hidden: bool,
-    desktop_icons_hidden: bool,
-    desktop_icons_were_visible: bool,
-}
-
-impl Default for NativeShellState {
-    fn default() -> Self {
-        Self {
-            taskbar_state: ABS_ALWAYSONTOP,
-            taskbar_hidden: false,
-            desktop_icons_hidden: false,
-            desktop_icons_were_visible: true,
-        }
-    }
-}
-
-impl NativeShellState {
-    fn to_json(self) -> String {
-        format!(
-            "{{\n  \"taskbar_state\": {},\n  \"taskbar_hidden\": {},\n  \"desktop_icons_hidden\": {},\n  \"desktop_icons_were_visible\": {}\n}}\n",
-            self.taskbar_state,
-            self.taskbar_hidden,
-            self.desktop_icons_hidden,
-            self.desktop_icons_were_visible
-        )
-    }
-
-    fn from_json(src: &str) -> Self {
-        let mut st = Self::default();
-        if let Some(v) = parse_json_u32(src, "taskbar_state") {
-            st.taskbar_state = v;
-        }
-        if let Some(v) = parse_json_bool(src, "taskbar_hidden") {
-            st.taskbar_hidden = v;
-        }
-        if let Some(v) = parse_json_bool(src, "desktop_icons_hidden") {
-            st.desktop_icons_hidden = v;
-        }
-        if let Some(v) = parse_json_bool(src, "desktop_icons_were_visible") {
-            st.desktop_icons_were_visible = v;
-        }
-        st
-    }
-}
-
-fn parse_json_value<'a>(src: &'a str, key: &str) -> Option<&'a str> {
-    let quoted = format!("\"{key}\"");
-    let idx = src.find(&quoted)?;
-    let rest = &src[idx + quoted.len()..];
-    let colon = rest.find(':')?;
-    let after = rest[colon + 1..].trim_start();
-    let end = after
-        .find([',', '}', '\n', '\r', ' ', '\t'])
-        .unwrap_or(after.len());
-    Some(&after[..end])
-}
-
-fn parse_json_u32(src: &str, key: &str) -> Option<u32> {
-    parse_json_value(src, key)?.parse::<u32>().ok()
-}
-
-fn parse_json_bool(src: &str, key: &str) -> Option<bool> {
-    match parse_json_value(src, key)? {
-        "true" => Some(true),
-        "false" => Some(false),
-        _ => None,
-    }
-}
-
 fn state_file_path() -> PathBuf {
     data_dir().join(STATE_FILE_NAME)
 }
 
-fn write_atomic_file(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+fn active_journal() -> Option<ShellJournal> {
+    if RESTORING.load(Ordering::SeqCst) {
+        return None;
     }
-    let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, bytes)?;
-    if path.exists() {
-        let _ = fs::remove_file(path);
-    }
-    fs::rename(&tmp, path)
+    ShellJournal::read(&state_file_path()).ok().flatten()
 }
 
-fn read_state_file() -> Option<NativeShellState> {
-    let text = fs::read_to_string(state_file_path()).ok()?;
-    Some(NativeShellState::from_json(&text))
-}
-
-fn write_state_file(state: NativeShellState) -> std::io::Result<()> {
-    write_atomic_file(&state_file_path(), state.to_json().as_bytes())
+fn owns_taskbar() -> bool {
+    active_journal().is_some_and(|state| state.taskbar_hidden)
 }
 
 /// Returns the full Win32 executable path for `pid`, if accessible.
@@ -328,12 +249,48 @@ fn appbar_data(h: HWND) -> APPBARDATA {
 
 fn query_explorer_appbar_state() -> u32 {
     let mut abd = appbar_data(HWND::default());
-    let raw = unsafe { SHAppBarMessage(ABM_GETSTATE, &mut abd) } as u32;
-    if raw == 0 {
-        ABS_ALWAYSONTOP
-    } else {
-        raw
+    unsafe { SHAppBarMessage(ABM_GETSTATE, &mut abd) as u32 }
+}
+
+fn taskbar_device(bar: HWND) -> io::Result<String> {
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+    unsafe {
+        let mon = MonitorFromWindow(bar, MONITOR_DEFAULTTONEAREST);
+        if !GetMonitorInfoW(mon, &mut info.monitorInfo).as_bool() {
+            return Err(io::Error::last_os_error());
+        }
     }
+    let len = info
+        .szDevice
+        .iter()
+        .position(|v| *v == 0)
+        .unwrap_or(info.szDevice.len());
+    if len == 0 {
+        return Err(io::Error::other("Cannot identify taskbar monitor"));
+    }
+    Ok(String::from_utf16_lossy(&info.szDevice[..len]))
+}
+
+fn taskbar_snapshot() -> io::Result<TaskbarSnapshot> {
+    let bars = explorer_taskbar_windows();
+    if !bars
+        .iter()
+        .any(|&bar| window_class_name(bar) == "Shell_TrayWnd")
+    {
+        return Err(io::Error::other("Explorer taskbar is unavailable"));
+    }
+    let mut visibility = std::collections::BTreeMap::new();
+    for bar in bars {
+        let visible = unsafe { IsWindowVisible(bar).as_bool() };
+        if visibility.insert(taskbar_device(bar)?, visible).is_some() {
+            return Err(io::Error::other("Ambiguous taskbar monitor"));
+        }
+    }
+    Ok(TaskbarSnapshot {
+        state: query_explorer_appbar_state(),
+        visibility,
+    })
 }
 
 fn set_explorer_appbar_state(state: u32) {
@@ -383,227 +340,162 @@ fn enqueue_shell_job(job: impl FnOnce() + Send + 'static) {
     let _ = tx.send(Box::new(job));
 }
 
-/// Waits for all queued `SHAppBarMessage` operations up to `timeout` while pumping
-/// sent messages so cross-thread Explorer IPC cannot deadlock UI teardown.
-pub fn wait_shell_idle(timeout: Duration) -> bool {
-    let (done_tx, done_rx) = channel::<()>();
+/// Pump only sent messages while waiting for Explorer IPC on the shell thread.
+/// A timeout never grants permission to take over a surface.
+fn shell_call<T: Send + 'static>(
+    timeout: Duration,
+    job: impl FnOnce() -> io::Result<T> + Send + 'static,
+) -> io::Result<T> {
+    let (done_tx, done_rx) = channel();
     enqueue_shell_job(move || {
-        let _ = done_tx.send(());
+        let _ = done_tx.send(job());
     });
     let start = Instant::now();
     loop {
         match done_rx.recv_timeout(Duration::from_millis(5)) {
-            Ok(()) => return true,
+            Ok(result) => return result,
             Err(RecvTimeoutError::Timeout) if start.elapsed() < timeout => unsafe {
                 let mut msg = MSG::default();
                 let _ = PeekMessageW(&mut msg, None, 0, 0, PM_NOREMOVE | PM_QS_SENDMESSAGE);
             },
-            Err(_) => return false,
+            Err(RecvTimeoutError::Timeout) => return Err(io::ErrorKind::TimedOut.into()),
+            Err(RecvTimeoutError::Disconnected) => return Err(io::ErrorKind::BrokenPipe.into()),
         }
     }
 }
 
-/// Returns true if an active restore journal exists on disk.
+/// An inaccessible or invalid journal also blocks starting a new takeover.
 pub fn has_pending_restore() -> bool {
-    state_file_path().is_file()
+    !matches!(ShellJournal::read(&state_file_path()), Ok(None))
 }
 
-/// Records original Explorer state atomically and hides the requested native shell surfaces.
-pub fn hide_native_shell(hide_taskbar: bool, hide_desktop_icons: bool) {
+/// Save the original Explorer state before any visibility or AppBar changes.
+/// The worker doing disk I/O cannot proceed to hiding on its own after a timeout.
+pub fn hide_native_shell(hide_taskbar: bool, hide_desktop_icons: bool) -> bool {
     if !hide_taskbar && !hide_desktop_icons {
-        return;
+        return true;
     }
     RESTORING.store(false, Ordering::SeqCst);
-    enqueue_shell_job(move || {
-        if RESTORING.load(Ordering::SeqCst) {
-            return;
-        }
-        let desktop_handles = find_desktop_shell_handles();
-        let mut st = read_state_file().unwrap_or_else(|| {
-            let tb_state = query_explorer_appbar_state();
-            let icons_visible = desktop_handles
-                .map(|h| unsafe { IsWindowVisible(h.list_view).as_bool() })
-                .unwrap_or(true);
-            NativeShellState {
-                taskbar_state: tb_state,
-                taskbar_hidden: false,
-                desktop_icons_hidden: false,
-                desktop_icons_were_visible: icons_visible,
-            }
-        });
-
-        let should_hide_icons = hide_desktop_icons && desktop_handles.is_some();
-        st.taskbar_hidden |= hide_taskbar;
-        st.desktop_icons_hidden |= should_hide_icons;
-        if !st.taskbar_hidden && !st.desktop_icons_hidden {
-            return;
-        }
-        if write_state_file(st).is_err() {
-            return;
-        }
-
-        if should_hide_icons {
-            hide_desktop_icons_now();
-        }
-        if hide_taskbar {
-            hide_taskbar_windows_now();
-            set_explorer_appbar_state(ABS_AUTOHIDE);
-            hide_taskbar_windows_now();
-        }
+    let saved = shell_call(Duration::from_secs(3), move || {
+        let bars = hide_taskbar.then(taskbar_snapshot).transpose()?;
+        let icons = if hide_desktop_icons {
+            let desktop = find_desktop_shell_handles()
+                .ok_or_else(|| io::Error::other("Explorer desktop is unavailable"))?;
+            Some(unsafe { IsWindowVisible(desktop.list_view).as_bool() })
+        } else {
+            None
+        };
+        ShellJournal::prepare(&state_file_path(), bars, icons)
     });
+    if saved.is_err() || RESTORING.load(Ordering::SeqCst) {
+        RESTORING.store(true, Ordering::SeqCst);
+        return false;
+    }
+    rehide_after_explorer_restart(hide_taskbar, hide_desktop_icons);
+    true
 }
 
-/// Non-blocking re-hide when Explorer tries to show its taskbar again.
 pub fn rehide_taskbar() {
-    if RESTORING.load(Ordering::SeqCst) {
-        return;
-    }
-    if read_state_file().is_some_and(|st| st.taskbar_hidden) {
+    if owns_taskbar() {
         hide_taskbar_windows_now();
     }
 }
 
-/// Non-blocking re-hide when Explorer tries to show desktop `SysListView32` icons again.
 pub fn rehide_desktop_icons() {
-    if RESTORING.load(Ordering::SeqCst) {
-        return;
-    }
-    if read_state_file().is_some_and(|st| st.desktop_icons_hidden) {
+    if active_journal().is_some_and(|state| state.desktop_icons_hidden) {
         hide_desktop_icons_now();
     }
 }
 
-/// Re-applies native hiding after Explorer restarts (`TaskbarCreated`).
+/// Re-read the claim on the worker. A queued restart must never re-hide
+/// a surface which Settings just released or which has no recovery record.
 pub fn rehide_after_explorer_restart(hide_taskbar: bool, hide_desktop_icons: bool) {
-    if RESTORING.load(Ordering::SeqCst) || !has_pending_restore() {
-        return;
-    }
-    if hide_desktop_icons {
-        hide_desktop_icons_now();
-    }
-    if hide_taskbar {
-        hide_taskbar_windows_now();
-    }
     enqueue_shell_job(move || {
-        if RESTORING.load(Ordering::SeqCst) || !has_pending_restore() {
+        let Some(state) = active_journal() else {
             return;
-        }
-        if hide_desktop_icons {
+        };
+        if hide_desktop_icons && state.desktop_icons_hidden {
             hide_desktop_icons_now();
         }
-        if hide_taskbar {
+        if hide_taskbar && state.taskbar_hidden {
+            hide_taskbar_windows_now();
             set_explorer_appbar_state(ABS_AUTOHIDE);
             hide_taskbar_windows_now();
         }
     });
 }
 
-/// Restores ONLY the native Windows taskbar (e.g. when disabling Glass Taskbar in Settings),
-/// keeping native desktop icons hidden and preserving `desktop_icons_were_visible` in the journal.
-pub fn restore_taskbar_only_async(timeout: Duration) {
-    enqueue_shell_job(restore_taskbar_only_blocking);
-    if !timeout.is_zero() {
-        let _ = wait_shell_idle(timeout);
+fn restore_visibility(window: HWND, visible: bool) -> bool {
+    unsafe {
+        if !IsWindow(Some(window)).as_bool() {
+            return false;
+        }
+        if IsWindowVisible(window).as_bool() == visible {
+            return true;
+        }
+        let _ = ShowWindowAsync(window, if visible { SW_SHOWNA } else { SW_HIDE });
     }
+    false
 }
 
-fn restore_taskbar_only_blocking() {
-    let Some(mut state) = read_state_file() else {
-        return;
+/// ShowWindowAsync merely queues a request. Confirm the resulting state on
+/// live Explorer handles before clearing either part of the durable claim.
+fn restore(taskbar_only: bool) -> io::Result<()> {
+    let path = state_file_path();
+    let Some(state) = ShellJournal::read(&path)? else {
+        return Ok(());
     };
-    if !state.taskbar_hidden {
-        return;
-    }
-    let bars = explorer_taskbar_windows();
-    if bars.is_empty() {
-        return;
-    }
-    for &bar in &bars {
-        unsafe {
-            let _ = ShowWindowAsync(bar, SW_SHOWNA);
-        }
-    }
-    set_explorer_appbar_state(state.taskbar_state);
-    state.taskbar_hidden = false;
-    if state.desktop_icons_hidden {
-        let _ = write_state_file(state);
-    } else {
-        let _ = fs::remove_file(state_file_path());
-    }
-    for &bar in &bars {
-        unsafe {
-            let _ = ShowWindowAsync(bar, SW_SHOWNA);
-        }
-    }
-}
-
-/// Restores native taskbar and desktop icons on the background shell thread, waiting up to `timeout`.
-pub fn restore_all_async(timeout: Duration) {
-    RESTORING.store(true, Ordering::SeqCst);
-    enqueue_shell_job(restore_all_blocking);
-    if !timeout.is_zero() {
-        let _ = wait_shell_idle(timeout);
-    }
-}
-
-/// Synchronously restores native desktop icons and Explorer taskbars from the persisted journal.
-/// Safe to invoke from any process (`--restore`, watchdog, panic hook, or clean exit).
-pub fn restore_all_blocking() {
-    let Some(mut state) = read_state_file() else {
-        return;
-    };
-    RESTORING.store(true, Ordering::SeqCst);
-
-    let bars = explorer_taskbar_windows();
-    let desktop = find_desktop_shell_handles();
-
-    let need_taskbar = state.taskbar_hidden;
-    let need_icons = state.desktop_icons_hidden && state.desktop_icons_were_visible;
-
-    // Restore whichever half is currently available, and only delete the journal once
-    // BOTH requested surfaces have been restored (handles partial Explorer restart cleanly).
-    if need_icons {
-        if let Some(handles) = desktop {
-            unsafe {
-                let _ = ShowWindowAsync(handles.list_view, SW_SHOWNA);
-            }
-            state.desktop_icons_hidden = false;
-        }
-    } else if state.desktop_icons_hidden {
-        state.desktop_icons_hidden = false;
-    }
-
-    if need_taskbar && !bars.is_empty() {
-        for &bar in &bars {
-            unsafe {
-                let _ = ShowWindowAsync(bar, SW_SHOWNA);
-            }
-        }
+    let need_icons = !taskbar_only && state.desktop_icons_hidden;
+    let mut bars_ok = !state.taskbar_hidden;
+    let mut icons_ok = !need_icons;
+    if !bars_ok && !explorer_taskbar_windows().is_empty() {
         set_explorer_appbar_state(state.taskbar_state);
-        state.taskbar_hidden = false;
     }
-
-    let still_pending = state.taskbar_hidden || state.desktop_icons_hidden;
-    if still_pending {
-        let _ = write_state_file(state);
+    for attempt in 0..=20 {
+        if attempt > 0 {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        if !bars_ok {
+            let bars = explorer_taskbar_windows();
+            let mut confirmed = bars
+                .iter()
+                .any(|&bar| window_class_name(bar) == "Shell_TrayWnd");
+            for bar in bars {
+                confirmed &= taskbar_device(bar)
+                    .is_ok_and(|key| restore_visibility(bar, state.taskbar_was_visible(&key)));
+            }
+            bars_ok = confirmed
+                && (query_explorer_appbar_state() ^ state.taskbar_state) & ABS_AUTOHIDE == 0;
+        }
+        if !icons_ok {
+            icons_ok = find_desktop_shell_handles()
+                .is_some_and(|h| restore_visibility(h.list_view, state.desktop_icons_were_visible));
+        }
+        if bars_ok && icons_ok {
+            break;
+        }
+    }
+    let restored_bar = state.taskbar_hidden && bars_ok;
+    state.finish(&path, restored_bar, need_icons && icons_ok)?;
+    if bars_ok && icons_ok {
+        Ok(())
     } else {
-        let _ = fs::remove_file(state_file_path());
+        Err(io::Error::other("Explorer restoration remains pending"))
     }
+}
 
-    if need_taskbar && !bars.is_empty() {
-        for &bar in &bars {
-            unsafe {
-                let _ = ShowWindowAsync(bar, SW_SHOWNA);
-            }
-        }
-    }
-    if need_icons {
-        if let Some(handles) = find_desktop_shell_handles() {
-            unsafe {
-                let _ = ShowWindowAsync(handles.list_view, SW_SHOWNA);
-            }
-        }
-    }
+pub fn restore_taskbar_only_async(timeout: Duration) -> bool {
+    shell_call(timeout, || restore(true)).is_ok()
+}
+
+pub fn restore_all_async(timeout: Duration) -> bool {
+    RESTORING.store(true, Ordering::SeqCst);
+    shell_call(timeout, || restore(false)).is_ok()
+}
+
+pub fn restore_all_blocking() -> bool {
+    RESTORING.store(true, Ordering::SeqCst);
+    restore(false).is_ok()
 }
 
 /// Unsticks an Explorer auto-hide taskbar that remained visible after restoration.
@@ -674,6 +566,9 @@ pub struct WorkAreaStrip {
 impl WorkAreaStrip {
     pub fn new(owner_hwnd: isize, callback_msg: u32) -> Self {
         enqueue_shell_job(move || {
+            if !owns_taskbar() {
+                return;
+            }
             let mut abd = appbar_data(hwnd(owner_hwnd));
             abd.uCallbackMessage = callback_msg;
             unsafe {
@@ -693,6 +588,9 @@ impl WorkAreaStrip {
         };
         let owner = self.owner_hwnd;
         enqueue_shell_job(move || {
+            if !owns_taskbar() {
+                return;
+            }
             let mut abd = appbar_data(hwnd(owner));
             abd.uEdge = ABE_BOTTOM;
             abd.rc = rc;

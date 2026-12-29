@@ -198,15 +198,17 @@
     "id": "SHELL-001",
     "milestone": "0.4",
     "priority": 0,
-    "status": "ready",
+    "status": "review",
     "risk": "L4",
     "scope": [
       "crates/deck-win/src/shell_native.rs"
     ],
     "depends": [
-      "STORAGE-001"
+      "STORAGE-001",
+      "SHELL-005"
     ],
-    "accept": "复用原子替换，恢复日志写入失败时禁止接管"
+    "accept": "复用原子替换，恢复日志写入失败时禁止接管",
+    "evidence": "复用核心原子日志，保存确认后才可隐藏窗口或提交 AppBar，恢复按实际可见性与自动隐藏状态确认。Windows GNU Clippy 通过，实机故障注入待验。"
   },
   {
     "id": "QA-002",
