@@ -74,6 +74,12 @@ grid, startup moves the overflow to following pages in order and keeps the
 original layout in the backup history. Legacy v1 folders keep their original
 one-cell footprint unless an explicit card size was saved.
 
+Close SmoothDeck before editing the layout or syncing a profile. Before a
+save, the app checks the layout against the exact bytes it loaded or last
+saved. If another program changed the file, the app reports a conflict.
+Local edits remain in memory. Back up the profile and restart to load the
+on-disk version. A separate writer can still race the final file replacement.
+
 If a layout is missing or corrupt, close SmoothDeck, copy the profile folder
 somewhere safe, then run `smoothdeck.exe --recover-layout` from a terminal.
 Recovery preserves the damaged bytes in a new `board.json.damaged.N` file and

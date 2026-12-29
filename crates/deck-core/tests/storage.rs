@@ -211,3 +211,63 @@ fn retry_after_sharing_violation_does_not_evict_another_generation() {
         assert_eq!(load_board(&profile.backup(n)).unwrap().pages[0].id, label);
     }
 }
+
+#[test]
+fn loaded_profile_never_overwrites_an_external_edit_or_rotates_its_history() {
+    use deck_core::store::BoardFile;
+    let profile = Profile::new("external-edit");
+    for label in ["a", "b", "c", "d"] {
+        profile.save(label).unwrap();
+    }
+    let path = profile.file();
+    let history = [1, 2, 3].map(|i| fs::read(profile.backup(i)).unwrap());
+    let (mut file, board) = BoardFile::open(&path).unwrap();
+    let mut edited = board.unwrap();
+    edited.pages[0].id = "local changes".into();
+    let baseline = fs::read(&path).unwrap();
+    let external = [baseline.as_slice(), b"\n"].concat();
+    fs::write(&path, &external).unwrap();
+    for _ in 0..2 {
+        let error = file.save(&edited).unwrap_err();
+        assert!(error.to_string().contains("changed"), "{error}");
+        assert_eq!(fs::read(&path).unwrap(), external);
+        assert_eq!(
+            [1, 2, 3].map(|i| fs::read(profile.backup(i)).unwrap()),
+            history
+        );
+    }
+    fs::write(&path, &baseline).unwrap();
+    file.save(&edited).unwrap();
+    file.save(&edited).unwrap();
+    assert_eq!(load_board(&path).unwrap(), edited);
+    assert_eq!(fs::read(profile.backup(1)).unwrap(), baseline);
+    edited.pages[0].id = "second change".into();
+    file.save(&edited).unwrap();
+    assert_eq!(
+        load_board(&profile.backup(1)).unwrap().pages[0].id,
+        "local changes"
+    );
+}
+
+#[test]
+fn discovering_apps_or_migrating_an_old_board_cannot_replace_a_newer_layout() {
+    use deck_core::store::BoardFile;
+    let profile = Profile::new("startup-conflict");
+    let path = profile.file();
+    let (mut fresh, existing) = BoardFile::open(&path).unwrap();
+    assert!(existing.is_none());
+    let legacy = br#"{"version":1,"pages":[{"id":"migrate"}]}"#;
+    fs::write(&path, legacy).unwrap();
+    assert!(fresh.save(&Board::default()).is_err());
+    assert_eq!(fs::read(&path).unwrap(), legacy);
+    let (mut file, board) = BoardFile::open(&path).unwrap();
+    let board = board.unwrap();
+    fs::remove_file(&path).unwrap();
+    assert!(file.save(&board).is_err());
+    assert!(!path.exists());
+    let external = br#"{"version":2,"pages":[{"id":"remote"}]}"#;
+    fs::write(&path, external).unwrap();
+    assert!(file.save(&board).is_err());
+    assert_eq!(fs::read(&path).unwrap(), external);
+    assert!(!profile.backup(1).exists());
+}

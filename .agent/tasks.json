@@ -180,6 +180,25 @@
     "evidence": "verify.py 通过；Wine 运行 --help、--version、--recover-layout 正反例，第二份恢复、原件保留、有效和新版拒绝通过。等待 Windows 实机。"
   },
   {
+    "id": "STORAGE-006",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/store.rs",
+      "crates/deck-core/tests/storage.rs",
+      "crates/deck-win/src/app.rs",
+      "README.md",
+      "tests/windows/README.md"
+    ],
+    "depends": [
+      "STORAGE-005"
+    ],
+    "accept": "编辑、启动迁移与背景切换在提交前核对已加载布局的原始字节，拒绝覆盖期间被其他程序写入或删除的布局。冲突不轮换现有备份，失败可安全重试。",
+    "evidence": "启动、日常保存与背景事务复用 BoardFile，提交前核对已验证的字节。105 项核心测试、Windows GNU Clippy 和 Wine 的 11 项存储测试通过。发现已有冲突不轮换历史，最终重命名仍不能排除外部并发写入。"
+  },
+  {
     "id": "SHELL-005",
     "milestone": "0.4",
     "priority": 0,

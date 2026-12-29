@@ -43,7 +43,7 @@ use deck_core::model::{
     Settings, Slot, ThemeMode,
 };
 use deck_core::search::{search_apps, SearchResult};
-use deck_core::store::{format_hotkey, load_existing_board, save_board_with_backups};
+use deck_core::store::{format_hotkey, BoardFile};
 use deck_core::taskbar::{
     merge_taskbar_entries, reserved_bottom_dip, RunningWindow, TaskbarEntry, TaskbarHit,
 };
@@ -160,6 +160,8 @@ pub struct App {
     hotkey: HotkeyManager,
     icons: IconStore,
     board: Board,
+    layout: BoardFile,
+    save_warned: bool,
     catalog: Vec<AppItem>,
 
     fullscreen_occluded: bool,
@@ -210,7 +212,7 @@ fn layout_error(error: std::io::Error) -> windows::core::Error {
 impl App {
     pub fn new(trial: bool) -> windows::core::Result<Self> {
         let path = board_path();
-        let existing = load_existing_board(&path).map_err(layout_error)?;
+        let (mut layout, existing) = BoardFile::open(&path).map_err(layout_error)?;
         let host = create_host_window(trial)?;
         let monitor = monitor_primary().ok_or_else(|| {
             windows::core::Error::new(
@@ -229,7 +231,7 @@ impl App {
         // Older builds could leave cards outside the configured grid. The
         // profile save retains the original bytes before committing a repair.
         reflow_pages(&mut board);
-        save_board_with_backups(&path, &board).map_err(layout_error)?;
+        layout.save(&board).map_err(layout_error)?;
 
         let text_scale = text_scale_factor();
         let dark = effective_dark(&board.settings);
@@ -314,6 +316,8 @@ impl App {
             hotkey,
             icons,
             board,
+            layout,
+            save_warned: false,
             catalog,
             fullscreen_occluded: false,
             appbar_fullscreen: false,
@@ -438,11 +442,10 @@ impl App {
         self.scene.update_tile_keys(&self.board);
         // A single notification per failed-save streak avoids repeated dialogs
         // when an edit gesture produces multiple saves.
-        use std::sync::atomic::{AtomicBool, Ordering};
-        static WARNED: AtomicBool = AtomicBool::new(false);
-        match save_board_with_backups(&board_path(), &self.board) {
-            Ok(()) => WARNED.store(false, Ordering::Relaxed),
-            Err(error) if !WARNED.swap(true, Ordering::Relaxed) => {
+        match self.layout.save(&self.board) {
+            Ok(()) => self.save_warned = false,
+            Err(error) if !self.save_warned => {
+                self.save_warned = true;
                 crate::report_error(&layout_error(error).message());
             }
             Err(_) => {}
@@ -1223,13 +1226,16 @@ impl App {
                 self.scene.bg.last_error.clone().map_or(Ok(()), Err)
             },
             |next| {
-                save_board_with_backups(&board_path(), next)
+                self.layout
+                    .save(next)
                     .map_err(|e| layout_error(e).message().to_string())
             },
         );
         self.dirty = true;
         if let Err(reason) = result {
             crate::report_error(&format!("The background change was not saved.\n\n{reason}"));
+        } else {
+            self.save_warned = false;
         }
     }
 

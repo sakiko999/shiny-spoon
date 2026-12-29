@@ -122,40 +122,83 @@ fn encode_board(board: &Board) -> io::Result<Vec<u8>> {
     serde_json::to_vec_pretty(board).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
-/// Atomic single-file export. The application profile uses save_board_with_backups.
+/// Atomic single-file export. The desktop keeps a BoardFile for the entire editing session.
 pub fn save_board(path: &Path, board: &Board) -> io::Result<()> {
     write_atomic(path, &encode_board(board)?)
 }
 
-/// Commit a profile change while retaining the previous three valid layouts.
-/// The caller owns the profile mutex. Never rotate unreadable primary data into
-/// history, and do not consume a history slot when starting without edits.
-pub fn save_board_with_backups(path: &Path, board: &Board) -> io::Result<()> {
-    let next = encode_board(board)?;
-    if let Some(previous) = read_primary(path)? {
-        if previous == next {
-            return Ok(());
-        }
-        decode_board(&previous)?;
-        let [latest, middle, oldest] = backups(path);
-        let first = read_optional(&latest)?;
-        // A retry after a failed commit may already have a backup of this
-        // exact primary. Don't evict another known-good generation.
-        if first.as_deref() != Some(&previous) {
-            if let Some(first) = first.filter(|bytes| decode_board(bytes).is_ok()) {
-                // Move old snapshots by rename rather than serializing and
-                // flushing them again on the UI thread. Never promote bad data.
-                if let Some(second) = read_optional(&middle)? {
-                    if second != first && second != previous && decode_board(&second).is_ok() {
-                        fs::rename(&middle, &oldest)?;
-                    }
-                }
-                fs::rename(&latest, &middle)?;
-            }
-            write_atomic(&latest, &previous)?;
-        }
+/// A loaded profile keeps its exact last committed bytes. The instance mutex
+/// covers cooperating writers. These checks also catch out-of-band changes
+/// between edits, but cannot exclude a write racing the final rename.
+pub struct BoardFile {
+    path: PathBuf,
+    baseline: Option<Vec<u8>>,
+}
+
+impl BoardFile {
+    pub fn open(path: &Path) -> io::Result<(Self, Option<Board>)> {
+        let baseline = read_primary(path)?;
+        let board = baseline.as_deref().map(decode_board).transpose()?;
+        Ok((
+            Self {
+                path: path.to_owned(),
+                baseline,
+            },
+            board,
+        ))
     }
-    write_atomic(path, &next)
+
+    fn check_current(&self) -> io::Result<()> {
+        if read_primary(&self.path)? != self.baseline {
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists,
+                "The layout changed outside SmoothDeck. Local edits are unsaved. Back up the profile, close SmoothDeck and reopen to load the file on disk."));
+        }
+        Ok(())
+    }
+
+    pub fn save(&mut self, board: &Board) -> io::Result<()> {
+        let next = encode_board(board)?;
+        if self.baseline.as_ref() == Some(&next) {
+            return self.check_current();
+        }
+        replace_with(&self.path, &next, |from, to| {
+            // Check after staging and before touching any backup.
+            self.check_current()?;
+            if let Some(previous) = &self.baseline {
+                rotate(&self.path, previous)?;
+                self.check_current()?;
+            }
+            fs::rename(from, to)
+        })?;
+        self.baseline = Some(next);
+        Ok(())
+    }
+}
+
+/// One-off save. Long-lived editors should keep a BoardFile from load to exit.
+pub fn save_board_with_backups(path: &Path, board: &Board) -> io::Result<()> {
+    BoardFile::open(path)?.0.save(board)
+}
+
+fn rotate(path: &Path, previous: &[u8]) -> io::Result<()> {
+    let [latest, middle, oldest] = backups(path);
+    let first = read_optional(&latest)?;
+    // A retry after a failed commit may already have a backup of this
+    // exact primary. Don't evict another known-good generation.
+    if first.as_deref() != Some(previous) {
+        if let Some(first) = first.filter(|bytes| decode_board(bytes).is_ok()) {
+            // Move old snapshots by rename rather than serializing and
+            // flushing them again on the UI thread. Never promote bad data.
+            if let Some(second) = read_optional(&middle)? {
+                if second != first && second != previous && decode_board(&second).is_ok() {
+                    fs::rename(&middle, &oldest)?;
+                }
+            }
+            fs::rename(&latest, &middle)?;
+        }
+        write_atomic(&latest, previous)?;
+    }
+    Ok(())
 }
 
 /// Explicit recovery only. Preserve the damaged primary and refuse to downgrade
