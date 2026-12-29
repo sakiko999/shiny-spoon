@@ -1188,7 +1188,7 @@
     "id": "QA-009",
     "milestone": "0.4",
     "priority": 2,
-    "status": "ready",
+    "status": "done",
     "risk": "L1",
     "scope": [
       "crates/deck-core/tests/hotkey_roundtrip.rs"
@@ -1196,7 +1196,8 @@
     "depends": [
       "QA-001"
     ],
-    "accept": "所有公开快捷键预设通过 v1、v2 布局读取和保存重读后，组合键及可见标签不变。验证修饰键顺序、未知虚拟键与重复预设，禁止注册系统热键。"
+    "accept": "所有公开快捷键预设通过 v1、v2 布局读取和保存重读后，组合键及可见标签不变。验证修饰键顺序、未知虚拟键与重复预设，禁止注册系统热键。",
+    "evidence": "crates/deck-core/tests/hotkey_roundtrip.rs"
   },
   {
     "id": "QA-010",
