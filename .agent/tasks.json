@@ -1155,6 +1155,105 @@
     "evidence": "先复现超大着色器被送给预览，修复后 103 项核心测试与 Windows GNU 全目标 Clippy 通过。测试覆盖大小边界、复制时增长、保存后改写、累计顶点限制和跨面索引。实际 D3D 帧待验收。"
   },
   {
+    "id": "AGENT-011",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "done",
+    "risk": "L0",
+    "scope": [
+      ".agent/tasks.json"
+    ],
+    "depends": [
+      "AGENT-009"
+    ],
+    "accept": "补充独立的新测试候选，验证工作队列能按当前阶段无歧义选取。沿用原风险等级、单文件范围与审核门槛。",
+    "evidence": "补充 6 个独立 L1 测试任务。每个候选限定一个全新文件，依赖为已完成的通用基准测试，无调度权限变更。"
+  },
+  {
+    "id": "QA-008",
+    "milestone": "0.4",
+    "priority": 2,
+    "status": "ready",
+    "risk": "L1",
+    "scope": [
+      "crates/deck-core/tests/search_permutations.rs"
+    ],
+    "depends": [
+      "QA-003"
+    ],
+    "accept": "穷举同一启动目标四种别名分布在 Dock、页面、文件夹与目录的所有顺序。中英查询均保留最强匹配与来源，多种限制下结果等于完整列表前缀。"
+  },
+  {
+    "id": "QA-009",
+    "milestone": "0.4",
+    "priority": 2,
+    "status": "ready",
+    "risk": "L1",
+    "scope": [
+      "crates/deck-core/tests/hotkey_roundtrip.rs"
+    ],
+    "depends": [
+      "QA-001"
+    ],
+    "accept": "所有公开快捷键预设通过 v1、v2 布局读取和保存重读后，组合键及可见标签不变。验证修饰键顺序、未知虚拟键与重复预设，禁止注册系统热键。"
+  },
+  {
+    "id": "QA-010",
+    "milestone": "0.4",
+    "priority": 2,
+    "status": "ready",
+    "risk": "L1",
+    "scope": [
+      "crates/deck-core/tests/taskbar_tooltips.rs"
+    ],
+    "depends": [
+      "QA-004"
+    ],
+    "accept": "覆盖小屏、超宽屏、不同文字缩放、全宽长标题和放大状态。工具提示必须留在屏内，避开主岛，指向左、右或应用锚点，不改变命中结果。"
+  },
+  {
+    "id": "QA-011",
+    "milestone": "0.4",
+    "priority": 2,
+    "status": "ready",
+    "risk": "L1",
+    "scope": [
+      "crates/deck-core/tests/folder_cycle_invariants.rs"
+    ],
+    "depends": [
+      "QA-001"
+    ],
+    "accept": "对不同网格和五种文件夹尺寸循环放缩，含重复应用 ID 和满页前后邻居。按目标的多重集和顺序核对无漏项，重读后无多余布局变动。"
+  },
+  {
+    "id": "QA-012",
+    "milestone": "0.4",
+    "priority": 2,
+    "status": "ready",
+    "risk": "L1",
+    "scope": [
+      "crates/deck-core/tests/taskbar_indicator_transitions.rs"
+    ],
+    "depends": [
+      "QA-004"
+    ],
+    "accept": "用同一组窗口依次构造空闲、活动、最小化、闪烁、关闭和分组重新出现。验证指示器优先级、工具提示、主窗口与固定项顺序始终一致。"
+  },
+  {
+    "id": "QA-013",
+    "milestone": "0.4",
+    "priority": 2,
+    "status": "ready",
+    "risk": "L1",
+    "scope": [
+      "crates/deck-core/tests/search_folder_fallback.rs"
+    ],
+    "depends": [
+      "QA-003"
+    ],
+    "accept": "覆盖同名文件夹跨页、空文件夹与目录别名。对仅命中文件夹名的结果，验证启动目标去重、可回到原始位置，改名后无残留旧结果。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,
