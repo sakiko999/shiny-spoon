@@ -446,6 +446,27 @@
     "evidence": "修复前三项跨页操作均可越界。现有 56 项核心测试通过，含 54 种受支持网格各 257 张卡片、顺序和重排幂等性；等待桌面联调。"
   },
   {
+    "id": "LAYOUT-003",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/edit.rs",
+      "crates/deck-core/tests/page_reflow.rs",
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app/desktop_input.rs",
+      "README.md"
+    ],
+    "depends": [
+      "LAYOUT-001",
+      "LAYOUT-002",
+      "STORAGE-005"
+    ],
+    "accept": "启动修正越界历史布局保留原始备份。变更网格或文件夹尺寸后跟随当前内容；跨页拖拽合并后显示实际目标页并更新固定项。",
+    "evidence": "缩网格或放大卡片后按原有内容顺序定位，启动修复原文件进入历史。8 项分页测试及 Windows 全目标 Clippy 通过，等待交互复核。"
+  },
+  {
     "id": "QA-003",
     "milestone": "0.4",
     "priority": 1,

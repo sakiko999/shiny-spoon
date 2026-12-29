@@ -134,3 +134,58 @@ fn already_valid_manual_page_breaks_and_empty_pages_survive() {
     deck_core::edit::reflow_pages(&mut board);
     assert_eq!(board, original);
 }
+
+#[test]
+fn changing_grid_tracks_the_first_visible_item_even_if_ids_repeat() {
+    let mut b = full_pages(3);
+    b.settings.cols = 12;
+    b.settings.rows = 8;
+    b.pages[0].slots = (0..24).map(|id| Slot::App(app(id))).collect();
+    // The first item on the second page has the same ID as an earlier one.
+    let before = order(&b);
+    let focus = deck_core::edit::change_grid(&mut b, 1, 4, 3);
+    assert_eq!(focus, 2);
+    assert_eq!(order(&b), before);
+    assert_eq!(b.pages[focus].slots[0].id(), "12");
+    check_bounds(&b);
+    assert_eq!(deck_core::edit::change_grid(&mut b, focus, 12, 8), focus);
+}
+
+#[test]
+fn growing_a_card_returns_its_new_position() {
+    let mut b = full_pages(2);
+    b.pages[0].slots[10] = card(10, FolderSize::Compact);
+    let at = deck_core::edit::resize_folder(&mut b, 0, 10, FolderSize::Large);
+    assert_eq!(at, Some((1, 0)));
+    assert_eq!(b.pages[1].slots[0].id(), "folder-10");
+    assert_eq!(
+        deck_core::edit::resize_folder(&mut b, 1, 0, FolderSize::Large),
+        None
+    );
+    check_bounds(&b);
+}
+
+#[test]
+fn repairing_an_old_overfull_profile_preserves_original_bytes_once() {
+    use deck_core::edit::reflow_pages;
+    use deck_core::store::{load_board, save_board_with_backups};
+    use std::fs;
+    let dir = std::env::temp_dir().join(format!("deck-repair-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("board.json");
+    let mut b = full_pages(2);
+    b.pages[0].slots[0] = card(0, FolderSize::Large);
+    let initial = serde_json::to_vec(&b).unwrap();
+    fs::write(&path, &initial).unwrap();
+    let original_order = order(&b);
+    for _ in 0..2 {
+        let mut loaded = load_board(&path).unwrap();
+        reflow_pages(&mut loaded);
+        save_board_with_backups(&path, &loaded).unwrap();
+        assert_eq!(original_order, order(&loaded));
+        check_bounds(&loaded);
+        assert_eq!(fs::read(dir.join("board.json.1.bak")).unwrap(), initial);
+        assert!(!dir.join("board.json.2.bak").exists());
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

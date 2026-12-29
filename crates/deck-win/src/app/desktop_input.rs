@@ -4,9 +4,8 @@ use super::{App, DragState, PendingPress, PressKind};
 use crate::scene::{ContextCmd, ContextMenuState, DrawerMode, HitAction};
 use crate::window::{kill_timer, set_timer, MouseBtn, TIMER_EDGE_FLIP, TIMER_LONG_PRESS};
 use deck_core::edit::{
-    cycle_folder_size, extract_from_folder, get_app, get_folder, insert_into_folder,
-    merge_into_folder, move_from_dock, move_slot, move_to_dock, pin_app_to_dock, remove_item,
-    reorder_in_folder,
+    extract_from_folder, get_app, get_folder, insert_into_folder, merge_into_folder,
+    move_from_dock, move_slot, move_to_dock, pin_app_to_dock, remove_item, reorder_in_folder,
 };
 use deck_core::layout::{pack_page_slots, resolve_drag_intent, DragIntent};
 use deck_core::model::{ItemLocation, Slot};
@@ -412,9 +411,8 @@ impl App {
                     self.save();
                     self.dirty = true;
                 } else if self.edit_mode && on_resize {
-                    if cycle_folder_size(&mut self.board, page, slot) {
-                        self.save();
-                        self.dirty = true;
+                    if let Some(folder) = get_folder(&self.board, page, slot) {
+                        self.resize_folder_card(page, slot, folder.size.next());
                     }
                 } else if self.edit_mode {
                     if let Some(f) = get_folder(&self.board, page, slot) {
@@ -531,13 +529,17 @@ impl App {
         let mut dock_changed = false;
 
         match intent {
-            DragIntent::MergeIntoSlot { page, slot } => {
-                if merge_into_folder(&mut self.board, drag.from, page, slot, "Folder").is_some() {
-                    changed = true;
-                }
-            }
-            DragIntent::InsertIntoFolder { page, slot } => {
-                if insert_into_folder(&mut self.board, drag.from, page, slot).is_some() {
+            DragIntent::MergeIntoSlot { page, slot }
+            | DragIntent::InsertIntoFolder { page, slot } => {
+                let destination = if matches!(intent, DragIntent::MergeIntoSlot { .. }) {
+                    merge_into_folder(&mut self.board, drag.from, page, slot, "Folder")
+                } else {
+                    insert_into_folder(&mut self.board, drag.from, page, slot)
+                };
+                if let Some((target_page, _)) = destination {
+                    self.current_page = target_page;
+                    self.open_folder = None;
+                    dock_changed = matches!(drag.from, ItemLocation::Dock { .. });
                     changed = true;
                 }
             }

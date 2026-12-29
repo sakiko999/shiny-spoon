@@ -101,6 +101,39 @@ pub fn reflow_pages(board: &mut Board) {
     }
 }
 
+// Reflow preserves flattened slot order, including duplicate imported IDs.
+fn ordinal(board: &Board, page: usize, slot: usize) -> Option<usize> {
+    board.pages.get(page)?.slots.get(slot)?;
+    Some(
+        board.pages[..page]
+            .iter()
+            .map(|p| p.slots.len())
+            .sum::<usize>()
+            + slot,
+    )
+}
+
+fn position(board: &Board, mut ordinal: usize) -> Option<(usize, usize)> {
+    for (page, p) in board.pages.iter().enumerate() {
+        if ordinal < p.slots.len() {
+            return Some((page, ordinal));
+        }
+        ordinal -= p.slots.len();
+    }
+    None
+}
+
+/// Return the page containing the first item visible before the grid change.
+pub fn change_grid(board: &mut Board, page: usize, cols: usize, rows: usize) -> usize {
+    let focus = ordinal(board, page, 0);
+    board.settings.cols = cols.clamp(4, 12);
+    board.settings.rows = rows.clamp(3, 8);
+    reflow_pages(board);
+    focus
+        .and_then(|i| position(board, i))
+        .map_or_else(|| page.min(board.pages.len().saturating_sub(1)), |(p, _)| p)
+}
+
 /// Take an `AppItem` out of `loc`.
 /// Removing from a folder automatically dissolves the folder when 1 item remains (or deletes it at 0).
 fn take_app_item(board: &mut Board, loc: ItemLocation) -> Option<AppItem> {
@@ -283,19 +316,26 @@ pub fn extract_from_folder(
 }
 
 pub fn set_folder_size(board: &mut Board, page: usize, slot: usize, size: FolderSize) -> bool {
-    let Some(Slot::Folder(f)) = board
-        .pages
-        .get_mut(page)
-        .and_then(|p| p.slots.get_mut(slot))
-    else {
-        return false;
+    resize_folder(board, page, slot, size).is_some()
+}
+
+/// Resize a card and return its actual location, including a possible page break.
+pub fn resize_folder(
+    board: &mut Board,
+    page: usize,
+    slot: usize,
+    size: FolderSize,
+) -> Option<(usize, usize)> {
+    let focus = ordinal(board, page, slot)?;
+    let Slot::Folder(f) = &mut board.pages[page].slots[slot] else {
+        return None;
     };
     if f.size == size {
-        return false;
+        return None;
     }
     f.size = size;
     reflow_from(board, page);
-    true
+    position(board, focus)
 }
 
 pub fn cycle_folder_size(board: &mut Board, page: usize, slot: usize) -> bool {

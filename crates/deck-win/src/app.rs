@@ -32,8 +32,9 @@ use crate::window::{
     TIMER_ZORDER_GUARD, WM_APPBAR,
 };
 use deck_core::edit::{
-    add_app, add_empty_page, create_empty_folder, get_app, get_folder, pin_app_to_dock,
-    populate_initial_board, regroup_board_into_folders, remove_item, rename_item, set_folder_size,
+    add_app, add_empty_page, change_grid, create_empty_folder, get_app, get_folder,
+    pin_app_to_dock, populate_initial_board, reflow_pages, regroup_board_into_folders, remove_item,
+    rename_item, resize_folder,
 };
 use deck_core::model::{
     make_id, AppItem, BackgroundKind, Board, BuiltinPreset, CustomBackground, CustomBgType,
@@ -212,11 +213,14 @@ impl App {
         let desktop = create_desktop_window(&monitor)?;
 
         let catalog = discover_installed_apps();
-        let board = existing.unwrap_or_else(|| {
+        let mut board = existing.unwrap_or_else(|| {
             let mut fresh = Board::default();
             populate_initial_board(&mut fresh, catalog.clone());
             fresh
         });
+        // Older builds could leave cards outside the configured grid. The
+        // profile save retains the original bytes before committing a repair.
+        reflow_pages(&mut board);
         save_board_with_backups(&path, &board).map_err(layout_error)?;
 
         let text_scale = text_scale_factor();
@@ -1291,8 +1295,9 @@ impl App {
                 self.dirty = true;
             }
             HitAction::SetGrid(c, r) => {
-                self.board.settings.cols = c;
-                self.board.settings.rows = r;
+                self.commit_active_title_edit();
+                self.open_folder = None;
+                self.current_page = change_grid(&mut self.board, self.current_page, c, r);
                 self.save();
                 self.dirty = true;
             }
@@ -1500,9 +1505,7 @@ impl App {
             }
             ContextCmd::SetFolderSize(sz) => {
                 if let Some(ItemLocation::PageSlot { page, slot }) = target {
-                    if set_folder_size(&mut self.board, page, slot, sz) {
-                        self.save();
-                    }
+                    self.resize_folder_card(page, slot, sz);
                 }
             }
             ContextCmd::NewFolderCard => {
@@ -1557,6 +1560,17 @@ impl App {
             }
         }
         self.dirty = true;
+    }
+
+    fn resize_folder_card(&mut self, page: usize, slot: usize, size: FolderSize) {
+        if let Some((new_page, new_slot)) = resize_folder(&mut self.board, page, slot, size) {
+            self.current_page = new_page;
+            if self.open_folder == Some((page, slot)) {
+                self.open_folder = Some((new_page, new_slot));
+            }
+            self.save();
+            self.dirty = true;
+        }
     }
 
     fn open_item_context_menu(&mut self, loc: ItemLocation, at_dip: (f32, f32)) {
