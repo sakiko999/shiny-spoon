@@ -37,7 +37,35 @@ fn list_key(vk: u16) -> Option<SearchMove> {
     })
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum DrawerKey {
+    Close,
+    Save,
+    Erase,
+    Page(isize),
+    Ignore,
+}
+
+fn drawer_key(mode: &DrawerMode, vk: u16) -> DrawerKey {
+    match (mode, vk) {
+        (_, 0x1b) => DrawerKey::Close,
+        (DrawerMode::EditItem { .. }, 0x0d) => DrawerKey::Save,
+        (DrawerMode::EditItem { .. }, 0x08) => DrawerKey::Erase,
+        (DrawerMode::AddApp { .. }, 0x21 | 0x25) => DrawerKey::Page(-1),
+        (DrawerMode::AddApp { .. }, 0x22 | 0x27) => DrawerKey::Page(1),
+        (DrawerMode::AddApp { .. }, 0x24) => DrawerKey::Page(isize::MIN),
+        (DrawerMode::AddApp { .. }, 0x23) => DrawerKey::Page(isize::MAX),
+        _ => DrawerKey::Ignore,
+    }
+}
+
 impl App {
+    fn taskbar_list_open(&self) -> bool {
+        self.taskbar_ui
+            .as_ref()
+            .is_some_and(|u| u.menu_open() || u.overflow_open())
+    }
+
     pub(super) fn handle_event(&mut self, ev: WinEvent) {
         match ev {
             WinEvent::Hotkey | WinEvent::ToggleRequest | WinEvent::TrayLeftClick => {
@@ -143,6 +171,12 @@ impl App {
         if self.pending_press.is_some() {
             self.cancel_drag();
         }
+        if self.taskbar_list_open() {
+            if vk == 0x1B {
+                self.close_taskbar_popovers();
+            }
+            return;
+        }
         if let Some(menu) = &mut self.context_menu {
             match vk {
                 0x1B => self.dismiss_context(),
@@ -160,21 +194,22 @@ impl App {
             }
             return;
         }
-        if matches!(self.drawer, Some(DrawerMode::AddApp { .. })) {
-            match vk {
-                0x1B => self.execute_action(HitAction::CloseDrawer),
-                0x21 | 0x25 => self.step_catalog(-1),
-                0x22 | 0x27 => self.step_catalog(1),
-                0x24 => self.step_catalog(isize::MIN),
-                0x23 => self.step_catalog(isize::MAX),
-                _ => {}
+        if let Some(mode) = &mut self.drawer {
+            match drawer_key(mode, vk) {
+                DrawerKey::Close => self.execute_action(HitAction::CloseDrawer),
+                DrawerKey::Save => self.execute_action(HitAction::SaveItemEdit),
+                DrawerKey::Erase => {
+                    if let DrawerMode::EditItem { name, .. } = mode {
+                        self.dirty |= name.pop().is_some();
+                    }
+                }
+                DrawerKey::Page(delta) => self.step_catalog(delta),
+                DrawerKey::Ignore => {}
             }
             return;
         }
         if self.open_folder.is_some() && matches!(vk, 0x21 | 0x22 | 0x25 | 0x27) {
-            if self.drawer.is_none() && self.context_menu.is_none() {
-                self.step_folder(if matches!(vk, 0x21 | 0x25) { -1 } else { 1 });
-            }
+            self.step_folder(if matches!(vk, 0x21 | 0x25) { -1 } else { 1 });
             return;
         }
         if self.search_active() {
@@ -186,23 +221,13 @@ impl App {
         match vk {
             // VK_ESCAPE
             0x1B => {
-                if self
-                    .taskbar_ui
-                    .as_ref()
-                    .is_some_and(|u| u.menu_open() || u.overflow_open())
-                {
-                    self.close_taskbar_popovers();
-                    return;
-                } else if self.folder_editing_title || self.editing_folder_card.is_some() {
+                if self.folder_editing_title || self.editing_folder_card.is_some() {
                     self.folder_editing_title = false;
                     self.editing_folder_card = None;
                 } else if !self.search_query.is_empty() {
                     self.search_query.clear();
                     self.search_focused = false;
                     self.update_search();
-                } else if self.drawer.is_some() {
-                    self.drawer = None;
-                    self.taskbar_dirty = true;
                 } else if self.open_folder.is_some() {
                     self.open_folder = None;
                 } else if self.edit_mode {
@@ -228,8 +253,6 @@ impl App {
                 if self.folder_editing_title || self.editing_folder_card.is_some() {
                     self.commit_active_title_edit();
                     self.dirty = true;
-                } else if matches!(self.drawer, Some(DrawerMode::EditItem { .. })) {
-                    self.execute_action(HitAction::SaveItemEdit);
                 } else if self.search_active() {
                     self.cancel_search_press();
                     if let Some(res) = self.search_results.get(self.search_selected).cloned() {
@@ -241,9 +264,6 @@ impl App {
             0x08 => {
                 if self.folder_editing_title || self.editing_folder_card.is_some() {
                     self.folder_title_draft.pop();
-                    self.dirty = true;
-                } else if let Some(DrawerMode::EditItem { ref mut name, .. }) = self.drawer {
-                    name.pop();
                     self.dirty = true;
                 } else if !self.search_query.is_empty() {
                     self.search_query.pop();
@@ -266,17 +286,11 @@ impl App {
 
     fn on_char(&mut self, ch: char) {
         if ch.is_control()
+            || self.taskbar_list_open()
             || self.context_menu.is_some()
             || self.dragging.is_some()
             || self.dim_drag_origin.is_some()
         {
-            return;
-        }
-        if self.folder_editing_title || self.editing_folder_card.is_some() {
-            if self.folder_title_draft.chars().count() < 28 {
-                self.folder_title_draft.push(ch);
-                self.dirty = true;
-            }
             return;
         }
         if let Some(DrawerMode::EditItem { ref mut name, .. }) = self.drawer {
@@ -287,6 +301,13 @@ impl App {
             return;
         }
         if self.drawer.is_some() {
+            return;
+        }
+        if self.folder_editing_title || self.editing_folder_card.is_some() {
+            if self.folder_title_draft.chars().count() < 28 {
+                self.folder_title_draft.push(ch);
+                self.dirty = true;
+            }
             return;
         }
         if self.pending_press.is_some() {
@@ -302,6 +323,12 @@ impl App {
     fn on_drop_files(&mut self, paths: Vec<PathBuf>) {
         self.dismiss_context();
         self.cancel_drag();
+        if matches!(
+            self.drawer,
+            Some(DrawerMode::Settings | DrawerMode::EditItem { .. })
+        ) {
+            return;
+        }
         if matches!(self.drawer, Some(DrawerMode::BackgroundStudio)) {
             if let Some((path, kind)) = first_background(&paths) {
                 self.import_custom_bg(path, kind);
@@ -404,7 +431,6 @@ impl App {
     fn is_typing(&self) -> bool {
         self.folder_editing_title
             || self.editing_folder_card.is_some()
-            || matches!(self.drawer, Some(DrawerMode::EditItem { .. }))
             || !self.search_query.is_empty()
     }
 }
@@ -445,5 +471,46 @@ mod tests {
         for vk in [0x08, 0x0d, 0x1b, 0x20, 0x41, 0x71] {
             assert_eq!(list_key(vk), None);
         }
+    }
+
+    #[test]
+    fn drawers_own_navigation_escape_and_editing_keys() {
+        let edit = DrawerMode::EditItem {
+            loc: deck_core::ItemLocation::Dock { index: 0 },
+            name: "名称".into(),
+            target_summary: String::new(),
+            icon_path: None,
+        };
+        let catalog = DrawerMode::AddApp { page: 1 };
+        for mode in [
+            &DrawerMode::Settings,
+            &DrawerMode::BackgroundStudio,
+            &catalog,
+            &edit,
+        ] {
+            assert_eq!(drawer_key(mode, 0x1b), DrawerKey::Close);
+            assert_eq!(drawer_key(mode, 0x71), DrawerKey::Ignore);
+            if mode != &edit {
+                assert_eq!(drawer_key(mode, 0x08), DrawerKey::Ignore);
+                assert_eq!(drawer_key(mode, 0x0d), DrawerKey::Ignore);
+            }
+            for (key, delta) in [
+                (0x21, -1),
+                (0x22, 1),
+                (0x23, isize::MAX),
+                (0x24, isize::MIN),
+                (0x25, -1),
+                (0x27, 1),
+            ] {
+                let expected = if mode == &catalog {
+                    DrawerKey::Page(delta)
+                } else {
+                    DrawerKey::Ignore
+                };
+                assert_eq!(drawer_key(mode, key), expected);
+            }
+        }
+        assert_eq!(drawer_key(&edit, 0x08), DrawerKey::Erase);
+        assert_eq!(drawer_key(&edit, 0x0d), DrawerKey::Save);
     }
 }

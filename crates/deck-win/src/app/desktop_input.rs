@@ -12,6 +12,19 @@ use deck_core::model::{ItemLocation, Slot};
 use smooth_shapes::rect;
 use std::time::Instant;
 
+/// A press outside an open drawer may switch tools or dismiss the drawer.
+/// Never pass it on to the search results, cards or page controls underneath.
+fn outside_drawer(action: Option<HitAction>) -> HitAction {
+    match action {
+        Some(
+            button @ (HitAction::OpenAddDrawer
+            | HitAction::OpenBgDrawer
+            | HitAction::OpenSettingsDrawer),
+        ) => button,
+        _ => HitAction::CloseDrawer,
+    }
+}
+
 enum HitTarget {
     Item {
         loc: ItemLocation,
@@ -124,6 +137,10 @@ impl App {
                     self.dirty = true;
                 }
             }
+            return;
+        }
+
+        if self.drawer.is_some() {
             return;
         }
 
@@ -316,8 +333,12 @@ impl App {
             }
         }
 
-        // Topmost UI hit zones (chrome, dots, folder modal title, drawer controls, menu)
-        if let Some(action) = self.hit_ui_action((dx, dy)) {
+        let action = self.hit_ui_action((dx, dy));
+        if self.drawer.is_some() && !self.scene.layout.drawer_rect.contains(dx, dy) {
+            self.execute_action(outside_drawer(action));
+            return;
+        }
+        if let Some(action) = action {
             self.scene.spawn_bloom(
                 rect(dx - 28.0, dy - 28.0, 56.0, 56.0),
                 28.0,
@@ -330,7 +351,7 @@ impl App {
         }
 
         // Inside drawer background swallows clicks
-        if self.drawer.is_some() && self.scene.layout.drawer_rect.contains(dx, dy) {
+        if self.drawer.is_some() {
             return;
         }
 
@@ -348,11 +369,6 @@ impl App {
 
         // Search results grid hit
         if !self.search_query.trim().is_empty() {
-            if self.drawer.take().is_some() {
-                self.taskbar_dirty = true;
-                self.dirty = true;
-                return;
-            }
             if let Some(idx) = self.scene.layout.search_hit(
                 self.search_results.len(),
                 self.search_selected,
@@ -388,14 +404,6 @@ impl App {
                     start_dip: (dx, dy),
                 });
             }
-            return;
-        }
-
-        // Clicking empty desktop space dismisses an open drawer (never hides the Desktop!).
-        if self.drawer.is_some() {
-            self.drawer = None;
-            self.dirty = true;
-            self.taskbar_dirty = true;
         }
     }
 
@@ -1027,5 +1035,27 @@ mod tests {
         assert_ne!(pressed, header(true, false).press(&board, true));
         board.pages[0].slots.clear();
         assert_eq!(header(true, false).press(&board, true), None);
+    }
+
+    #[test]
+    fn outside_press_switches_drawers_or_dismisses_without_touching_underlying_controls() {
+        for button in [
+            HitAction::OpenAddDrawer,
+            HitAction::OpenSettingsDrawer,
+            HitAction::OpenBgDrawer,
+        ] {
+            assert_eq!(outside_drawer(Some(button.clone())), button);
+        }
+        for under in [
+            HitAction::SelectPage(3),
+            HitAction::ClearSearch,
+            HitAction::StepFolder(1),
+            HitAction::ToggleEdit,
+            HitAction::SaveItemEdit,
+            HitAction::DeleteEditingItem,
+        ] {
+            assert_eq!(outside_drawer(Some(under)), HitAction::CloseDrawer);
+        }
+        assert_eq!(outside_drawer(None), HitAction::CloseDrawer);
     }
 }

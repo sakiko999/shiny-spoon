@@ -1393,6 +1393,23 @@
     "evidence": "crates/deck-core/tests/search_folder_fallback.rs"
   },
   {
+    "id": "INPUT-002",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app/input.rs",
+      "crates/deck-win/src/app/desktop_input.rs"
+    ],
+    "depends": [
+      "QA-001"
+    ],
+    "accept": "设置、编辑、素材与添加面板打开后，键盘、输入、点击和外部拖入不得误改面板后面的内容。Esc 只关闭最上层，保持入口切换、添加与素材导入。",
+    "evidence": "39 项 deck-win 单元测试在 Wine 下通过，Windows GNU 全目标 Clippy 通过。测试覆盖四种面板的方向、翻页、退格、回车与 Esc 以及外部点击只能关面板或切换入口。待 Win11 触控与实际拖放验收。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

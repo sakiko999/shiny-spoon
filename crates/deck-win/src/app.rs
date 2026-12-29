@@ -1227,6 +1227,12 @@ impl App {
 
     fn open_drawer(&mut self, mode: DrawerMode) {
         self.dismiss_context();
+        if self.pending_press.is_some() || self.dragging.is_some() || self.dim_drag_origin.is_some()
+        {
+            self.cancel_drag();
+        }
+        self.commit_active_title_edit();
+        self.scene.set_hover(None, self.motion());
         self.drawer = Some(mode);
         self.drawer_scroll = 0.0;
         self.dirty = true;
