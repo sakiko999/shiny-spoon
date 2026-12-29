@@ -263,13 +263,14 @@
     "id": "QA-003",
     "milestone": "0.4",
     "priority": 1,
-    "status": "ready",
+    "status": "done",
     "risk": "L1",
     "scope": [
       "crates/deck-core/tests/search_corpus.rs"
     ],
     "depends": [],
-    "accept": "新增中英文搜索排序和去重回归测试，覆盖完全匹配、前缀、重复项与空查询"
+    "accept": "新增中英文搜索排序和去重回归测试，覆盖完全匹配、前缀、重复项与空查询",
+    "evidence": "crates/deck-core/tests/search_corpus.rs"
   },
   {
     "id": "QA-004",
