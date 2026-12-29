@@ -44,3 +44,13 @@ python tests/windows/trial.py --disposable-vm target/release/smoothdeck.exe
 Windows 运行 `python scripts/check_cli.py target/release/smoothdeck.exe` 可单独核验。测试使用临时目录和虚构数据，逐次比对诊断前后的文件字节和最后修改时间，再用 --recover-layout 验证备份序号、损坏归档及未来版本保护。找不到布局和历史、主文件仍有效或版本过新时，整个目录树应保持不变。恢复成功时仅允许写入主布局和必需的损坏归档。全程不启动桌面，不执行 --restore，不向正在运行的实例发送窗口消息。
 
 同一命令还会暂时持有一个独立测试配置的实例锁，使用绝对路径、相对路径、含父目录的路径及正斜线形式分别运行诊断和布局恢复。诊断应报告占用，恢复应拒绝并保留所有文件。另一个配置应可独立恢复，释放锁后第一个配置也可恢复。测试不会持有默认实例锁或 Explorer 接管锁。
+
+## 准备离线验收包
+
+在仓库根目录完成统一验证后，用同一次构建的 EXE 生成新 ZIP。Windows 原生构建传入 `target/release/smoothdeck.exe`，Linux 交叉编译示例如下。
+
+```bash
+python3 scripts/prepare_review.py target/x86_64-pc-windows-gnu/release/smoothdeck.exe target/SmoothDeck-review.zip
+```
+
+命令先只读校验程序资源，再将该快照与指定的测试脚本、手册、任务清单和文件摘要打包。已有目标文件会被拒绝。脚本不会启动候选程序、采集桌面信息或上传文件。另行传递命令输出的 ZIP 摘要。解压后从包内 README 开始，内容见[验收包使用说明](VM_REVIEW.md)。包内清单仅供查看，验收结论回到开发仓库审核。

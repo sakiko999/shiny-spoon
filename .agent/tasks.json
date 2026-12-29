@@ -1889,6 +1889,26 @@
     "evidence": "README 补充开发版本边界、试用目录、搜索失焦、任务栏与视频恢复说明。Windows 11 手册增补窗口变化和焦点切换的区分步骤。本地链接及 PowerShell 示例语法检查通过。"
   },
   {
+    "id": "EVIDENCE-005",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "scripts/prepare_review.py",
+      "scripts/test_prepare_review.py",
+      "docs/VM_REVIEW.md",
+      "docs/ENGINEERING.md"
+    ],
+    "depends": [
+      "QA-007",
+      "QA-019",
+      "EVIDENCE-003"
+    ],
+    "accept": "离线生成可拷入隔离虚拟机的验收 ZIP。校验嵌入资源，收录指定 EXE、必需脚本、验收步骤、队列快照与文件摘要，拒绝覆盖，排除日志、用户配置、缓存和无关文件。禁止启动 EXE 或提交到外部。",
+    "evidence": "固定文件清单与 SHA256SUMS，校验候选副本，拒绝已有输出。两次构建一致、源文件变化与失败保留测试通过。解压后 Linux、Windows Python (Wine) 及 PowerShell 摘要和 CLI 复核通过，缺少 5 组实测证据时准确拒绝。待 Windows 11 实际采集。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,
