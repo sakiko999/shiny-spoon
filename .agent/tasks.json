@@ -286,6 +286,22 @@
     "evidence": "crates/deck-core/tests/taskbar_pipeline.rs"
   },
   {
+    "id": "SEARCH-001",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/search.rs",
+      "crates/deck-core/tests/search_corpus.rs"
+    ],
+    "depends": [
+      "QA-003"
+    ],
+    "accept": "按目标保留最强匹配；长模糊词不能超过精确匹配，中文长度按字符计分。",
+    "evidence": "search_corpus 中先复现别名遮挡与中英文同等长度分数不一致，修复后 6 项通过。"
+  },
+  {
     "id": "PERF-001",
     "milestone": "0.4",
     "priority": 1,

@@ -11,26 +11,30 @@ pub struct SearchResult {
 
 /// Fuzzy score (higher is better; `None` means no match).
 pub fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
-    let q = query.trim().to_lowercase();
+    score_lowercase(&query.trim().to_lowercase(), &candidate.to_lowercase())
+}
+
+fn score_lowercase(q: &str, c: &str) -> Option<i32> {
     if q.is_empty() {
         return Some(0);
     }
-    let c = candidate.to_lowercase();
     if c == q {
         return Some(1000);
     }
-    if c.starts_with(&q) {
-        return Some(850 - (c.len() as i32 - q.len() as i32).min(200));
+    // Count characters, not encoded bytes. Leave enough space between bands
+    // for the dock/page/folder preference to break close matches.
+    if let Some(suffix) = c.strip_prefix(q) {
+        return Some(850 - suffix.chars().take(100).count() as i32);
     }
-    // Word boundary match
     let word_hit = c
         .split(|ch: char| !ch.is_alphanumeric())
-        .any(|w| !w.is_empty() && w.starts_with(&q));
+        .any(|word| word.starts_with(q));
     if word_hit {
-        return Some(720 - c.len().min(200) as i32);
+        return Some(720 - c.chars().take(150).count() as i32);
     }
-    if let Some(pos) = c.find(&q) {
-        return Some(550 - (pos * 3) as i32 - (c.len().min(120) as i32));
+    if let Some(pos) = c.find(q) {
+        let start = c[..pos].chars().take(40).count() as i32;
+        return Some(550 - start * 3 - c.chars().take(120).count() as i32);
     }
 
     // Subsequence fuzzy match
@@ -42,7 +46,7 @@ pub fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
             qi.next();
             if let Some(prev) = last_match {
                 if ci == prev + 1 {
-                    score += 18;
+                    score = score.saturating_add(18);
                 } else {
                     score -= ((ci - prev) as i32).min(12);
                 }
@@ -53,7 +57,7 @@ pub fn fuzzy_score(query: &str, candidate: &str) -> Option<i32> {
         }
     }
     if qi.peek().is_none() {
-        Some(score.max(10))
+        Some(score.clamp(10, 290))
     } else {
         None
     }
@@ -66,84 +70,88 @@ pub fn search_apps(
     query: &str,
     limit: usize,
 ) -> Vec<SearchResult> {
-    let q = query.trim();
-    if q.is_empty() {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() || limit == 0 {
         return Vec::new();
     }
-    let mut results = Vec::new();
+
+    // Rank aliases before deduplicating. A dock nickname or folder-only match
+    // must not hide an exact match in another source. Clone only final hits.
+    struct Candidate<'a> {
+        item: &'a AppItem,
+        name: String,
+        location: Option<ItemLocation>,
+        folder: Option<&'a str>,
+        score: i32,
+    }
+
+    let mut candidates = Vec::new();
+    let mut consider = |item, location, folder, fallback| {
+        let item: &AppItem = item;
+        let name = item.name.to_lowercase();
+        if let Some(score) = score_lowercase(&q, &name).or(fallback) {
+            let preference = match location {
+                Some(ItemLocation::Dock { .. }) => 15,
+                Some(ItemLocation::PageSlot { .. }) => 10,
+                Some(ItemLocation::FolderItem { .. }) => 5,
+                None => 0,
+            };
+            candidates.push(Candidate {
+                item,
+                name,
+                location,
+                folder,
+                score: score + preference,
+            });
+        }
+    };
+
+    for (index, item) in board.dock.iter().enumerate() {
+        consider(item, Some(ItemLocation::Dock { index }), Some("Dock"), None);
+    }
+    for (page, contents) in board.pages.iter().enumerate() {
+        for (slot, entry) in contents.slots.iter().enumerate() {
+            match entry {
+                Slot::App(item) => consider(
+                    item,
+                    Some(ItemLocation::PageSlot { page, slot }),
+                    None,
+                    None,
+                ),
+                Slot::Folder(folder) => {
+                    let fallback = score_lowercase(&q, &folder.name.to_lowercase())
+                        .map(|score| (score / 5).min(60));
+                    for (item, app) in folder.items.iter().enumerate() {
+                        consider(
+                            app,
+                            Some(ItemLocation::FolderItem {
+                                page,
+                                folder: slot,
+                                item,
+                            }),
+                            Some(folder.name.as_str()),
+                            fallback,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    for item in catalog {
+        consider(item, None, Some("Installed"), None);
+    }
+
+    candidates.sort_by(|a, b| b.score.cmp(&a.score).then_with(|| a.name.cmp(&b.name)));
     let mut seen = HashSet::new();
-
-    for (i, a) in board.dock.iter().enumerate() {
-        if let Some(score) = fuzzy_score(q, &a.name) {
-            if seen.insert(a.dedup_key()) {
-                results.push(SearchResult {
-                    item: a.clone(),
-                    location: Some(ItemLocation::Dock { index: i }),
-                    folder_name: Some("Dock".into()),
-                    score: score + 15,
-                });
-            }
-        }
-    }
-
-    for (pi, page) in board.pages.iter().enumerate() {
-        for (si, slot) in page.slots.iter().enumerate() {
-            match slot {
-                Slot::App(a) => {
-                    if let Some(score) = fuzzy_score(q, &a.name) {
-                        if seen.insert(a.dedup_key()) {
-                            results.push(SearchResult {
-                                item: a.clone(),
-                                location: Some(ItemLocation::PageSlot { page: pi, slot: si }),
-                                folder_name: None,
-                                score: score + 10,
-                            });
-                        }
-                    }
-                }
-                Slot::Folder(f) => {
-                    let folder_boost = fuzzy_score(q, &f.name).map_or(0, |s| (s / 5).min(60));
-                    for (ii, a) in f.items.iter().enumerate() {
-                        let base = fuzzy_score(q, &a.name)
-                            .or_else(|| (folder_boost > 0).then_some(folder_boost));
-                        if let Some(score) = base {
-                            if seen.insert(a.dedup_key()) {
-                                results.push(SearchResult {
-                                    item: a.clone(),
-                                    location: Some(ItemLocation::FolderItem {
-                                        page: pi,
-                                        folder: si,
-                                        item: ii,
-                                    }),
-                                    folder_name: Some(f.name.clone()),
-                                    score: score + 5,
-                                });
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    for a in catalog {
-        if let Some(score) = fuzzy_score(q, &a.name) {
-            if seen.insert(a.dedup_key()) {
-                results.push(SearchResult {
-                    item: a.clone(),
-                    location: None,
-                    folder_name: Some("Installed".into()),
-                    score,
-                });
-            }
-        }
-    }
-
-    results.sort_by(|a, b| {
-        b.score
-            .cmp(&a.score)
-            .then_with(|| a.item.name.to_lowercase().cmp(&b.item.name.to_lowercase()))
-    });
-    results.truncate(limit);
-    results
+    candidates
+        .into_iter()
+        .filter(|hit| seen.insert(hit.item.dedup_key()))
+        .take(limit)
+        .map(|hit| SearchResult {
+            item: hit.item.clone(),
+            location: hit.location,
+            folder_name: hit.folder.map(str::to_owned),
+            score: hit.score,
+        })
+        .collect()
 }

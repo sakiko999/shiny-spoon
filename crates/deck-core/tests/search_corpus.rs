@@ -119,3 +119,36 @@ fn empty_query_and_zero_limit_return_no_results() {
     }
     assert!(search_apps(&board, &catalog, "终端", 0).is_empty());
 }
+
+#[test]
+fn best_alias_wins_before_results_are_limited() {
+    let mut board = Board::default();
+    let dock = app("pin", "Visual Studio Code");
+    let mut alias = dock.clone();
+    alias.id = "installed".into();
+    alias.name = "Code".into();
+    board.dock.push(dock);
+
+    let catalog = [app("similar", "Code Editor"), alias];
+    let results = search_apps(&board, &catalog, "Code", 1);
+    assert_eq!(ids(&results), ["installed"]);
+    assert_eq!(
+        ids(&search_apps(&board, &catalog, "Code", 10)),
+        ["installed", "similar"]
+    );
+}
+
+#[test]
+fn scoring_does_not_penalize_utf8_width_or_promote_long_subsequences_over_exact() {
+    use deck_core::search::fuzzy_score;
+    assert_eq!(fuzzy_score("记", "记事本"), fuzzy_score("n", "new"));
+    assert_eq!(fuzzy_score("记", "日记本"), fuzzy_score("e", "new"));
+
+    let long = "a".repeat(60);
+    let mut board = Board::default();
+    board
+        .dock
+        .push(app("fuzzy", &format!("aa-b{}", &long[2..])));
+    let catalog = [app("exact", &long)];
+    assert_eq!(ids(&search_apps(&board, &catalog, &long, 1)), ["exact"]);
+}
