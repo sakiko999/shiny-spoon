@@ -992,6 +992,25 @@
     "evidence": "绘制层按重复 ID 与位置分离副本，模态层独立，不修改 board.json 的 ID。测试覆盖同一 ID 的 13 个显示位置、添加副本、保留唯一项引用和保留字符。Wine 下 28 项 deck-win 与 Windows GNU 全目标 Clippy 通过，待实机动画验证。"
   },
   {
+    "id": "LAYOUT-011",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/edit.rs",
+      "crates/deck-core/tests/append_order.rs",
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app/input.rs",
+      "tests/windows/README.md"
+    ],
+    "depends": [
+      "QA-001"
+    ],
+    "accept": "一批拖入的多个应用溢出当前页时仍按传入顺序连续排列，保留所有重名别名与后页内容。单项及批量添加跟随首个新项目的实际页，空输入不改布局。",
+    "evidence": "复现满页追加 12–16 后次序倒置，改为整批追加后一次重排。三项测试涵盖 257 项、重复 ID、后页邻居、多网格、首个新增页和空批次。Windows GNU Clippy 通过，待 Explorer 拖入实测。"
+  },
+  {
     "id": "PERF-001",
     "milestone": "0.4",
     "priority": 1,

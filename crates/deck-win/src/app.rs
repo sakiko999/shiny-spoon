@@ -33,7 +33,7 @@ use crate::window::{
 };
 use deck_core::assets::{change_background, BackgroundChange};
 use deck_core::edit::{
-    add_app, add_empty_page, change_grid, create_empty_folder, get_app, get_folder,
+    add_apps, add_empty_page, change_grid, create_empty_folder, get_app, get_folder,
     pin_app_to_dock, populate_initial_board, reflow_pages, regroup_board_into_folders, remove_item,
     rename_item, resize_folder,
 };
@@ -1264,6 +1264,23 @@ impl App {
         self.change_background(BackgroundChange::Import { source, kind });
     }
 
+    fn add_desktop_apps(&mut self, items: impl IntoIterator<Item = AppItem>) {
+        let mut batch = items.into_iter().peekable();
+        if batch.peek().is_none() {
+            return;
+        }
+        self.commit_active_title_edit();
+        if let Some((page, _)) = add_apps(&mut self.board, self.current_page, batch) {
+            self.current_page = page;
+            self.open_folder = None;
+            self.search_focused = false;
+            self.search_query.clear();
+            self.update_search();
+            self.save();
+            self.dirty = true;
+        }
+    }
+
     fn execute_action(&mut self, action: HitAction) {
         match action {
             HitAction::ToggleEdit => {
@@ -1345,9 +1362,7 @@ impl App {
             HitAction::ToggleParallax => self.change_background(BackgroundChange::ToggleParallax),
             HitAction::AddCatalogApp(idx) => {
                 if let Some(app) = self.catalog.get(idx).cloned() {
-                    add_app(&mut self.board, self.current_page, app);
-                    self.save();
-                    self.dirty = true;
+                    self.add_desktop_apps([app]);
                 }
             }
             HitAction::AddCustomFile => {
@@ -1360,9 +1375,7 @@ impl App {
                     ],
                 ) {
                     if let Some(item) = resolve_dropped_path(&path) {
-                        add_app(&mut self.board, self.current_page, item);
-                        self.save();
-                        self.dirty = true;
+                        self.add_desktop_apps([item]);
                     }
                 }
             }

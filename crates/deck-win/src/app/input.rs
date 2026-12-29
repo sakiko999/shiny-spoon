@@ -10,7 +10,7 @@ use crate::window::{
     TIMER_FRAME, TIMER_LONG_PRESS, TIMER_REHIDE_FOLLOWUP, TIMER_SHELL_CHECK, TIMER_TASKBAR_CLOCK,
     TIMER_TASKBAR_TOOLTIP, TIMER_ZORDER_GUARD,
 };
-use deck_core::edit::{add_app, rename_folder};
+use deck_core::edit::rename_folder;
 use deck_core::layout::SearchMove;
 use deck_core::model::CustomBgType;
 use std::path::{Path, PathBuf};
@@ -299,17 +299,7 @@ impl App {
             }
             return;
         }
-        let mut added = false;
-        for p in paths {
-            if let Some(item) = resolve_dropped_path(&p) {
-                add_app(&mut self.board, self.current_page, item);
-                added = true;
-            }
-        }
-        if added {
-            self.save();
-            self.dirty = true;
-        }
+        self.add_desktop_apps(paths.iter().filter_map(|p| resolve_dropped_path(p)));
     }
 
     fn on_timer(&mut self, id: usize) {

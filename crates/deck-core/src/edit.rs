@@ -595,8 +595,29 @@ pub fn rename_folder(board: &mut Board, page: usize, folder: usize, new_name: &s
 
 pub fn add_app(board: &mut Board, page: usize, item: AppItem) {
     ensure_page(board, page);
-    let idx = board.pages[page].slots.len();
-    push_slot_with_overflow(board, page, idx, Slot::App(item));
+    add_apps(board, page, [item]);
+}
+
+/// Append one drop in its original order, before the next page's existing
+/// contents. Reflowing after each file would prepend later files to earlier
+/// overflow. Return the first new location even when all IDs are identical.
+pub fn add_apps(
+    board: &mut Board,
+    page: usize,
+    items: impl IntoIterator<Item = AppItem>,
+) -> Option<(usize, usize)> {
+    if page > board.pages.len() {
+        return None;
+    }
+    let mut items = items.into_iter().peekable();
+    items.peek()?;
+    ensure_page(board, page);
+    let slots = &mut board.pages[page].slots;
+    let start = slots.len();
+    slots.extend(items.map(Slot::App));
+    let first = ordinal(board, page, start)?;
+    reflow_from(board, page);
+    position(board, first)
 }
 
 pub fn add_empty_page(board: &mut Board) -> usize {
