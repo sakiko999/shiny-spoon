@@ -197,7 +197,7 @@
       "QA-002",
       "SHELL-001"
     ],
-    "accept": "主进程及进程树终止后核对原始状态，重复恢复无副作用"
+    "accept": "主进程及进程树终止后核对原始状态，重复恢复无副作用。试用、正常退出、启动首分钟崩溃和稳定运行后崩溃分别记录 AppBar 状态、工作区四边、各原生任务栏与桌面图标可见性，清理前与基线比较，异常后无残留进程或重启循环"
   },
   {
     "id": "SHELL-003",
@@ -214,6 +214,22 @@
       "SHELL-001"
     ],
     "accept": "Explorer 重启、锁屏唤醒后托盘与桌面恢复"
+  },
+  {
+    "id": "SHELL-004",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "ready",
+    "risk": "L4",
+    "scope": [
+      "crates/deck-win/src/hotkey.rs",
+      "crates/deck-win/src/app.rs",
+      "tests/windows"
+    ],
+    "depends": [
+      "SHELL-002"
+    ],
+    "accept": "托盘不可用时可通过独立退出快捷键恢复原生桌面，注册冲突时保留系统按键并提示 --quit 与 --restore 的用法，退出后释放热键"
   },
   {
     "id": "DISPLAY-001",
@@ -254,6 +270,18 @@
     ],
     "depends": [],
     "accept": "新增中英文搜索排序和去重回归测试，覆盖完全匹配、前缀、重复项与空查询"
+  },
+  {
+    "id": "QA-004",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L1",
+    "scope": [
+      "crates/deck-core/tests/taskbar_pipeline.rs"
+    ],
+    "depends": [],
+    "accept": "新增无桌面测试，使用合成窗口串联 merge_taskbar_entries、compute_taskbar_layout 和 hit_test_taskbar。检查固定项去重、窗口关闭和窄屏溢出后可见按钮中心命中正确目标，空白处不误触应用"
   },
   {
     "id": "PERF-001",
@@ -386,6 +414,22 @@
     "accept": "批量导入快捷方式可去重并报告无效项"
   },
   {
+    "id": "UX-007",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/scene.rs",
+      "crates/deck-win/src/app.rs",
+      "tests/windows"
+    ],
+    "depends": [
+      "UX-003"
+    ],
+    "accept": "原型对比从三个 Bento 页面定位同一应用的操作次数。可选缩放总览支持键盘进入和取消，返回原页及原焦点，不改布局或默认接管 Win、Alt+Tab"
+  },
+  {
     "id": "DESIGN-001",
     "milestone": "0.5",
     "priority": 1,
@@ -438,7 +482,7 @@
       "UX-005",
       "UX-001"
     ],
-    "accept": "开发与游戏工作空间可预览切换，缺失应用和断屏时可回退"
+    "accept": "开发与游戏工作空间可预览切换，缺失应用和断屏时可回退。以相同的合成窗口和显示器配置验证离线布局计划与 Win11 实际窗口矩形，断屏后无窗口遗失"
   },
   {
     "id": "EXT-001",
