@@ -519,6 +519,22 @@
     "evidence": "分页和命中统一，增加鼠标、键盘翻页及模态事件隔离。Wine 下 14 项单测通过，含首页/末页按钮、删除末项和缩放后页码收敛。实机视觉待验。"
   },
   {
+    "id": "LAYOUT-007",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/edit.rs",
+      "crates/deck-core/tests/drop_safety.rs"
+    ],
+    "depends": [
+      "LAYOUT-001"
+    ],
+    "accept": "满栏尾部追加、重复目标和原位拖放不应删除源项、解散文件夹或清理空白页。保留明确插入时的末项回退。",
+    "evidence": "先复现 3 项失败，修复后 drop_safety、原有末项回退和 Linux 核心测试通过，Windows GNU 全目标 Clippy 通过。待上游验收。"
+  },
+  {
     "id": "QA-003",
     "milestone": "0.4",
     "priority": 1,

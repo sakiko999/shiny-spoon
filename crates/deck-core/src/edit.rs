@@ -188,15 +188,19 @@ pub fn move_slot(
     if from_idx >= p.slots.len() {
         return false;
     }
-    if from_page == to_page && from_idx == to_idx {
-        return false;
-    }
-    let slot = p.slots.remove(from_idx);
-    let adjusted = if from_page == to_page && from_idx < to_idx {
-        to_idx.saturating_sub(1)
+    // Positions denote gaps before removal. Both gaps alongside the
+    // source, including append on the final slot, are a no-op.
+    let adjusted = if from_page == to_page {
+        let gap = to_idx.min(p.slots.len());
+        let dest = gap - usize::from(from_idx < gap);
+        if dest == from_idx {
+            return false;
+        }
+        dest
     } else {
         to_idx
     };
+    let slot = p.slots.remove(from_idx);
     push_slot_with_overflow(board, to_page, adjusted, slot);
     prune_empty_pages(board);
     true
@@ -379,10 +383,22 @@ pub fn move_to_dock(board: &mut Board, from: ItemLocation, dock_index: usize) ->
         return true;
     }
 
+    // Validate before removing an item, which may dissolve its source
+    // folder. An append past a full dock would evict the same item.
+    let dest = dock_index.min(board.dock.len());
+    if dest >= MAX_DOCK_ITEMS {
+        return false;
+    }
+    let Some(source) = get_app(board, from) else {
+        return false;
+    };
+    let key = source.dedup_key();
+    if board.dock.iter().any(|pin| pin.dedup_key() == key) {
+        return false;
+    }
     let Some(app) = take_app_item(board, from) else {
         return false;
     };
-    let dest = dock_index.min(board.dock.len());
     board.dock.insert(dest, app);
     if board.dock.len() > MAX_DOCK_ITEMS {
         let evicted = board.dock.pop().expect("len > max");
