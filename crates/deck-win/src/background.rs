@@ -1,6 +1,7 @@
+mod video;
 use crate::apps::load_image_wic;
 use crate::shaders;
-use crate::win_util::{file_uri, transparency_enabled};
+use crate::win_util::transparency_enabled;
 use deck_core::assets::read_background_text;
 use deck_core::model::{BackgroundConfig, BackgroundKind, BgQuality, BuiltinPreset, CustomBgType};
 use deck_core::obj::{Mesh, Vertex3D};
@@ -14,11 +15,10 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
-use windows::core::{h, s, w, Interface, HSTRING, PCSTR};
-use windows::Foundation::{Size, Uri};
+use video::VideoSession;
+use windows::core::{h, s, w, Interface, PCSTR};
+use windows::Foundation::Size;
 use windows::Graphics::Effects::IGraphicsEffectSource;
-use windows::Media::Core::MediaSource;
-use windows::Media::Playback::{MediaPlayer, MediaPlayerSurface};
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::{
     ID3DBlob, D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST,
@@ -740,8 +740,7 @@ enum Backend {
         layer: Layer,
     },
     Video {
-        player: MediaPlayer,
-        _surface: MediaPlayerSurface,
+        session: VideoSession,
         visual: SpriteVisual,
     },
     Shader(ThreadedShader),
@@ -848,13 +847,32 @@ impl BackgroundEngine {
             let _ = self.install_preset(BuiltinPreset::AuroraSilk, quality);
         }
 
-        if let Some(Backend::Video { ref player, .. }) = self.backend {
-            if self.visible {
-                let _ = player.Play();
-            } else {
-                let _ = player.Pause();
+        // AutoPlay is disabled. Do not start the decoder when paused.
+        if self.visible {
+            if let Some(Backend::Video { session, .. }) = &self.backend {
+                session.set_visible(true);
             }
         }
+        self.recover_failed_video(quality);
+    }
+
+    /// Called from the UI thread after installation and on the existing
+    /// maintenance timer. An asynchronous error changes only the live scene.
+    pub fn recover_failed_video(&mut self, quality: BgQuality) -> bool {
+        if !matches!(&self.backend, Some(Backend::Video { session, .. }) if session.failed()) {
+            return false;
+        }
+        self.clear_backend();
+        let mut reason =
+            "Video playback failed. Check the file and codec or select another background."
+                .to_owned();
+        if let Err(error) = self.install_preset(BuiltinPreset::AuroraSilk, quality) {
+            reason.push_str(&format!(
+                "\nCould not start the fallback background ({error})."
+            ));
+        }
+        self.last_error = Some(reason);
+        true
     }
 
     pub fn set_dim(&self, dim: f32) {
@@ -874,13 +892,7 @@ impl BackgroundEngine {
         }
         self.visible = visible;
         match &self.backend {
-            Some(Backend::Video { ref player, .. }) => {
-                if visible {
-                    let _ = player.Play();
-                } else {
-                    let _ = player.Pause();
-                }
-            }
+            Some(Backend::Video { session, .. }) => session.set_visible(visible),
             Some(Backend::Shader(s)) => s.shared.set_visible(visible),
             _ => {}
         }
@@ -915,8 +927,7 @@ impl BackgroundEngine {
                     Backend::Image { layer } => {
                         let _ = kids.Remove(&layer.visual);
                     }
-                    Backend::Video { player, visual, .. } => {
-                        let _ = player.Pause();
+                    Backend::Video { visual, .. } => {
                         let _ = kids.Remove(&visual);
                     }
                     Backend::Shader(s) => {
@@ -1096,24 +1107,16 @@ impl BackgroundEngine {
         if !std::path::Path::new(path).is_file() {
             return Err(format!("Video file not found: {path}"));
         }
-        let uri = Uri::CreateUri(&HSTRING::from(file_uri(path))).map_err(|e| e.message())?;
-        let source = MediaSource::CreateFromUri(&uri).map_err(|e| e.message())?;
-        let player = MediaPlayer::new().map_err(|e| e.message())?;
-        // apply() starts a replacement only if the current policy permits it.
-        player.SetAutoPlay(false).map_err(|e| e.message())?;
-        player.SetIsLoopingEnabled(true).map_err(|e| e.message())?;
-        player.SetIsMuted(muted).map_err(|e| e.message())?;
-        player.SetSource(&source).map_err(|e| e.message())?;
-        player
-            .SetSurfaceSize(Size {
+        let (session, comp_surface) = VideoSession::open(
+            path,
+            muted,
+            Size {
                 Width: self.width_px as f32,
                 Height: self.height_px as f32,
-            })
-            .map_err(|e| e.message())?;
-        let surface = player
-            .GetSurface(&self.gfx.compositor)
-            .map_err(|e| e.message())?;
-        let comp_surface = surface.CompositionSurface().map_err(|e| e.message())?;
+            },
+            &self.gfx.compositor,
+        )
+        .map_err(|e| e.message())?;
         let brush = self
             .gfx
             .compositor
@@ -1135,11 +1138,7 @@ impl BackgroundEngine {
             })
             .map_err(|e| e.message())?;
         self.insert_bottom(&visual.cast().map_err(|e| e.message())?)?;
-        self.backend = Some(Backend::Video {
-            player,
-            _surface: surface,
-            visual,
-        });
+        self.backend = Some(Backend::Video { session, visual });
         Ok(())
     }
 

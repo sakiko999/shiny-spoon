@@ -383,6 +383,14 @@ impl App {
                 if !self.session_locked {
                     // Display notifications can precede a usable primary monitor.
                     self.reconcile_monitor();
+                    if self
+                        .scene
+                        .bg
+                        .recover_failed_video(self.board.settings.bg_quality)
+                    {
+                        self.scene.refresh_palette(self.dark);
+                        self.dirty = true;
+                    }
                     self.tray.retry_if_missing();
                     if self.shell_followups_left > 0 && !self.trial {
                         self.shell_followups_left -= 1;

@@ -1515,6 +1515,25 @@
     "evidence": "合成的五轮 200 条样本与 PowerShell 七项汇总逐一相等。五组 Python 用例及 Wine 中 20 项工程脚本测试通过，拒绝错误程序、残缺样本、异常数值及控制条件不一致。真实数据、硬件和基线结果待 PERF-001。"
   },
   {
+    "id": "ASSET-005",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/background.rs",
+      "crates/deck-win/src/background/video.rs",
+      "crates/deck-win/src/app/input.rs",
+      "tests/windows/README.md"
+    ],
+    "depends": [
+      "ASSET-003",
+      "PERF-002"
+    ],
+    "accept": "订阅 MediaFailed 并处理播放或暂停调用失败。每次加载有独立的错误信号，过期事件不能污染新背景。UI 线程回退到内置背景并在背景面板报告错误，保留配置与素材，退出时注销事件和释放播放器。",
+    "evidence": "WinRT 回调只标记当前播放器的独立状态，UI 线程复核后切换内置背景，保留配置与视频。Wine 43 项 Windows 单测通过，含真实 TypedEventHandler 调用、过期回调隔离及同步错误，Windows GNU Clippy 通过。仍需原生编解码、GPU、电池与切换释放实测。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,
