@@ -322,10 +322,9 @@ fn aumid_matches_stem(aumid_low: &str, win_stem: &str) -> bool {
         return false;
     }
     for &(prefix, stems) in SHELL_ALIASES {
-        let prefix_hit = aumid_low == prefix
-            || aumid_low.starts_with(&format!("{prefix}_"))
-            || aumid_low.starts_with(&format!("{prefix}!"))
-            || aumid_low.starts_with(&format!("{prefix}."));
+        let prefix_hit = aumid_low
+            .strip_prefix(prefix)
+            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with(['_', '!', '.']));
         if prefix_hit && stems.contains(&win_stem) {
             return true;
         }
@@ -341,45 +340,68 @@ fn aumid_matches_stem(aumid_low: &str, win_stem: &str) -> bool {
     !aumid_low.contains(['!', '_', '\\', '/', '.']) && aumid_low == win_stem
 }
 
-/// 3-tier deterministic matcher between a pinned `AppItem` and a running Win32 window.
-/// Never matches two UWP apps by `ApplicationFrameHost.exe` path/stem.
+// Normalize once per pin and window in a refresh. A weak match must never
+// take precedence over an exact identity later in the user's pin order.
+enum PinIdentity {
+    Shell(String),
+    Exe { path: String, stem: String },
+    Other,
+}
+
+impl From<&AppItem> for PinIdentity {
+    fn from(item: &AppItem) -> Self {
+        match &item.target {
+            AppTarget::Executable { path, .. } => Self::Exe {
+                path: normalize_path(path),
+                stem: normalize_exe_stem(path),
+            },
+            AppTarget::ShellApp { aumid } => Self::Shell(normalize_aumid(aumid)),
+            _ => Self::Other,
+        }
+    }
+}
+
+fn matched_pin(pins: &[PinIdentity], win: &RunningWindow) -> Option<usize> {
+    if let Some(aumid) = win
+        .aumid
+        .as_deref()
+        .map(normalize_aumid)
+        .filter(|id| !id.is_empty())
+    {
+        if let Some(index) = pins
+            .iter()
+            .position(|pin| matches!(pin, PinIdentity::Shell(id) if id == &aumid))
+        {
+            return Some(index);
+        }
+    }
+    // Shared UWP host paths cannot identify a particular application.
+    let stem = normalize_exe_stem(&win.exe_path);
+    if stem == "applicationframehost" || stem.is_empty() {
+        return None;
+    }
+    let actual = normalize_path(&win.exe_path);
+    if let Some(index) = pins
+        .iter()
+        .position(|pin| matches!(pin, PinIdentity::Exe { path, .. } if path == &actual))
+    {
+        return Some(index);
+    }
+
+    // Support renamed installations and shell aliases only if unambiguous.
+    let mut possible = pins.iter().enumerate().filter(|(_, pin)| match pin {
+        PinIdentity::Exe { stem: pin_stem, .. } => pin_stem == &stem,
+        PinIdentity::Shell(id) => aumid_matches_stem(id, &stem),
+        PinIdentity::Other => false,
+    });
+    let (index, _) = possible.next()?;
+    possible.next().is_none().then_some(index)
+}
+
+/// Whether an isolated pin can match this window. Use `merge_taskbar_entries`
+/// to resolve competing identities across a complete set of pins.
 pub fn matches_pinned(item: &AppItem, win: &RunningWindow) -> bool {
-    // Tier 1: Exact normalized AUMID match.
-    if let AppTarget::ShellApp { aumid } = &item.target {
-        let pin_a = normalize_aumid(aumid);
-        if let Some(ref wa) = win.aumid {
-            let win_a = normalize_aumid(wa);
-            if !pin_a.is_empty() && pin_a == win_a {
-                return true;
-            }
-        }
-    }
-
-    // Strict guard: never fall through to path/stem matching for ApplicationFrameHost.exe.
-    if is_app_frame_host(&win.exe_path) {
-        return false;
-    }
-
-    let win_path = normalize_path(&win.exe_path);
-    let win_stem = normalize_exe_stem(&win.exe_path);
-
-    match &item.target {
-        AppTarget::Executable { path, .. } => {
-            // Tier 2: Exact normalized exe path match.
-            let pin_path = normalize_path(path);
-            if !pin_path.is_empty() && pin_path == win_path {
-                return true;
-            }
-            // Tier 3: Safe exe stem match.
-            let pin_stem = normalize_exe_stem(path);
-            !pin_stem.is_empty() && pin_stem == win_stem
-        }
-        AppTarget::ShellApp { aumid } => {
-            // Tier 3: Known Windows ShellApp alias / path-AUMID / single-token stem match.
-            aumid_matches_stem(&normalize_aumid(aumid), &win_stem)
-        }
-        AppTarget::Url { .. } | AppTarget::FolderPath { .. } => false,
-    }
+    matched_pin(&[PinIdentity::from(item)], win).is_some()
 }
 
 fn friendly_app_name(win: &RunningWindow) -> String {
@@ -462,8 +484,9 @@ pub fn merge_taskbar_entries(
     let mut unpinned_groups: HashMap<String, TaskbarEntry> = HashMap::new();
     let mut new_unpinned_keys: Vec<String> = Vec::new();
 
+    let identities: Vec<_> = pinned.iter().map(PinIdentity::from).collect();
     for win in running {
-        if let Some(pin_idx) = pinned.iter().position(|item| matches_pinned(item, win)) {
+        if let Some(pin_idx) = matched_pin(&identities, win) {
             let entry = &mut entries[pin_idx];
             entry.is_active |= win.is_active;
             entry.is_flashing |= win.is_flashing;

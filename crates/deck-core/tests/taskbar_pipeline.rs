@@ -132,3 +132,50 @@ fn overflow_recomputes_visible_targets_after_applications_close() {
         }
     }
 }
+
+fn other_editor() -> AppItem {
+    let mut other = pin();
+    other.id = "portable".into();
+    if let AppTarget::Executable { path, .. } = &mut other.target {
+        *path = "D:/Portable/Editor.exe".into();
+    }
+    other
+}
+
+#[test]
+fn exact_path_beats_a_different_installation_with_the_same_executable_name() {
+    for pins in [[other_editor(), pin()], [pin(), other_editor()]] {
+        let entries = merge_taskbar_entries(&pins, &[window(42, "editor")], &[]);
+        assert_eq!(entries.len(), 2);
+        let owner = entries
+            .iter()
+            .find(|e| e.primary_hwnd() == Some(42))
+            .unwrap();
+        assert_eq!(owner.key, "editor-pin");
+    }
+}
+
+#[test]
+fn ambiguous_stems_leave_an_unrelated_installation_unpinned() {
+    let mut unrelated = window(7, "editor");
+    unrelated.exe_path = "E:/Other/Editor.exe".into();
+    let entries = merge_taskbar_entries(&[pin(), other_editor()], &[unrelated], &[]);
+    assert_eq!(entries.len(), 3);
+    assert!(entries[..2].iter().all(|entry| entry.windows.is_empty()));
+    assert!(!entries[2].is_pinned);
+    assert_eq!(entries[2].primary_hwnd(), Some(7));
+}
+
+#[test]
+fn exact_shell_identity_beats_the_executable_and_weak_aliases() {
+    let mut shell_pin = pin();
+    shell_pin.id = "package".into();
+    shell_pin.target = AppTarget::ShellApp {
+        aumid: "Company.Editor_123!Main".into(),
+    };
+    let mut editor = window(8, "Editor");
+    editor.aumid = Some("company.editor_123!main".into());
+    let entries = merge_taskbar_entries(&[other_editor(), pin(), shell_pin], &[editor], &[]);
+    assert_eq!(entries[2].primary_hwnd(), Some(8));
+    assert!(entries[..2].iter().all(|entry| entry.windows.is_empty()));
+}

@@ -302,6 +302,22 @@
     "evidence": "search_corpus 中先复现别名遮挡与中英文同等长度分数不一致，修复后 6 项通过。"
   },
   {
+    "id": "TASKBAR-001",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/taskbar.rs",
+      "crates/deck-core/tests/taskbar_pipeline.rs"
+    ],
+    "depends": [
+      "QA-004"
+    ],
+    "accept": "精确 AUMID 和完整路径优先于同名文件或别名，多个弱匹配时不误归组。",
+    "evidence": "taskbar_pipeline 中三条冲突用例先失败后通过，原有 UWP 宿主与别名测试通过。"
+  },
+  {
     "id": "PERF-001",
     "milestone": "0.4",
     "priority": 1,
