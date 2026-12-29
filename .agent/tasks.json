@@ -883,6 +883,23 @@
     "evidence": "只读 report 与 report --json 已接入，8 项维护测试通过，覆盖与真实选择器一致、已完成阶段、待审依赖及清单不变。"
   },
   {
+    "id": "AGENT-010",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "scripts/queue_tasks.py",
+      "scripts/test_queue.py",
+      "docs/MAINTENANCE.md"
+    ],
+    "depends": [
+      "AGENT-009"
+    ],
+    "accept": "清单严格校验类型和重复授权。拒绝覆盖或链接路径，保存失败时恢复任务状态并移除本次新建文件，保留已有内容。",
+    "evidence": "12 项维护测试在 Linux 和 Wine 下的 Windows Python 3.11 通过，包括替换错误、外部修改、已有文件、无效清单和候选目录。强制终止时仍需核对两个文件，见维护手册。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

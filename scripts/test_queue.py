@@ -102,3 +102,93 @@ class QueueTests(unittest.TestCase):
         output = subprocess.check_output([sys.executable, "scripts/queue_tasks.py", "report", "--json"])
         self.assertEqual(json.loads(output), queue_report(self.tasks))
         self.assertEqual(QUEUE.read_bytes(), before)
+
+    def test_schema_rejects_mutable_or_ambiguous_assignments(self):
+        for change in (dict(priority=True), dict(priority=1.0), dict(scope="file"),
+                       dict(scope=["a", "a"]), dict(scope=["src/./module"]),
+                       dict(depends=[1]), dict(evidence=123), dict(status="review", evidence="   ")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                validate([dict(self.a, **change)])
+        with self.assertRaises(ValueError):
+            validate([self.a, dict(self.b, scope=self.a["scope"])])
+        with self.assertRaises(ValueError):
+            validate([self.a, dict(self.b, depends=[self.a["id"], self.a["id"]])])
+
+    def test_failed_queue_replace_cleans_up_only_this_install(self):
+        import tempfile
+        from contextlib import chdir
+        from pathlib import Path
+        from queue_tasks import main
+
+        with tempfile.TemporaryDirectory() as directory, chdir(directory):
+            QUEUE.parent.mkdir()
+            target = Path(self.a["scope"][0])
+            target.parent.mkdir(parents=True)
+            original = json.dumps([self.a, self.b]).encode()
+            QUEUE.write_bytes(original)
+            proposal = Path("proposal.rs")
+            proposal.write_bytes(b"#[test] fn example() {}")
+            with patch("os.replace", side_effect=OSError("test failure")), self.assertRaises(OSError):
+                main(["install", self.a["id"], str(proposal)])
+            self.assertEqual(QUEUE.read_bytes(), original)
+            self.assertEqual(list(QUEUE.parent.iterdir()), [QUEUE])
+            self.assertFalse(target.exists())
+            target.write_bytes(b"user file")
+            with self.assertRaises(FileExistsError):
+                main(["install", self.a["id"], str(proposal)])
+            self.assertEqual(target.read_bytes(), b"user file")
+            self.assertEqual(QUEUE.read_bytes(), original)
+
+    def test_refuse_invalid_proposal_and_redirected_directories(self):
+        import tempfile
+        from contextlib import chdir
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as directory, chdir(directory):
+            target = Path(self.a["scope"][0])
+            target.parent.mkdir(parents=True)
+            for data in (b"#[test]\xff", b"#[test]\x00", b"#[test]" + b" " * 24000):
+                with self.assertRaises(ValueError):
+                    install(self.a, data)
+                self.assertFalse(target.exists())
+            outside = Path("other")
+            outside.mkdir()
+            target.parent.rmdir()
+            try:
+                target.parent.symlink_to(outside.resolve(), target_is_directory=True)
+            except OSError:
+                self.skipTest("directory symlinks unavailable on this runner")
+            with self.assertRaises(ValueError):
+                install(self.a, b"#[test] fn injected() {}")
+            self.assertFalse(list(outside.iterdir()))
+
+    def test_intervening_changes_are_preserved(self):
+        import tempfile
+        from contextlib import chdir
+        from pathlib import Path
+        from queue_tasks import apply_proposal, main
+
+        with tempfile.TemporaryDirectory() as directory, chdir(directory):
+            QUEUE.parent.mkdir()
+            target = Path(self.a["scope"][0])
+            target.parent.mkdir(parents=True)
+            proposal = Path("proposal.rs")
+            proposal.write_bytes(b"#[test] fn changes() {}")
+            tasks = [self.a.copy(), self.b]
+            original = json.dumps(tasks).encode()
+            updated = json.dumps([dict(self.a, risk="L2"), self.b]).encode()
+            QUEUE.write_bytes(updated)
+            with self.assertRaisesRegex(ValueError, "queue changed"):
+                apply_proposal(tasks, tasks[0], proposal, original)
+            self.assertEqual(QUEUE.read_bytes(), updated)
+            self.assertFalse(target.exists())
+
+            def edit_before_failure(*_):
+                target.write_bytes(b"user changes")
+                raise OSError("test failure")
+
+            QUEUE.write_bytes(original)
+            with patch("os.replace", side_effect=edit_before_failure), self.assertRaises(OSError):
+                main(["install", self.a["id"], str(proposal)])
+            self.assertEqual(target.read_bytes(), b"user changes")
+            self.assertEqual(QUEUE.read_bytes(), original)

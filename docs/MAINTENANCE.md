@@ -20,6 +20,12 @@ ready → review → done。blocked 和 review 必须包含 evidence。依赖有
 
 若 next 为空，先查 reviewable 和 blocked。若尚缺 Windows 11 证据，沿[验收手册](../tests/windows/README.md)保存结果。通过交叉编译与在 Wine 下执行单元测试只能提供部分证据。审核前保留对应的 review 状态。
 
+## 候选文件的写入与恢复
+
+`install` 检查清单中的唯一目标、当前分配、UTF-8、长度和目录，使用独占创建写入新测试。已有文件、重定向目录、失效 ID 或重叠的新测试分配会被拒绝。清单使用同目录临时文件替换，替换前核对原始内容。写入失败时，仅在确认候选仍属于本次操作且内容没有被别人改过时清理它。
+
+测试文件和清单是两个独立文件，进程被强制终止时可能只写完其中一个。重试前用 `git status --short`、`git diff -- .agent/tasks.json` 和 `report` 核对当前状态。保留有人工改动的文件，用新的干净检出重新验证候选。内容检查无法保证生成代码安全，仍需隔离验证和人工审阅。
+
 ## GitHub 启用顺序
 
 1. 合并至 main，启用 Actions。先确认 Build SmoothDeck 的 verify (ubuntu-latest) 与 verify (windows-latest) 成功。为 main 配置 ruleset，要求 PR、上述两个状态检查、代码所有者批准、推新提交后撤销旧批准，禁止强推。确认 CODEOWNERS 指向有写权限且可独立审核的账号。个人仓库须避免作者成为唯一可批准者。

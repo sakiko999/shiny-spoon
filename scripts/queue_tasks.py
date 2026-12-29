@@ -1,7 +1,10 @@
 """Validate the roadmap and constrain unattended changes to new test files."""
 import json
+import os
 import re
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 QUEUE = Path(".agent/tasks.json")
@@ -9,26 +12,45 @@ STAGES = ["M0", "0.4", "0.5", "0.6", "0.7-0.9", "1.0"]
 
 
 def validate(tasks):
-    if not tasks:
-        raise ValueError("empty queue")
+    if not isinstance(tasks, list) or not tasks:
+        raise ValueError("expected a nonempty task list")
     seen = {}
+    test_targets = {}
     for task in tasks:
+        if not isinstance(task, dict):
+            raise ValueError("expected a task object")
+        for field in ("id", "status", "accept", "risk", "milestone"):
+            if not isinstance(task.get(field), str) or not task[field].strip():
+                raise ValueError(f"invalid {field} field")
         key = task["id"]
         if key in seen or not re.fullmatch(r"[A-Z]+-[0-9]{3}", key):
             raise ValueError(f"duplicate or invalid ID {key}")
         if task["status"] not in ("ready", "blocked", "review", "done"):
-            raise ValueError(key)
-        if task["status"] in ("blocked", "review") and not task.get("evidence"):
+            raise ValueError(f"{key}: invalid status")
+        if not isinstance(task.get("evidence", ""), str):
+            raise ValueError(f"{key}: invalid evidence")
+        if task["status"] in ("blocked", "review") and not task.get("evidence", "").strip():
             raise ValueError(f"{key} requires evidence")
-        if task["priority"] not in range(4) or task["milestone"] not in STAGES:
-            raise ValueError(key)
-        if not re.fullmatch("L[0-4]", task["risk"]) or not task["accept"].strip():
-            raise ValueError(key)
-        if not isinstance(task["depends"], list) or not task["scope"]:
-            raise ValueError(key)
+        if type(task.get("priority")) is not int or task["priority"] not in range(4):
+            raise ValueError(f"{key}: invalid priority")
+        if task["milestone"] not in STAGES or not re.fullmatch("L[0-4]", task["risk"]):
+            raise ValueError(f"{key}: invalid milestone or risk")
+        for field in ("depends", "scope"):
+            values = task.get(field)
+            if (not isinstance(values, list) or not all(isinstance(v, str) for v in values)
+                    or len(set(values)) != len(values)):
+                raise ValueError(f"{key}: invalid {field}")
+        if not task["scope"]:
+            raise ValueError(f"{key}: empty scope")
         for path in task["scope"]:
-            if not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", path) or ".." in path:
-                raise ValueError(path)
+            if (not re.fullmatch(r"[A-Za-z0-9_.-]+(?:/[A-Za-z0-9_.-]+)*", path)
+                    or ".." in path or "." in path.split("/")):
+                raise ValueError(f"{key}: invalid scope path {path}")
+        if allowed(task):
+            target = task["scope"][0]
+            if target in test_targets:
+                raise ValueError(f"{key}: new test also assigned to {test_targets[target]}")
+            test_targets[target] = key
         # Topological ordering rules out cycles and missing prerequisites.
         for dep in task["depends"]:
             if dep not in seen or STAGES.index(seen[dep]["milestone"]) > STAGES.index(task["milestone"]):
@@ -109,15 +131,69 @@ def show_report(tasks, as_json):
 def install(task, data):
     if not allowed(task) or not 0 < len(data) <= 24000 or b"#[test]" not in data:
         raise ValueError("invalid test proposal")
+    data.decode("utf8")
+    if b"\x00" in data:
+        raise ValueError("test proposal contains NUL")
     path = Path(task["scope"][0])
-    if path.resolve() != path.absolute():
-        raise ValueError("unexpected symlink")
-    with path.open("xb") as output:
-        output.write(data)
+    if not path.parent.is_dir() or path.resolve() != path.absolute():
+        raise ValueError("missing test directory or unexpected symlink")
+    output = path.open("xb")
+    identity = None
+    try:
+        with output:
+            identity = os.fstat(output.fileno())
+            output.write(data)
+            output.flush()
+            os.fsync(output.fileno())
+    except OSError:
+        if (identity and path.exists() and path.resolve() == path.absolute()
+                and os.path.samestat(path.stat(), identity) and data.startswith(path.read_bytes())):
+            path.unlink()
+        raise
+    return path, identity
+
+
+def replace_queue(tasks, original):
+    """Commit the manifest via a flushed sibling, preserving the checkout mode."""
+    validate(tasks)
+    encoded = (json.dumps(tasks, ensure_ascii=False, indent=2) + "\n").encode("utf8")
+    output = tempfile.NamedTemporaryFile(dir=QUEUE.parent, prefix=".queue-", delete=False)
+    temp = Path(output.name)
+    try:
+        with output:
+            output.write(encoded)
+            output.flush()
+            os.fsync(output.fileno())
+        shutil.copymode(QUEUE, temp)
+        if QUEUE.read_bytes() != original:
+            raise ValueError("queue changed during installation")
+        os.replace(temp, QUEUE)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def apply_proposal(tasks, task, proposal, original):
+    if QUEUE.resolve() != QUEUE.absolute():
+        raise ValueError("unexpected queue symlink")
+    with proposal.open("rb") as source:
+        data = source.read(24001)
+    path, identity = install(task, data)
+    try:
+        # Only this candidate revision advances. Main changes after review and merge.
+        task["status"] = "done"
+        task["evidence"] = task["scope"][0]
+        replace_queue(tasks, original)
+    except (OSError, ValueError):
+        # A different file or an intervening user edit must survive a failed commit.
+        if (path.exists() and path.resolve() == path.absolute()
+                and os.path.samestat(path.stat(), identity) and path.read_bytes() == data):
+            path.unlink()
+        raise
 
 
 def main(args):
-    tasks = json.loads(QUEUE.read_text(encoding="utf8"))
+    original = QUEUE.read_bytes()
+    tasks = json.loads(original.decode("utf8"))
     validate(tasks)
     command, *rest = args
     if command == "report":
@@ -133,16 +209,21 @@ def main(args):
             print(json.dumps(t, ensure_ascii=False))
     elif command == "install":
         task = pick(tasks, True)
+        if len(rest) != 2:
+            raise ValueError("expected install ID proposal.rs")
         if not task or task["id"] != rest[0]:
             raise ValueError("stale assignment")
-        install(task, Path(rest[1]).read_bytes())
-        # Takes effect only when the reviewed PR is merged.
-        task["status"] = "done"
-        task["evidence"] = task["scope"][0]
-        QUEUE.write_text(json.dumps(tasks, ensure_ascii=False, indent=2) + "\n", encoding="utf8")
+        apply_proposal(tasks, task, Path(rest[1]), original)
     elif command != "check":
         raise ValueError(command)
 
 
 if __name__ == "__main__":
-    main(sys.argv[1:])
+    # Piped output on Windows may default to a legacy code page. The queue
+    # and its machine-readable output always contain UTF-8.
+    sys.stdout.reconfigure(encoding="utf8")
+    sys.stderr.reconfigure(encoding="utf8")
+    try:
+        main(sys.argv[1:])
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"queue_tasks: {error}") from error
