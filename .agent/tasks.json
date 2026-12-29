@@ -249,7 +249,7 @@
     "id": "SHELL-002",
     "milestone": "0.4",
     "priority": 0,
-    "status": "ready",
+    "status": "review",
     "risk": "L4",
     "scope": [
       "tests/windows",
@@ -257,9 +257,11 @@
     ],
     "depends": [
       "QA-002",
-      "SHELL-001"
+      "SHELL-001",
+      "SHELL-006"
     ],
-    "accept": "主进程及进程树终止后核对原始状态，重复恢复无副作用。试用、正常退出、启动首分钟崩溃和稳定运行后崩溃分别记录 AppBar 状态、工作区四边、各原生任务栏与桌面图标可见性，清理前与基线比较，异常后无残留进程或重启循环"
+    "accept": "主进程及进程树终止后核对原始状态，重复恢复无副作用。试用、正常退出、启动首分钟崩溃和稳定运行后崩溃分别记录 AppBar 状态、工作区四边、各原生任务栏与桌面图标可见性，清理前与基线比较，异常后无残留进程或重启循环",
+    "evidence": "新增回滚 VM 专用 6 场景验证，记录清理前各屏工作区与进程等证据。Linux 3 项判定与 Wine Windows Python 4 项通过，Linux 拒绝接管。Windows 11 VM 实测未执行。"
   },
   {
     "id": "SHELL-003",
@@ -273,7 +275,8 @@
     ],
     "depends": [
       "QA-002",
-      "SHELL-001"
+      "SHELL-001",
+      "SHELL-006"
     ],
     "accept": "Explorer 重启、锁屏唤醒后托盘与桌面恢复"
   },
