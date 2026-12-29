@@ -294,7 +294,7 @@
     "id": "SHELL-003",
     "milestone": "0.4",
     "priority": 0,
-    "status": "ready",
+    "status": "review",
     "risk": "L4",
     "scope": [
       "tests/windows",
@@ -305,7 +305,8 @@
       "SHELL-001",
       "SHELL-006"
     ],
-    "accept": "Explorer 重启、锁屏唤醒后托盘与桌面恢复"
+    "accept": "Explorer 重启、锁屏唤醒后托盘与桌面恢复",
+    "evidence": "重启与解锁观察脚本要求真实 PID 变更、会话状态变化、托盘区域、桌面和原日志完整。Linux 判定测试与 Wine ABI 检查通过，未运行 Win11 VM。"
   },
   {
     "id": "SHELL-004",

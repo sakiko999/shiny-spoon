@@ -19,3 +19,11 @@ python tests/windows/recovery.py --disposable-vm --exercise-takeover target/rele
 每个用例把系统构建号、各显示器 DPI、工作区四边、AppBar 状态、任务栏和桌面图标可见性、进程和日志状态写入临时目录下的 `observations.jsonl`。必须先观察到初始状态恢复、所有进程退出、恢复日志消失且无再次启动，然后再执行两次 `--restore` 验证幂等。清理动作不计为验收通过。遇到失败先保存脱敏记录，再回滚虚拟机。不要上传整个配置目录。
 
 普通 CI 只执行 `test_*.py` 中的判定逻辑和只读系统接口检查。它们不启动桌面，也不能代替这组验收。
+
+## Explorer 重启和会话切换
+
+```powershell
+python tests/windows/session.py --disposable-vm --exercise-takeover target/release/smoothdeck.exe
+```
+
+按终端提示，在测试机任务管理器里重启 Windows 资源管理器，再锁屏、解锁。脚本只观察资源管理器 PID 和会话锁定标志。两次转换都应找回原进程的桌面、任务栏和托盘图标，恢复日志应与接管前一致。需要在系统托盘中允许显示 SmoothDeck 图标。若系统无法返回图标位置或会话状态，保留失败记录并检查虚拟机设置。
