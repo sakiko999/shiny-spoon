@@ -7,6 +7,8 @@ use std::fs;
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
+pub const STATE_FILE_NAME: &str = "native_shell_state.json";
+
 /// A fresh snapshot when starting or re-enabling taskbar replacement.
 pub struct TaskbarSnapshot {
     pub state: u32,

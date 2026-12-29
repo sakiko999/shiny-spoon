@@ -10,11 +10,11 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn backups(path: &Path) -> [PathBuf; 3] {
+pub(crate) fn backups(path: &Path) -> [PathBuf; 3] {
     [1, 2, 3].map(|index| sibling(path, &format!(".{index}.bak")))
 }
 
-fn read_optional(path: &Path) -> io::Result<Option<Vec<u8>>> {
+pub(crate) fn read_optional(path: &Path) -> io::Result<Option<Vec<u8>>> {
     match fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -47,7 +47,7 @@ pub fn load_existing_board(path: &Path) -> io::Result<Option<Board>> {
     read_primary(path)?.as_deref().map(decode_board).transpose()
 }
 
-fn decode_board(bytes: &[u8]) -> io::Result<Board> {
+pub(crate) fn decode_board(bytes: &[u8]) -> io::Result<Board> {
     let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, error);
     // Board's serde defaults otherwise turn an unrelated object into an empty layout.
     let document: serde_json::Value = serde_json::from_slice(bytes).map_err(invalid)?;
@@ -229,6 +229,14 @@ fn rotate(path: &Path, previous: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+/// Check the schema independently of fields this build cannot decode.
+pub(crate) fn layout_version(bytes: &[u8]) -> Option<u64> {
+    serde_json::from_slice::<serde_json::Value>(bytes)
+        .ok()?
+        .get("version")?
+        .as_u64()
+}
+
 /// Explicit recovery only. Preserve the damaged primary and refuse to downgrade
 /// a newer schema, even when its nested fields cannot be decoded by this build.
 pub fn restore_board_backup(path: &Path) -> io::Result<PathBuf> {
@@ -240,17 +248,11 @@ pub fn restore_board_backup(path: &Path) -> io::Result<PathBuf> {
                 "current layout is valid",
             ));
         }
-        if let Ok(document) = serde_json::from_slice::<serde_json::Value>(bytes) {
-            if document
-                .get("version")
-                .and_then(|v| v.as_u64())
-                .is_some_and(|v| v > crate::BOARD_VERSION as u64)
-            {
-                return Err(io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    "layout belongs to a newer version",
-                ));
-            }
+        if layout_version(bytes).is_some_and(|v| v > crate::BOARD_VERSION as u64) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "layout belongs to a newer version",
+            ));
         }
     }
 

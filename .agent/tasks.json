@@ -625,6 +625,25 @@
     "evidence": "添加抽屉已共用目录页绘制、缓存和绝对命中，不再固定跳过 2 项或 6 项。Windows GNU 全目标 Clippy 和 Wine 下 37 项窗口测试通过，含 127 项全遍历、空列表和末页按钮，待原生目录与图标验收。"
   },
   {
+    "id": "DIAG-001",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/store.rs",
+      "crates/deck-core/src/shell.rs",
+      "crates/deck-core/src/diagnostics.rs",
+      "crates/deck-core/src/lib.rs",
+      "crates/deck-core/tests/diagnostics.rs"
+    ],
+    "depends": [
+      "QA-001"
+    ],
+    "accept": "只读判定布局、三代备份与恢复日志，给出可恢复的备份序号、未保存副本数及下一步。兼容迁移、目录缺失、损坏和未来版本。JSON 不得包含路径、应用名、用户内容或错误原文。",
+    "evidence": "五项核心测试覆盖空目录、版本迁移、隐私、未保存编辑和日志状态。损坏的第一份备份会跳过，不可读的第一份会停止，两种结果都与真实恢复调用比对。Linux 测试及 Windows GNU Clippy 通过，待 CLI 和原生 Windows 核验。"
+  },
+  {
     "id": "LAYOUT-001",
     "milestone": "0.4",
     "priority": 0,
