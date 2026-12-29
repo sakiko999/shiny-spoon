@@ -1694,6 +1694,91 @@
     "evidence": "本地 Python 与 Wine 内 Windows Python 均通过 26 项测试。当前清单共 8 批，首批 26 项与 report 一致，后续仅模拟前组通过。覆盖受阻依赖、跨阶段、优先级和清单只读。"
   },
   {
+    "id": "AGENT-013",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "done",
+    "risk": "L0",
+    "scope": [
+      ".agent/tasks.json"
+    ],
+    "depends": [
+      "AGENT-011"
+    ],
+    "accept": "补充面向 0.4 真实故障的单文件测试，覆盖诊断与恢复的一致性、布局和桌面日志、缩页、过期固定项、连续写入。使用现有队列和审核边界。",
+    "evidence": "增加 5 项独立测试，每项只允许新增一个 Rust 集成测试文件。已核对 next 与 auto 首项均为 QA-014，任务范围没有重叠，原有权限和规则保持不变。"
+  },
+  {
+    "id": "QA-014",
+    "milestone": "0.4",
+    "priority": 2,
+    "status": "ready",
+    "risk": "L1",
+    "scope": [
+      "crates/deck-core/tests/recovery_candidates.rs"
+    ],
+    "depends": [
+      "QA-001"
+    ],
+    "accept": "两种受损或缺失的主布局搭配三代备份，每代分别为缺失、损坏、未来版本、可读、旧版或读失败。逐一核对只读诊断、实际恢复选择、原始字节和损坏归档。仅使用测试临时目录。"
+  },
+  {
+    "id": "QA-015",
+    "milestone": "0.4",
+    "priority": 2,
+    "status": "ready",
+    "risk": "L1",
+    "scope": [
+      "crates/deck-core/tests/profile_recovery_isolation.rs"
+    ],
+    "depends": [
+      "QA-001"
+    ],
+    "accept": "在同一虚构配置中交错桌面状态日志、布局冲突、未保存副本与恢复。分步核对桌面与布局文件互不覆盖，诊断不会泄露标识符或清理证据。仅使用测试临时目录，不调用桌面接口。"
+  },
+  {
+    "id": "QA-016",
+    "milestone": "0.4",
+    "priority": 2,
+    "status": "ready",
+    "risk": "L1",
+    "scope": [
+      "crates/deck-core/tests/folder_page_shrink.rs"
+    ],
+    "depends": [
+      "QA-011"
+    ],
+    "accept": "构造多种屏幕和文字缩放下的多页文件夹。从末页依次删除尾项，验证页索引收缩、无越界及剩余应用在每次遍历时恰好可见一次，覆盖只剩单项与零项。"
+  },
+  {
+    "id": "QA-017",
+    "milestone": "0.4",
+    "priority": 2,
+    "status": "ready",
+    "risk": "L1",
+    "scope": [
+      "crates/deck-core/tests/stale_taskbar_keys.rs"
+    ],
+    "depends": [
+      "QA-004"
+    ],
+    "accept": "用合成窗口模拟固定项重新排序、重复 ID、删除、改换启动参数与未固定窗口组变动。比较 resolve_pin 在旧条目及刷新条目下的解析结果，变更后不得误选其他目标。"
+  },
+  {
+    "id": "QA-018",
+    "milestone": "0.4",
+    "priority": 2,
+    "status": "ready",
+    "risk": "L1",
+    "scope": [
+      "crates/deck-core/tests/persistence_history_churn.rs"
+    ],
+    "depends": [
+      "QA-001"
+    ],
+    "accept": "在测试目录中用 BoardFile 连续多轮提交、原样保存和外部写入冲突。用独立的历史队列核对主布局及最近三代备份的字节，检查冲突分支中的未保存副本不会污染轮换链。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,
