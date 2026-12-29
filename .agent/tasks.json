@@ -1757,7 +1757,7 @@
     "id": "QA-017",
     "milestone": "0.4",
     "priority": 2,
-    "status": "ready",
+    "status": "done",
     "risk": "L1",
     "scope": [
       "crates/deck-core/tests/stale_taskbar_keys.rs"
@@ -1765,7 +1765,8 @@
     "depends": [
       "QA-004"
     ],
-    "accept": "用合成窗口模拟固定项重新排序、重复 ID、删除、改换启动参数与未固定窗口组变动。比较 resolve_pin 在旧条目及刷新条目下的解析结果，变更后不得误选其他目标。"
+    "accept": "用合成窗口模拟固定项重新排序、重复 ID、删除、改换启动参数与未固定窗口组变动。比较 resolve_pin 在旧条目及刷新条目下的解析结果，变更后不得误选其他目标。",
+    "evidence": "crates/deck-core/tests/stale_taskbar_keys.rs"
   },
   {
     "id": "QA-018",
