@@ -1366,7 +1366,7 @@
     "id": "QA-012",
     "milestone": "0.4",
     "priority": 2,
-    "status": "ready",
+    "status": "done",
     "risk": "L1",
     "scope": [
       "crates/deck-core/tests/taskbar_indicator_transitions.rs"
@@ -1374,7 +1374,8 @@
     "depends": [
       "QA-004"
     ],
-    "accept": "用同一组窗口依次构造空闲、活动、最小化、闪烁、关闭和分组重新出现。验证指示器优先级、工具提示、主窗口与固定项顺序始终一致。"
+    "accept": "用同一组窗口依次构造空闲、活动、最小化、闪烁、关闭和分组重新出现。验证指示器优先级、工具提示、主窗口与固定项顺序始终一致。",
+    "evidence": "crates/deck-core/tests/taskbar_indicator_transitions.rs"
   },
   {
     "id": "QA-013",
