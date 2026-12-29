@@ -107,6 +107,7 @@ visibility and taskbar recovery.
 | `Win + D` / Taskbar Home or Show Desktop | Show Desktop (reveals SmoothDeck Bento Desktop above `Progman`) |
 | Middle-Click or `Ctrl` + Click Taskbar Home | Summon Overlay and focus Spotlight Search |
 | Right-Click Taskbar Icon / Bar Chrome | Window actions (Focus, Minimize, New Instance, Pin/Unpin, Close) or SmoothDeck menu |
+| Wheel or page buttons in the taskbar `+N` list and right-click menus | Browse all hidden apps or windows, including large groups |
 | Middle-Click Taskbar App | Launch a new instance |
 | Drag Pinned Taskbar Icon | Reorder pinned apps on the Glass Taskbar |
 | Right-Click Tray Icon | Switch background, edit layout, rescan apps, startup, settings, **Restore Native Desktop & Taskbar**, quit |

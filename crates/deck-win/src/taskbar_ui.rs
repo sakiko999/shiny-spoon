@@ -4,13 +4,15 @@
 //! magnification, `hop`/`dip`/`bloom` feedback, `Carrier` fullscreen hide/emerge, and
 //! `Held` drag-to-reorder for pinned icons.
 
+mod lists;
+
 use crate::icons::{monogram_colors, IconStore};
 use crate::win_util::{hwnd, MonitorInfo};
 use deck_core::layout::Typography;
 use deck_core::taskbar::{
-    clock_font_sizes, compute_taskbar_layout, context_menu_rect, hit_test_taskbar,
-    input_regions_dip, tooltip_rect, ClockMetrics, RunIndicator, SystemButton, TaskbarEntry,
-    TaskbarHit, TaskbarLayout, TaskbarMenuCmd, TaskbarMenuItem, TASKBAR_OUTER_MARGIN,
+    clock_font_sizes, compute_taskbar_layout, hit_test_taskbar, input_regions_dip, tooltip_rect,
+    ClockMetrics, RunIndicator, SystemButton, TaskbarEntry, TaskbarHit, TaskbarLayout, TaskbarList,
+    TaskbarMenuItem,
 };
 use smooth_compose::glass::scale;
 use smooth_compose::parts::{glide, Frame, Lens};
@@ -317,15 +319,15 @@ impl TaskbarIconVisual {
 }
 
 struct OpenMenuState {
-    rect_dip: Rect,
-    row_h_dip: f32,
+    view: TaskbarList,
+    anchor: f32,
+    label_width: f32,
     items: Vec<TaskbarMenuItem>,
     hovered_idx: Option<usize>,
 }
 
 struct OpenOverflowState {
-    rect_dip: Rect,
-    row_h_dip: f32,
+    view: TaskbarList,
     keys: Vec<String>,
     hovered_idx: Option<usize>,
     paint_sig: u64,
@@ -600,8 +602,8 @@ impl TaskbarUi {
         }
         input_regions_dip(
             &self.layout,
-            self.menu_state.as_ref().map(|m| m.rect_dip),
-            self.overflow_state.as_ref().map(|o| o.rect_dip),
+            self.menu_state.as_ref().map(|m| m.view.area),
+            self.overflow_state.as_ref().map(|o| o.view.area),
         )
     }
 
@@ -713,12 +715,12 @@ impl TaskbarUi {
         self.sync_main_island(entries, st, icons, motion);
         self.sync_right_island(st, motion);
 
-        if self.overflow_state.is_some() {
+        if let Some(ref ov) = self.overflow_state {
             if self.layout.overflow_btn.is_none() || entries.len() <= self.layout.visible_app_count
             {
                 self.close_overflow(motion);
             } else {
-                self.render_overflow(entries, icons, motion, false);
+                self.render_overflow(entries, icons, motion, false, ov.view.page.index);
             }
         }
         self.current_input_regions()
@@ -1171,18 +1173,11 @@ impl TaskbarUi {
 
         // Context menu hover takes top priority when open.
         if let Some(ref mut ms) = self.menu_state {
-            if ms.rect_dip.contains(x_dip, y_dip) {
-                let idx = ((y_dip - (ms.rect_dip.y + 6.0)) / ms.row_h_dip).floor() as isize;
-                let next = (idx >= 0 && (idx as usize) < ms.items.len()).then_some(idx as usize);
+            if ms.view.area.contains(x_dip, y_dip) {
+                let next = ms.view.hit(x_dip, y_dip);
                 if ms.hovered_idx != next {
                     ms.hovered_idx = next;
-                    if let Some(i) = next {
-                        let row = rect(
-                            ms.rect_dip.x + 6.0,
-                            ms.rect_dip.y + 6.0 + i as f32 * ms.row_h_dip,
-                            ms.rect_dip.w - 12.0,
-                            ms.row_h_dip,
-                        );
+                    if let Some(row) = next.and_then(|i| ms.view.row(i)) {
                         let _ = self.menu_hover.go(
                             px(row, k),
                             8.0 * k,
@@ -1202,18 +1197,11 @@ impl TaskbarUi {
 
         // Overflow popover hover takes second priority when open.
         if let Some(ref mut ov) = self.overflow_state {
-            if ov.rect_dip.contains(x_dip, y_dip) {
-                let idx = ((y_dip - (ov.rect_dip.y + 6.0)) / ov.row_h_dip).floor() as isize;
-                let next = (idx >= 0 && (idx as usize) < ov.keys.len()).then_some(idx as usize);
+            if ov.view.area.contains(x_dip, y_dip) {
+                let next = ov.view.hit(x_dip, y_dip);
                 if ov.hovered_idx != next {
                     ov.hovered_idx = next;
-                    if let Some(i) = next {
-                        let row = rect(
-                            ov.rect_dip.x + 6.0,
-                            ov.rect_dip.y + 6.0 + i as f32 * ov.row_h_dip,
-                            ov.rect_dip.w - 12.0,
-                            ov.row_h_dip,
-                        );
+                    if let Some(row) = next.and_then(|i| ov.view.row(i)) {
                         let _ = self.overflow_hover.go(
                             px(row, k),
                             8.0 * k,
@@ -1546,301 +1534,6 @@ impl TaskbarUi {
             self.tooltip_glass
                 .pop_out(motion.content_out().max(Duration::from_millis(75)));
             self.tooltip_sig = 0;
-        }
-    }
-
-    /// Opens the floating glass right-click context menu above `anchor_x_dip` and returns updated input regions.
-    pub fn open_menu(
-        &mut self,
-        anchor_x_dip: f32,
-        items: Vec<TaskbarMenuItem>,
-        motion: Motion,
-    ) -> Vec<(Rect, f32)> {
-        self.hide_tooltip(motion);
-        self.close_overflow(motion);
-        if items.is_empty() {
-            return self.close_menu(motion);
-        }
-
-        let k = self.scale;
-        let typo = Typography::from_text_scale(self.text_scale);
-        let font_sz = typo.menu_text_size;
-        let row_h = (font_sz * 1.65 + 10.0).ceil().clamp(32.0, 54.0);
-        let max_label_w = items
-            .iter()
-            .map(|it| {
-                self.gfx
-                    .shared
-                    .measure(&it.label, font_sz, 550, None)
-                    .0
-                    .ceil()
-            })
-            .fold(0.0f32, f32::max);
-        let base_r = context_menu_rect(&self.layout, anchor_x_dip, items.len(), self.text_scale);
-        let desired_w = (max_label_w + 46.0).clamp(
-            base_r.w,
-            (400.0f32).min(self.layout.screen_w - TASKBAR_OUTER_MARGIN * 2.0),
-        );
-        let mx = (anchor_x_dip - desired_w * 0.5).clamp(
-            TASKBAR_OUTER_MARGIN,
-            (self.layout.screen_w - TASKBAR_OUTER_MARGIN - desired_w).max(TASKBAR_OUTER_MARGIN),
-        );
-        let mr = rect(mx.round(), base_r.y, desired_w.ceil(), base_r.h);
-
-        self.menu_glass.jump(mr, 14.0, k);
-        let _ = self.menu_glass.glass.pop_in(
-            (anchor_x_dip * k, self.layout.main_island.y * k),
-            motion.popover(),
-        );
-        let _ = self.menu_hover.hide(Duration::ZERO);
-        let mp = px(mr, k);
-        let _ = self.menu_layer.visual.SetOffset(Vector3 {
-            X: mp.x,
-            Y: mp.y,
-            Z: 0.0,
-        });
-
-        let pal = self.pal_pop;
-        let _ = self.menu_layer.paint(mr.w, mr.h, k, |p| {
-            for (i, item) in items.iter().enumerate() {
-                let y = snap_dip(6.0 + i as f32 * row_h, k);
-                if item.separator_before && i > 0 {
-                    p.fill(rect(12.0, y - 0.5, mr.w - 24.0, 1.0), 0.5, pal.line);
-                }
-                let row = rect(6.0, y, mr.w - 12.0, row_h);
-                if item.active_mark {
-                    p.circle(row.x + 11.0, row.cy(), 3.2, pal.accent);
-                }
-                let text_x = if item.active_mark {
-                    row.x + 21.0
-                } else {
-                    row.x + 12.0
-                };
-                let col = if item.destructive { pal.bad } else { pal.text };
-                p.text(
-                    &item.label,
-                    rect(
-                        text_x,
-                        row.y,
-                        (row.right() - text_x - 10.0).max(20.0),
-                        row.h,
-                    ),
-                    TextStyle {
-                        size: font_sz,
-                        weight: 550,
-                        align: Align::Left,
-                        color: col,
-                        wrap: false,
-                    },
-                );
-            }
-        });
-
-        self.menu_state = Some(OpenMenuState {
-            rect_dip: mr,
-            row_h_dip: row_h,
-            items,
-            hovered_idx: None,
-        });
-        self.current_input_regions()
-    }
-
-    pub fn close_menu(&mut self, motion: Motion) -> Vec<(Rect, f32)> {
-        if self.menu_state.take().is_some() {
-            let _ = self.menu_hover.hide(Duration::ZERO);
-            self.menu_glass
-                .pop_out(motion.content_out().max(Duration::from_millis(85)));
-        }
-        self.current_input_regions()
-    }
-
-    pub fn hit_menu(&self, pt_dip: (f32, f32)) -> Option<TaskbarMenuCmd> {
-        let ms = self.menu_state.as_ref()?;
-        if !ms.rect_dip.contains(pt_dip.0, pt_dip.1) {
-            return None;
-        }
-        let idx = ((pt_dip.1 - (ms.rect_dip.y + 6.0)) / ms.row_h_dip).floor() as isize;
-        if idx >= 0 && (idx as usize) < ms.items.len() {
-            Some(ms.items[idx as usize].cmd.clone())
-        } else {
-            None
-        }
-    }
-
-    /// Toggles the floating glass overflow popover listing hidden running apps (`+N`).
-    pub fn toggle_overflow(
-        &mut self,
-        entries: &[TaskbarEntry],
-        icons: &mut IconStore,
-        motion: Motion,
-    ) -> Vec<(Rect, f32)> {
-        if self.overflow_state.is_some() {
-            return self.close_overflow(motion);
-        }
-        self.hide_tooltip(motion);
-        self.close_menu(motion);
-        self.render_overflow(entries, icons, motion, true);
-        self.current_input_regions()
-    }
-
-    fn render_overflow(
-        &mut self,
-        entries: &[TaskbarEntry],
-        icons: &mut IconStore,
-        motion: Motion,
-        animate_open: bool,
-    ) {
-        let Some(ov_btn) = self.layout.overflow_btn else {
-            return;
-        };
-        let hidden: Vec<&TaskbarEntry> =
-            entries.iter().skip(self.layout.visible_app_count).collect();
-        if hidden.is_empty() {
-            return;
-        }
-
-        let k = self.scale;
-        let typo = Typography::from_text_scale(self.text_scale);
-        let font_sz = typo.menu_text_size;
-        let row_h = (font_sz * 1.7 + 14.0).ceil().clamp(36.0, 56.0);
-        let shown = hidden.len().min(10);
-        let w = (264.0 * (1.0 + (typo.text_scale - 1.0) * 0.35))
-            .round()
-            .clamp(264.0, 380.0)
-            .min(self.layout.screen_w - TASKBAR_OUTER_MARGIN * 2.0);
-        let h = shown as f32 * row_h + 12.0;
-        let x = (ov_btn.cx() - w * 0.5).clamp(
-            TASKBAR_OUTER_MARGIN,
-            (self.layout.screen_w - TASKBAR_OUTER_MARGIN - w).max(TASKBAR_OUTER_MARGIN),
-        );
-        let y = (self.layout.main_island.y - 10.0 - h).max(TASKBAR_OUTER_MARGIN);
-        let ov_r = rect(x.round(), y.round(), w, h);
-
-        if animate_open {
-            self.overflow_glass.jump(ov_r, 14.0, k);
-            let _ = self.overflow_glass.glass.pop_in(
-                (ov_btn.cx() * k, self.layout.main_island.y * k),
-                motion.popover(),
-            );
-            let _ = self.overflow_hover.hide(Duration::ZERO);
-        } else {
-            self.overflow_glass.place(ov_r, 14.0, k, motion.follow());
-        }
-        let op = px(ov_r, k);
-        let _ = self.overflow_layer.visual.SetOffset(Vector3 {
-            X: op.x,
-            Y: op.y,
-            Z: 0.0,
-        });
-
-        let pal = self.pal_pop;
-        let mut keys = Vec::with_capacity(shown);
-        let mut oh = Hasher64::new();
-        oh.mix_f32(ov_r.w);
-        oh.mix_f32(ov_r.h);
-        oh.mix_f32(k);
-        oh.mix_f32(font_sz);
-        oh.mix_bool(pal.dark);
-        oh.mix_color(pal.text);
-        oh.mix_color(pal.accent);
-        for e in hidden.iter().take(shown) {
-            keys.push(e.key.clone());
-            oh.mix_str(&e.key);
-            oh.mix_str(&e.tooltip_title());
-            oh.mix_u64(e.indicator() as u64);
-            oh.mix_u64(icons.icon_version_for_target(
-                &e.target,
-                e.icon_path.as_deref(),
-                e.primary_hwnd(),
-            ));
-        }
-        let osig = oh.finish();
-
-        let prev_sig = self
-            .overflow_state
-            .as_ref()
-            .map(|s| s.paint_sig)
-            .unwrap_or(0);
-        let prev_hover = self
-            .overflow_state
-            .as_ref()
-            .and_then(|s| s.hovered_idx)
-            .filter(|&idx| idx < keys.len());
-
-        if animate_open || prev_sig != osig || self.overflow_layer.stale() {
-            let row_data: Vec<(String, String, Option<Rc<Bitmap>>, RunIndicator)> = hidden
-                .iter()
-                .take(shown)
-                .map(|e| {
-                    let bmp =
-                        icons.get_for_target(&e.target, e.icon_path.as_deref(), e.primary_hwnd());
-                    (e.tooltip_title(), e.name.clone(), bmp, e.indicator())
-                })
-                .collect();
-
-            let _ = self.overflow_layer.paint(ov_r.w, ov_r.h, k, |p| {
-                for (i, (title, name, bmp, ind)) in row_data.iter().enumerate() {
-                    let ry = snap_dip(6.0 + i as f32 * row_h, k);
-                    let icon_sz = 22.0;
-                    let ir = rect(
-                        12.0,
-                        snap_dip(ry + (row_h - icon_sz) * 0.5, k),
-                        icon_sz,
-                        icon_sz,
-                    );
-                    paint_app_icon(p, bmp.as_deref(), name, ir);
-                    p.text(
-                        title,
-                        rect(42.0, ry, (ov_r.w - 64.0).max(24.0), row_h),
-                        TextStyle {
-                            size: font_sz,
-                            weight: 550,
-                            align: Align::Left,
-                            color: pal.text,
-                            wrap: false,
-                        },
-                    );
-                    let dot_col = match ind {
-                        RunIndicator::Active => Some(pal.accent),
-                        RunIndicator::Flashing => Some(pal.warn),
-                        RunIndicator::Running | RunIndicator::RunningMulti => Some(pal.dim),
-                        RunIndicator::None => None,
-                    };
-                    if let Some(c) = dot_col {
-                        p.circle(ov_r.w - 16.0, ry + row_h * 0.5, 3.2, c);
-                    }
-                }
-            });
-        }
-
-        self.overflow_state = Some(OpenOverflowState {
-            rect_dip: ov_r,
-            row_h_dip: row_h,
-            keys,
-            hovered_idx: if animate_open { None } else { prev_hover },
-            paint_sig: osig,
-        });
-    }
-
-    pub fn close_overflow(&mut self, motion: Motion) -> Vec<(Rect, f32)> {
-        if self.overflow_state.take().is_some() {
-            let _ = self.overflow_hover.hide(Duration::ZERO);
-            self.overflow_glass
-                .pop_out(motion.content_out().max(Duration::from_millis(85)));
-        }
-        self.current_input_regions()
-    }
-
-    pub fn hit_overflow(&self, pt_dip: (f32, f32)) -> Option<String> {
-        let ov = self.overflow_state.as_ref()?;
-        if !ov.rect_dip.contains(pt_dip.0, pt_dip.1) {
-            return None;
-        }
-        let idx = ((pt_dip.1 - (ov.rect_dip.y + 6.0)) / ov.row_h_dip).floor() as isize;
-        if idx >= 0 && (idx as usize) < ov.keys.len() {
-            Some(ov.keys[idx as usize].clone())
-        } else {
-            None
         }
     }
 

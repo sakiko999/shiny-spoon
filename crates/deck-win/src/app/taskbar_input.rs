@@ -162,6 +162,18 @@ impl App {
             ui.hide_tooltip(motion);
         }
 
+        // The footer swallows clicks, including the counter and disabled arrows.
+        if let Some(delta) = self
+            .taskbar_ui
+            .as_ref()
+            .and_then(|ui| ui.popover_step_at((dx, dy)))
+        {
+            if btn == MouseBtn::Left {
+                self.step_taskbar_list(delta);
+            }
+            return;
+        }
+
         // Handle open context menu first.
         if self.taskbar_ui.as_ref().is_some_and(TaskbarUi::menu_open) {
             let cmd = self
@@ -175,7 +187,9 @@ impl App {
                 .unwrap_or_default();
             self.apply_taskbar_regions(&regions);
             if let Some(c) = cmd {
-                self.execute_taskbar_menu_cmd(c);
+                if btn == MouseBtn::Left {
+                    self.execute_taskbar_menu_cmd(c);
+                }
                 return;
             }
             if btn == MouseBtn::Left {
@@ -393,7 +407,24 @@ impl App {
         self.update_frame_timer();
     }
 
+    fn step_taskbar_list(&mut self, delta: isize) -> bool {
+        let motion = self.motion();
+        let Some(ui) = self.taskbar_ui.as_mut() else {
+            return false;
+        };
+        let Some(regions) = ui.step_popover(delta, &self.taskbar_entries, &mut self.icons, motion)
+        else {
+            return false;
+        };
+        self.apply_taskbar_regions(&regions);
+        self.update_frame_timer();
+        true
+    }
+
     pub(super) fn on_taskbar_wheel(&mut self, delta: i32) {
+        if self.step_taskbar_list(-(delta.signum() as isize)) {
+            return;
+        }
         // Scroll cycles desktop pages when wheeling over the taskbar.
         if delta < 0 && self.current_page + 1 < self.board.pages.len() {
             self.current_page += 1;

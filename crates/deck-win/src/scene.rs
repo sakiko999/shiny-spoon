@@ -1,6 +1,6 @@
 mod pager;
 mod pages;
-use pager::Pager;
+pub(crate) use pager::Pager;
 
 use crate::background::BackgroundEngine;
 use crate::icons::{monogram_colors, IconStore};

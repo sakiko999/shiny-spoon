@@ -725,6 +725,27 @@
     "evidence": "41 个同进程窗口只出现 6 个焦点命令的问题已复现并修复。3 项任务栏列表测试覆盖 720 组菜单、字号、长度、锚点与分辨率组合，校验所有行及空白边距。87 项 Linux 核心与 Windows GNU 全目标 Clippy 通过，待 Windows 接入验收。"
   },
   {
+    "id": "TASKBAR-003",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/scene.rs",
+      "crates/deck-win/src/scene/pager.rs",
+      "crates/deck-win/src/taskbar_ui.rs",
+      "crates/deck-win/src/taskbar_ui/lists.rs",
+      "crates/deck-win/src/app/taskbar_input.rs",
+      "README.md"
+    ],
+    "depends": [
+      "TASKBAR-002",
+      "SEARCH-003"
+    ],
+    "accept": "窗口菜单和 +N 支持滚轮、按钮和短末页，分页时刷新真实输入区域并同步悬停、图标与命令，不误点背后的桌面或触发危险操作。",
+    "evidence": "已接入菜单与溢出列表的滚轮和分页按钮，复用页码控件，刷新命中区域并限制非左键执行命令。Windows GNU 全目标 Clippy 与 Wine 下 22 项 deck-win 测试通过，待原生合成、焦点与真实窗口回归。"
+  },
+  {
     "id": "PERF-001",
     "milestone": "0.4",
     "priority": 1,

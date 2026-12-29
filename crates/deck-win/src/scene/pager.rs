@@ -4,7 +4,7 @@ use deck_core::layout::ItemPage;
 use smooth_shapes::{rect, Rect};
 
 #[derive(Clone, Copy)]
-pub(super) struct Pager {
+pub(crate) struct Pager {
     pub previous: Rect,
     pub counter: Rect,
     pub next: Rect,
