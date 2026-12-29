@@ -55,10 +55,33 @@ journal leaves Explorer unchanged.
 | `smoothdeck.exe` | Launch persistent Bento Desktop + Glass Taskbar (or toggle Overlay on existing instance) |
 | `smoothdeck.exe --try` | **Safe Trial Mode**: does **not** hide native taskbar or desktop icons, skips AppBar reservation and watchdog, and floats the Glass Taskbar cleanly above Windows' native taskbar |
 | `smoothdeck.exe --restore` | Quit this profile and retry pending Explorer recovery |
+| `smoothdeck.exe --diagnose` | Inspect this profile and print a read-only JSON report |
 | `smoothdeck.exe --recover-layout` | Restore a missing or damaged layout from the newest readable local backup with SmoothDeck closed |
 | `smoothdeck.exe --quit` | Close this profile, wait for exit and report pending recovery |
 | `smoothdeck.exe --version` | Print version information |
 | `smoothdeck.exe --help` | Show CLI usage |
+
+### Check a profile
+
+Run `.\smoothdeck.exe --diagnose | Out-String` in PowerShell to inspect the
+selected profile, including any `SMOOTHDECK_HOME` override. The command
+creates no directories, sends no commands to running instances and makes no
+repairs. Its JSON contains version numbers, status codes and counts. It omits
+file paths, launch commands, application names and error text.
+
+- Exit code `0` means a clean offline profile, a first run or a readable legacy
+  profile that will migrate on startup. Exit code `1` calls for review, including
+  when the profile is running. Exit code `2` means invalid arguments.
+- Close a running instance and repeat the check before acting. The inspection
+  reads files separately and can observe changes during a save.
+- `layout.backups` lists the three slots newest first. For `recover_layout`,
+  `layout.recover_from` is the one-based slot that recovery would read.
+  `upgrade_required` means the layout needs a newer build. Check
+  `layout.unsaved` before recovering. A null count means the directory could
+  not be fully inspected. Even a valid primary can have damaged backups.
+- `shell` reports the recovery journal. Use `--restore` for `pending_restore`.
+  Preserve an invalid or unreadable journal for inspection. A clear journal
+  alone cannot verify Explorer visibility.
 
 ### Layout recovery
 

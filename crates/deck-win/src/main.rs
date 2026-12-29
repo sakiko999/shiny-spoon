@@ -67,6 +67,17 @@ fn main() {
                 std::process::exit(1);
             }
         }
+        CliCommand::Diagnose => {
+            guard::attach_parent_console();
+            let report = deck_core::diagnostics::ProfileReport::inspect(
+                win_util::profile_dir(),
+                guard::is_instance_running(),
+            );
+            println!("{}", report.json());
+            if !report.ok() {
+                std::process::exit(1);
+            }
+        }
         CliCommand::RecoverLayout => {
             guard::attach_parent_console();
             let Some(_lock) = SingleInstanceGuard::try_acquire() else {

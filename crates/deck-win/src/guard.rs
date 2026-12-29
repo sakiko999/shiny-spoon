@@ -30,6 +30,7 @@ pub enum CliCommand {
     Run { trial: bool },
     Restore,
     RecoverLayout,
+    Diagnose,
     Quit,
     Guard { pid: u32 },
     Watch { pid: u32 },
@@ -44,6 +45,7 @@ pub fn parse_cli(args: &[String]) -> Result<CliCommand, String> {
         ("", 0) => Ok(CliCommand::Run { trial: false }),
         ("--try", 1) => Ok(CliCommand::Run { trial: true }),
         ("--restore", 1) => Ok(CliCommand::Restore),
+        ("--diagnose", 1) => Ok(CliCommand::Diagnose),
         ("--recover-layout", 1) => Ok(CliCommand::RecoverLayout),
         ("--quit", 1) => Ok(CliCommand::Quit),
         ("--guard" | "--watch", 2) => {
@@ -72,6 +74,7 @@ pub fn usage_text() -> &'static str {
        (none)      Launch Desktop + Glass Taskbar, or toggle existing instance\n\
        --try       Safe trial mode (does NOT hide native taskbar or desktop icons)\n\
        --restore   Quit this profile and restore pending native desktop state\n\
+       --diagnose  Inspect this profile and print a read-only JSON report\n\
        --recover-layout  Recover a missing or corrupt board from local backups\n\
        --quit      Gracefully exit the running SmoothDeck instance\n\
        --version   Print version information\n\
@@ -247,6 +250,7 @@ mod tests {
             vec!["--watch", "0"],
             vec!["--guard", "7", "8"],
             vec!["--recover-layout", "--try"],
+            vec!["--diagnose", "--restore"],
         ] {
             assert!(parse_cli(&args.into_iter().map(String::from).collect::<Vec<_>>()).is_err());
         }
@@ -254,6 +258,7 @@ mod tests {
             parse_cli(&["--try".into()]),
             Ok(CliCommand::Run { trial: true })
         );
+        assert_eq!(parse_cli(&["--diagnose".into()]), Ok(CliCommand::Diagnose));
         assert_eq!(parse_cli(&["--restore".into()]), Ok(CliCommand::Restore));
     }
 

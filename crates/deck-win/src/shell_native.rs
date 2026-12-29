@@ -10,7 +10,7 @@
 //!   raised `WorkerW`) so SmoothDeck stays below normal windows and survives `Win+D`.
 
 use crate::win_util::{data_dir, hwnd, MonitorInfo};
-use deck_core::shell::{ShellJournal, TaskbarSnapshot};
+use deck_core::shell::{ShellJournal, TaskbarSnapshot, STATE_FILE_NAME};
 use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -39,7 +39,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOPMOST,
 };
 
-const STATE_FILE_NAME: &str = "native_shell_state.json";
 const EXPLORER_SHOW_DESKTOP_CMD: usize = 407;
 
 /// Guards against late async re-hide jobs once teardown or restoration begins.

@@ -30,3 +30,4 @@ exe = str(build / "release" / "smoothdeck.exe")
 run(sys.executable, "scripts/check_release.py", exe)
 if os.name == "nt":
     run(exe, "--version")
+    run(sys.executable, "scripts/check_cli.py", exe)

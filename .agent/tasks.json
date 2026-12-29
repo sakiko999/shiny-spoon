@@ -644,6 +644,27 @@
     "evidence": "五项核心测试覆盖空目录、版本迁移、隐私、未保存编辑和日志状态。损坏的第一份备份会跳过，不可读的第一份会停止，两种结果都与真实恢复调用比对。Linux 测试及 Windows GNU Clippy 通过，待 CLI 和原生 Windows 核验。"
   },
   {
+    "id": "DIAG-002",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/guard.rs",
+      "crates/deck-win/src/main.rs",
+      "crates/deck-win/src/shell_native.rs",
+      "scripts/check_cli.py",
+      "scripts/verify.py",
+      "README.md",
+      "docs/ENGINEERING.md"
+    ],
+    "depends": [
+      "DIAG-001"
+    ],
+    "accept": "新增 --diagnose 只读 JSON 命令。禁止创建配置目录、改写布局、接管或发出窗口消息。实际二进制的隔离配置检查纳入 Windows 验证。",
+    "evidence": "旧版 EXE 缺少诊断选项，加入命令后通过 scripts/verify.py、37 项 Wine Windows 单测和 Windows Python 隔离冒烟。逐次检查缺失、旧版、损坏、跨版本、日志和未保存副本，无文件变更，恢复命令与备份序号相符。待原生 Windows 验收。"
+  },
+  {
     "id": "LAYOUT-001",
     "milestone": "0.4",
     "priority": 0,

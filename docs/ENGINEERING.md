@@ -11,7 +11,7 @@
 
 从仓库根目录运行 `python scripts/verify.py`（Linux 可用 python3）。Python 3.11+、rustup、固定工具链见 rust-toolchain.toml。Linux 需 gcc-mingw-w64-x86-64 和 `rustup target add x86_64-pc-windows-gnu`，Windows 需 Visual Studio C++ Build Tools 与 Windows SDK。首次执行 `cargo fetch --locked`，离线可设置 CARGO_NET_OFFLINE=true。
 
-入口检查排期和调度测试、桌面验收脚本的只读判定测试、rustfmt、核心测试、全目标 Clippy 和 release 构建。Windows 还运行 deck-win 单元测试和 --version。普通 CI 禁止接管桌面。Windows GNU 交叉编译不能证明 MSVC 或图形行为。涉及发布、存储和恢复的变更要求双平台通过并注明未覆盖的失效场景。
+入口检查排期和调度测试、桌面验收脚本的只读判定测试、rustfmt、核心测试、全目标 Clippy 和 release 构建。Windows 还运行 deck-win 单元测试、--version 和隔离的命令行冒烟测试。普通 CI 禁止接管桌面。Windows GNU 交叉编译不能证明 MSVC 或图形行为。涉及发布、存储和恢复的变更要求双平台通过并注明未覆盖的失效场景。
 
 构建后通过 `scripts/check_release.py` 读取 EXE 的资源表。Windows 用只读资源映射，Linux 用 MinGW binutils 的 `x86_64-w64-mingw32-windres` 提取。两者都校验嵌入清单中的 PerMonitorV2、长路径支持、asInvoker 与 uiAccess，以及文件名、产品名和工作区版本。即使编译脚本仅警告资源编译失败，缺失资源的产物也无法通过检查。可在仓库根目录对已有文件单独运行检查。
 
@@ -36,3 +36,9 @@ python tests/windows/trial.py --disposable-vm target/release/smoothdeck.exe
 ```
 
 脚本使用全新临时目录，检查宿主进程、布局生成、原生任务栏及图标可见性、主工作区和退出结果。终端输出包含证据目录。此测试通过工作区变化检测意外的 AppBar 占位，不覆盖多屏、完整接管或强制终止场景。
+
+## 配置诊断与测试
+
+用 PowerShell 执行 `$report = .\smoothdeck.exe --diagnose | ConvertFrom-Json`。先校验 `$LASTEXITCODE`、`$report.schema`（当前为 1）和 `$report.instance_running`。退出码 0 表示离线配置可正常加载或首次启动，1 表示需要检查，2 表示参数无效。只读检查没有占用配置锁，在线结果仅供参考。报告仅输出状态、版本和计数，不包含原始路径、文件内容、异常或应用名。
+
+Windows 运行 `python scripts/check_cli.py target/release/smoothdeck.exe` 可单独核验。测试使用临时目录和虚构数据，逐次比对诊断前后的文件字节和最后修改时间，再用 --recover-layout 验证备份序号、损坏归档及未来版本保护。全程不启动桌面，不执行 --restore，不向正在运行的实例发送窗口消息。
