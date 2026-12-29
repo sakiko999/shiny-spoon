@@ -1381,7 +1381,7 @@
     "id": "QA-013",
     "milestone": "0.4",
     "priority": 2,
-    "status": "ready",
+    "status": "done",
     "risk": "L1",
     "scope": [
       "crates/deck-core/tests/search_folder_fallback.rs"
@@ -1389,7 +1389,8 @@
     "depends": [
       "QA-003"
     ],
-    "accept": "覆盖同名文件夹跨页、空文件夹与目录别名。对仅命中文件夹名的结果，验证启动目标去重、可回到原始位置，改名后无残留旧结果。"
+    "accept": "覆盖同名文件夹跨页、空文件夹与目录别名。对仅命中文件夹名的结果，验证启动目标去重、可回到原始位置，改名后无残留旧结果。",
+    "evidence": "crates/deck-core/tests/search_folder_fallback.rs"
   },
   {
     "id": "UX-001",
