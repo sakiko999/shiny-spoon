@@ -39,10 +39,12 @@ fn read_primary(path: &Path) -> io::Result<Option<Vec<u8>>> {
 
 /// Only a missing layout without any history means first launch.
 pub fn load_board(path: &Path) -> io::Result<Board> {
-    match read_primary(path)? {
-        Some(bytes) => decode_board(&bytes),
-        None => Ok(Board::default()),
-    }
+    Ok(load_existing_board(path)?.unwrap_or_default())
+}
+
+/// Distinguish first launch from an intentionally empty desktop.
+pub fn load_existing_board(path: &Path) -> io::Result<Option<Board>> {
+    read_primary(path)?.as_deref().map(decode_board).transpose()
 }
 
 fn decode_board(bytes: &[u8]) -> io::Result<Board> {

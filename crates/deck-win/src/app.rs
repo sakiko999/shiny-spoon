@@ -39,7 +39,7 @@ use deck_core::model::{
     FolderSize, ItemLocation, Settings, Slot, ThemeMode,
 };
 use deck_core::search::{search_apps, SearchResult};
-use deck_core::store::{format_hotkey, load_board, save_board};
+use deck_core::store::{format_hotkey, load_existing_board, save_board_with_backups};
 use deck_core::taskbar::{
     merge_taskbar_entries, reserved_bottom_dip, RunningWindow, TaskbarEntry, TaskbarHit,
 };
@@ -191,7 +191,7 @@ pub struct App {
 }
 
 fn layout_error(error: std::io::Error) -> windows::core::Error {
-    let message = format!("Could not load or save {}. Back up the file and check its format and permissions before restarting SmoothDeck.\n\n{error}", board_path().display());
+    let message = format!("Could not load or save {}. Check permissions and back up the profile folder. For a missing or damaged layout, close SmoothDeck and run smoothdeck.exe --recover-layout.\n\n{error}", board_path().display());
     unsafe {
         use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
         let _ = MessageBoxW(
@@ -206,14 +206,19 @@ fn layout_error(error: std::io::Error) -> windows::core::Error {
 
 impl App {
     pub fn new(trial: bool) -> windows::core::Result<Self> {
-        let mut board = load_board(&board_path()).map_err(layout_error)?;
+        let path = board_path();
+        let existing = load_existing_board(&path).map_err(layout_error)?;
         let host = create_host_window()?;
         let monitor = monitor_primary();
         let desktop = create_desktop_window(&monitor)?;
 
         let catalog = discover_installed_apps();
-        populate_initial_board(&mut board, catalog.clone());
-        save_board(&board_path(), &board).map_err(layout_error)?;
+        let board = existing.unwrap_or_else(|| {
+            let mut fresh = Board::default();
+            populate_initial_board(&mut fresh, catalog.clone());
+            fresh
+        });
+        save_board_with_backups(&path, &board).map_err(layout_error)?;
 
         let text_scale = text_scale_factor();
         let dark = effective_dark(&board.settings);
@@ -410,7 +415,7 @@ impl App {
         // when an edit gesture produces multiple saves.
         use std::sync::atomic::{AtomicBool, Ordering};
         static WARNED: AtomicBool = AtomicBool::new(false);
-        match save_board(&board_path(), &self.board) {
+        match save_board_with_backups(&board_path(), &self.board) {
             Ok(()) => WARNED.store(false, Ordering::Relaxed),
             Err(error) if !WARNED.swap(true, Ordering::Relaxed) => {
                 let _ = layout_error(error);

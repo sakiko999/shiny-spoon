@@ -162,7 +162,7 @@
     "id": "STORAGE-005",
     "milestone": "0.4",
     "priority": 0,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-core/src/store.rs",
@@ -176,7 +176,8 @@
       "STORAGE-003",
       "STORAGE-004"
     ],
-    "accept": "桌面保存使用轮换备份，--recover-layout 仅在主程序退出后显式恢复，拒绝替换有效或更新版本的布局。启动迁移保留原始历史快照。"
+    "accept": "桌面保存使用轮换备份，--recover-layout 仅在主程序退出后显式恢复，拒绝替换有效或更新版本的布局。启动迁移保留原始历史快照。",
+    "evidence": "verify.py 通过；Wine 运行 --help、--version、--recover-layout 正反例，第二份恢复、原件保留、有效和新版拒绝通过。等待 Windows 实机。"
   },
   {
     "id": "SHELL-001",

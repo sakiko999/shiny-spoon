@@ -33,6 +33,7 @@ const MIN_CRASH_UPTIME: Duration = Duration::from_secs(60);
 pub enum CliCommand {
     Run { trial: bool },
     Restore,
+    RecoverLayout,
     Quit,
     Guard { pid: u32 },
     Watch { pid: u32 },
@@ -47,6 +48,7 @@ pub fn parse_cli(args: &[String]) -> Result<CliCommand, String> {
         "" => Ok(CliCommand::Run { trial: false }),
         "--try" => Ok(CliCommand::Run { trial: true }),
         "--restore" => Ok(CliCommand::Restore),
+        "--recover-layout" if args.len() == 1 => Ok(CliCommand::RecoverLayout),
         "--quit" => Ok(CliCommand::Quit),
         "--guard" => {
             let pid = args
@@ -76,6 +78,7 @@ pub fn usage_text() -> &'static str {
        (none)      Launch Desktop + Glass Taskbar, or toggle existing instance\n\
        --try       Safe trial mode (does NOT hide native taskbar or desktop icons)\n\
        --restore   Immediately restore native Windows taskbar and desktop icons\n\
+       --recover-layout  Recover a missing or corrupt board from local backups\n\
        --quit      Gracefully exit the running SmoothDeck instance\n\
        --version   Print version information\n\
        --help      Show this help message"

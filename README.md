@@ -33,9 +33,24 @@ A **Windows 11** native Bento Desktop and floating Glass Taskbar replacement bui
 | `smoothdeck.exe` | Launch persistent Bento Desktop + Glass Taskbar (or toggle Overlay on existing instance) |
 | `smoothdeck.exe --try` | **Safe Trial Mode**: does **not** hide native taskbar or desktop icons, skips AppBar reservation and watchdog, and floats the Glass Taskbar cleanly above Windows' native taskbar |
 | `smoothdeck.exe --restore` | Immediately restore the native Windows taskbar and desktop icons (works standalone at any time) |
+| `smoothdeck.exe --recover-layout` | Restore a missing or damaged layout from the newest readable local backup with SmoothDeck closed |
 | `smoothdeck.exe --quit` | Gracefully shut down the running SmoothDeck instance and wait for exit |
 | `smoothdeck.exe --version` | Print version information |
 | `smoothdeck.exe --help` | Show CLI usage |
+
+### Layout recovery
+
+SmoothDeck keeps the previous three layouts next to `%LOCALAPPDATA%\SmoothDeck\board.json`
+(or in `SMOOTHDECK_HOME` when set). The newest snapshot is `board.json.1.bak`.
+Unchanged saves do not rotate backups. Legacy v1 folders keep their original
+one-cell footprint unless an explicit card size was saved.
+
+If a layout is missing or corrupt, close SmoothDeck, copy the profile folder
+somewhere safe, then run `smoothdeck.exe --recover-layout` from a terminal.
+Recovery preserves the damaged bytes in a new `board.json.damaged.N` file and
+skips invalid snapshots. It refuses to overwrite a valid or newer layout. It
+does not start the desktop or change Explorer. Use `--restore` for Explorer
+visibility and taskbar recovery.
 
 ### Upgraded DirectWrite Text Rendering & Windows 11 Text Size (`100%–225%`)
 - **Dedicated `TextEngine` / `TextSurface` (`crates/deck-win/src/text.rs`)**:

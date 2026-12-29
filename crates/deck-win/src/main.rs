@@ -59,6 +59,22 @@ fn main() {
         CliCommand::Watch { pid } => {
             guard::watch_parent(pid);
         }
+        CliCommand::RecoverLayout => {
+            guard::attach_parent_console();
+            let Some(_lock) = SingleInstanceGuard::try_acquire() else {
+                eprintln!(
+                    "Cannot lock the profile. Close SmoothDeck before recovering the layout."
+                );
+                std::process::exit(1);
+            };
+            match deck_core::store::restore_board_backup(&win_util::board_path()) {
+                Ok(source) => println!("Recovered layout from {}", source.display()),
+                Err(error) => {
+                    eprintln!("Layout recovery failed: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
         CliCommand::Restore => {
             guard::attach_parent_console();
             shell_native::restore_all_blocking();

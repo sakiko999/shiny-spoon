@@ -93,3 +93,14 @@ fn explicitly_saved_card_sizes_and_grid_settings_win_over_legacy_defaults() {
     assert_eq!(board.settings.icon_size, 64.);
     assert_eq!(board.pages[0].slots[0].span(), (3, 2));
 }
+
+#[test]
+fn an_empty_saved_layout_is_not_a_request_to_rescan_the_desktop() {
+    use deck_core::store::load_existing_board;
+    let profile = Profile::from_json("empty-profile", r#"{"version":2,"pages":[]}"#);
+    let loaded = load_existing_board(&profile.0).unwrap().unwrap();
+    assert!(loaded.pages[0].slots.is_empty());
+    assert!(loaded.dock.is_empty());
+    fs::remove_file(&profile.0).unwrap();
+    assert!(load_existing_board(&profile.0).unwrap().is_none());
+}
