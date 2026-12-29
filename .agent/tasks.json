@@ -1968,6 +1968,23 @@
     "accept": "构造带中英姓名、敏感标记、路径、启动参数、URL 查询、监视器名称的虚构布局和恢复记录，覆盖有效、损坏、未来版本及未保存副本。核对诊断输出的字段集合和白名单状态，不能含测试标记或改变任一文件。仅用临时目录。"
   },
   {
+    "id": "BUILD-001",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "scripts/build_candidate.py",
+      "scripts/test_build_candidate.py",
+      "docs/ENGINEERING.md"
+    ],
+    "depends": [
+      "QA-007"
+    ],
+    "accept": "提供可选的 Linux 到 Windows GNU 验收构建入口，消除源码目录、Cargo 缓存前缀和 PE 时间戳差异。固定工具链与输入，在两个不同路径、独立输出目录验证 EXE 是否逐字节一致，复核资源与预期摘要。保留默认 CI。",
+    "evidence": "两次普通构建的摘要不同。固定 Rust 1.90.0、MinGW GCC 14-posix 和 GNU ld 2.44，在两个检出路径用独立输出目录重建候选，EXE 逐字节一致，资源正确且 PE 时间戳均为零。拒绝错误摘要和非零时间戳。工程脚本 32 项在 Linux 与 Wine 下的 Windows Python 通过。限相同工具链，待 Windows 原生复核。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

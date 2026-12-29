@@ -54,3 +54,22 @@ python3 scripts/prepare_review.py target/x86_64-pc-windows-gnu/release/smoothdec
 ```
 
 命令先只读校验程序资源，再将该快照与指定的测试脚本、手册、任务清单和文件摘要打包。已有目标文件会被拒绝。脚本不会启动候选程序、采集桌面信息或上传文件。另行传递命令输出的 ZIP 摘要。解压后从包内 README 开始，内容见[验收包使用说明](VM_REVIEW.md)。包内清单仅供查看，验收结论回到开发仓库审核。
+
+## 复核同一源码的 Windows GNU 构建
+
+默认统一验证使用普通构建，链接时间及源码绝对路径可能进入 EXE。同一提交的两个普通构建可以有不同摘要。要在不同检出路径核对相同程序，先固定 Linux 环境、Rust 工具链、Cargo.lock 和 MinGW 版本。以下入口仅用于交叉编译候选，不修改默认 CI、开发构建或当前终端的编译选项。
+
+```bash
+python3 scripts/build_candidate.py
+python3 scripts/prepare_review.py target/gnu-review/x86_64-pc-windows-gnu/release/smoothdeck.exe target/review.zip
+```
+
+在另一个干净检出中，用第一条命令输出的 **EXE** 摘要重新构建。不要填 ZIP 或 Git 提交的摘要。可通过 `--target-dir` 指定独立编译目录。
+
+```bash
+python3 scripts/build_candidate.py --expect-sha256 "$EXPECTED_EXE_SHA256"
+```
+
+脚本只在 Cargo 子进程内设置编译选项。它替换已有的 `RUSTFLAGS` 与 `CARGO_ENCODED_RUSTFLAGS`，将仓库和 Cargo 缓存路径映射到 `/src`、`/cargo`，并要求 GNU 链接器将 PE 时间戳置零。默认输出为 `target/gnu-review`。资源校验失败、PE 头时间戳非零或预期摘要不匹配时命令失败，不启动程序。锁定的依赖已缓存时可加 `CARGO_NET_OFFLINE=true`。
+
+这项对照仅覆盖相同编译环境的不同检出路径。变更系统工具链、依赖来源、Cargo 配置或构建目标后，必须重新比对。不同程序摘要的桌面记录不能混用。文件摘要用于识别构建，签名与可信来源仍须单独确认。
