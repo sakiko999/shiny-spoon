@@ -1837,6 +1837,25 @@
     "evidence": "主栏与 +N 共用目标快照，左击在松开时检查实际命中、程序、固定位置、窗口集合和当前所属进程、线程。移出溢出项、滚动、焦点丢失及取消捕获会丢弃旧点击。Wine 下 62 项 Windows 单测和全目标 Clippy 通过，待 Win11 实际输入验证。"
   },
   {
+    "id": "STORAGE-010",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/win_util.rs",
+      "crates/deck-win/src/shell_native.rs",
+      "scripts/check_cli.py",
+      "docs/ENGINEERING.md"
+    ],
+    "depends": [
+      "STORAGE-005",
+      "DIAG-002"
+    ],
+    "accept": "查找布局和桌面日志路径不应初始化目录。--recover-layout 在缺少主文件和历史、主文件有效或版本过新时保持文件树不变，恢复成功只写布局和必要归档。没有日志时退出或恢复不创建目录。",
+    "evidence": "Wine 下用真实 EXE 复现空配置时 --quit、--restore 和 --recover-layout 各创建 3 个目录，修改后均为 0。check_cli 在拒绝时比对完整配置树、成功时核对仅写主文件和归档。verify.py、MSVC 目标检查及 LLVM 资源校验通过，待 Windows 原生。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

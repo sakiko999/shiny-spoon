@@ -41,4 +41,4 @@ python tests/windows/trial.py --disposable-vm target/release/smoothdeck.exe
 
 用 PowerShell 执行 `$report = .\smoothdeck.exe --diagnose | ConvertFrom-Json`。先校验 `$LASTEXITCODE`、`$report.schema`（当前为 1）和 `$report.instance_running`。退出码 0 表示离线配置可正常加载或首次启动，1 表示需要检查，2 表示参数无效。只读检查没有占用配置锁，在线结果仅供参考。报告仅输出状态、版本和计数，不包含原始路径、文件内容、异常或应用名。
 
-Windows 运行 `python scripts/check_cli.py target/release/smoothdeck.exe` 可单独核验。测试使用临时目录和虚构数据，逐次比对诊断前后的文件字节和最后修改时间，再用 --recover-layout 验证备份序号、损坏归档及未来版本保护。全程不启动桌面，不执行 --restore，不向正在运行的实例发送窗口消息。
+Windows 运行 `python scripts/check_cli.py target/release/smoothdeck.exe` 可单独核验。测试使用临时目录和虚构数据，逐次比对诊断前后的文件字节和最后修改时间，再用 --recover-layout 验证备份序号、损坏归档及未来版本保护。找不到布局和历史、主文件仍有效或版本过新时，整个目录树应保持不变。恢复成功时仅允许写入主布局和必需的损坏归档。全程不启动桌面，不执行 --restore，不向正在运行的实例发送窗口消息。

@@ -42,6 +42,11 @@ def exercise(exe, root):
         check(layout["recover_from"] == backup and layout["unsaved"] == unsaved, "wrong candidates")
         return layout["backups"]
 
+    def refuse_recovery():
+        before = snapshot(root)
+        run("--recover-layout", expected=1)
+        check(snapshot(root) == before, "refused recovery changed the profile tree")
+
     version_line = run("--version", expected=0).stdout.decode("ascii").strip()
     check(version_line.startswith("SmoothDeck "), "missing version")
     version = version_line.split()[-1]
@@ -49,11 +54,13 @@ def exercise(exe, root):
     run("--diagnose", "extra", expected=2)
     diagnose(0, "missing", "first_run")
     check(not home.exists(), "diagnosis created a profile")
+    refuse_recovery()
     home.mkdir()
     board = home / "board.json"
     legacy = b'{"version":1,"pages":[{"id":"PRIVATE-name"}]}'
     board.write_bytes(legacy)
     diagnose(0, "legacy", "migrate_on_start")
+    refuse_recovery()
 
     damaged = b"{PRIVATE-unreadable"
     board.write_bytes(damaged)
@@ -61,7 +68,14 @@ def exercise(exe, root):
     (home / "board.json.2.bak").write_bytes(legacy)
     backups = diagnose(1, "invalid", "recover_layout", backup=2)
     check(backups == ["invalid", "legacy", "missing"], "wrong backup order")
+    before = snapshot(root)
     run("--recover-layout", expected=0)
+    after = snapshot(root)
+    archive = (home / "board.json.damaged.1").relative_to(root)
+    check(after.keys() == before.keys() | {archive}, "recovery created unrelated files")
+    for name, details in before.items():
+        if name != board.relative_to(root):
+            check(after[name] == details, "recovery changed a backup or unrelated file")
     check(board.read_bytes() == legacy, "recovery did not use the advertised snapshot")
     check((home / "board.json.damaged.1").read_bytes() == damaged, "damaged bytes lost")
     diagnose(1, "legacy", "migrate_on_start")  # broken history still needs attention
@@ -69,12 +83,13 @@ def exercise(exe, root):
     newer = b'{"version":4444,"pages":"PRIVATE-future"}'
     board.write_bytes(newer)
     diagnose(1, "newer", "upgrade_required")
-    run("--recover-layout", expected=1)
+    refuse_recovery()
     check(board.read_bytes() == newer, "recovery overwrote a newer profile")
 
     board.write_bytes(b'{"version":2,"pages":[]}')
     (home / "board.json.1.bak").unlink()
     diagnose(0, "valid", "none")
+    refuse_recovery()
     (home / "board.json.unsaved.1").write_bytes(legacy)
     journal = home / "native_shell_state.json"
     journal.write_bytes(

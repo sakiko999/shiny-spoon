@@ -9,7 +9,7 @@
 //! - Desktop Z-order anchoring directly above Explorer's desktop host (`Progman` or
 //!   raised `WorkerW`) so SmoothDeck stays below normal windows and survives `Win+D`.
 
-use crate::win_util::{data_dir, hwnd, MonitorInfo};
+use crate::win_util::{hwnd, profile_dir, MonitorInfo};
 use deck_core::shell::{ShellJournal, TaskbarSnapshot, STATE_FILE_NAME};
 use std::io;
 use std::path::PathBuf;
@@ -65,7 +65,7 @@ pub enum DesktopAnchor {
 }
 
 fn state_file_path() -> PathBuf {
-    data_dir().join(STATE_FILE_NAME)
+    profile_dir().join(STATE_FILE_NAME)
 }
 
 fn active_journal() -> Option<ShellJournal> {

@@ -163,7 +163,7 @@ pub fn data_dir() -> PathBuf {
 }
 
 pub fn board_path() -> PathBuf {
-    data_dir().join("board.json")
+    profile_dir().join("board.json")
 }
 
 pub fn icons_dir() -> PathBuf {
