@@ -896,6 +896,24 @@
     "evidence": "先复现 12 个不同入口仅返回 5 项及重复 ID 误删。3 项专用测试与 112 项核心测试通过，覆盖去重、搜索、固定、取消固定和别名，Windows GNU Clippy 通过。待实际启动参数及 URI 回归验收。"
   },
   {
+    "id": "TASKBAR-005",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/taskbar.rs",
+      "crates/deck-core/tests/taskbar_pipeline.rs",
+      "README.md"
+    ],
+    "depends": [
+      "TASKBAR-004",
+      "TARGET-001"
+    ],
+    "accept": "同一 EXE 有参数或工作目录不同的多个固定入口时，不把没有具体启动信息的运行窗强行分配给第一个入口。保留准确 AUMID 优先与完全等价目标的合并。",
+    "evidence": "重现参数不同的同一 EXE 错归首个固定项。8 项任务栏管线测试和 Windows GNU Clippy 通过，包括互换顺序、等价副本、工作目录和准确 AUMID。待真实多配置窗口验证。"
+  },
+  {
     "id": "INPUT-001",
     "milestone": "0.4",
     "priority": 1,

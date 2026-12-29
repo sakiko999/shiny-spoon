@@ -119,6 +119,10 @@ their arguments or working directories differ. HTTP and HTTPS links retain
 case-sensitive paths, queries and fragments. The original launch parameters
 stay unchanged in your layout.
 
+When multiple pins launch different profiles of the same executable, a
+running window with no identifying app ID appears in its own taskbar group.
+This keeps window actions separate from the profile shortcuts.
+
 ### Background Studio & Performance Architecture
 - **Live Glass & Animated Scenes**: **Transparent Glass** (`FrostedGlass`), **Deep Desktop Blur** (`LiveDesktopBlur`), 4 built-in HLSL/3D scenes (`Aurora Silk`, `Liquid Nebula`, `Cyber Grid 3D`, `Crystal Warp 3D`) with `Eco` / `Balanced` / `High` quality presets, plus custom image, video (`MediaPlayerSurface`), `.obj` 3D model, and `.hlsl` shader uploads copied to `%LOCALAPPDATA%\SmoothDeck\backgrounds\`.
 - **Off-Thread VSync GPU Renderer**: Shaders render on a dedicated `"smoothdeck-gpu"` thread paced by `DwmFlush()`. Animated backgrounds and video pause on battery power, in remote or disconnected sessions, while locked, and when covered by a fullscreen application. Playback resumes only when every pause condition clears.

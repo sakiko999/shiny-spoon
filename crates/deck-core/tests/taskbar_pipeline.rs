@@ -254,3 +254,59 @@ fn unpin_menus_resolve_exact_targets_after_reordering_or_reject_stale_actions() 
         None
     );
 }
+
+#[test]
+fn shared_executable_with_different_profiles_cannot_capture_an_unrelated_window() {
+    let mut personal = pin();
+    if let AppTarget::Executable { args, workdir, .. } = &mut personal.target {
+        *args = "--profile Personal".into();
+        *workdir = "C:/Users/One".into();
+    }
+    let mut app = window(22, "editor");
+    app.is_active = true;
+    let mut second = personal.clone();
+    second.id = "second".into();
+    for (arg, dir) in [
+        ("--profile personal", "C:/Users/One"),
+        ("--profile Personal", "C:/Users/Two"),
+        ("", ""),
+    ] {
+        if let AppTarget::Executable { args, workdir, .. } = &mut second.target {
+            *args = arg.into();
+            *workdir = dir.into();
+        }
+        for pins in [
+            [personal.clone(), second.clone()],
+            [second.clone(), personal.clone()],
+        ] {
+            let entries = merge_taskbar_entries(&pins, std::slice::from_ref(&app), &[]);
+            assert_eq!(entries.len(), 3, "{arg}, {dir}");
+            assert!(entries[..2]
+                .iter()
+                .all(|e| e.windows.is_empty() && !e.is_active));
+            assert!(!entries[2].is_pinned && entries[2].is_active);
+            assert_eq!(entries[2].windows, std::slice::from_ref(&app));
+        }
+    }
+    let mut alias = personal.clone();
+    alias.id = "alias".into();
+    if let AppTarget::Executable { path, workdir, .. } = &mut alias.target {
+        *path = r"C:\Tools\editor.exe".into();
+        *workdir = r"c:\users\ONE".into();
+    }
+    let entries =
+        merge_taskbar_entries(&[personal.clone(), alias], std::slice::from_ref(&app), &[]);
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0].windows, std::slice::from_ref(&app));
+    assert!(entries[1].windows.is_empty());
+
+    let mut shell = pin();
+    shell.id = "shell".into();
+    shell.target = AppTarget::ShellApp {
+        aumid: "Suite.Editor".into(),
+    };
+    app.aumid = Some("Suite.Editor".into());
+    let entries = merge_taskbar_entries(&[personal, second, shell], &[app], &[]);
+    assert_eq!(entries.len(), 3);
+    assert_eq!(entries[2].windows[0].hwnd, 22);
+}

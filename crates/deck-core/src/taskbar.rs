@@ -343,18 +343,28 @@ fn aumid_matches_stem(aumid_low: &str, win_stem: &str) -> bool {
 
 // Normalize once per pin and window in a refresh. A weak match must never
 // take precedence over an exact identity later in the user's pin order.
+#[derive(PartialEq)]
 enum PinIdentity {
     Shell(String),
-    Exe { path: String, stem: String },
+    Exe {
+        path: String,
+        stem: String,
+        launch: Option<String>,
+    },
     Other,
 }
 
 impl From<&AppItem> for PinIdentity {
     fn from(item: &AppItem) -> Self {
         match &item.target {
-            AppTarget::Executable { path, .. } => Self::Exe {
+            AppTarget::Executable {
+                path,
+                args,
+                workdir,
+            } => Self::Exe {
                 path: normalize_path(path),
                 stem: normalize_exe_stem(path),
+                launch: (!args.is_empty() || !workdir.is_empty()).then(|| item.dedup_key()),
             },
             AppTarget::ShellApp { aumid } => Self::Shell(normalize_aumid(aumid)),
             _ => Self::Other,
@@ -382,11 +392,15 @@ fn matched_pin(pins: &[PinIdentity], win: &RunningWindow) -> Option<usize> {
         return None;
     }
     let actual = normalize_path(&win.exe_path);
-    if let Some(index) = pins
+    let mut exact = pins
         .iter()
-        .position(|pin| matches!(pin, PinIdentity::Exe { path, .. } if path == &actual))
-    {
-        return Some(index);
+        .enumerate()
+        .filter(|(_, pin)| matches!(pin, PinIdentity::Exe { path, .. } if path == &actual));
+    if let Some((index, first)) = exact.next() {
+        // A running window does not tell us the launch parameters. Keep
+        // different profiles separate instead of routing focus/close actions
+        // to an arbitrary pin. Equivalent aliases may share the first pin.
+        return exact.all(|(_, pin)| pin == first).then_some(index);
     }
 
     // Support renamed installations and shell aliases only if unambiguous.
