@@ -5,6 +5,7 @@ use crate::layout::{ItemPage, Typography, MIN_VIEW_HEIGHT, MIN_VIEW_WIDTH};
 use crate::model::{AppItem, AppTarget, MAX_DOCK_ITEMS};
 use smooth_shapes::{rect, Rect};
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 
 pub const TASKBAR_BOTTOM_MARGIN: f32 = 10.0;
 pub const TASKBAR_OUTER_MARGIN: f32 = 12.0;
@@ -53,7 +54,7 @@ pub enum RunIndicator {
 /// Unified taskbar app entry: a pinned app, an unpinned running app group, or both merged.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TaskbarEntry {
-    /// Stable compositor key (pinned `AppItem.id`, or canonical group key for running-only apps).
+    /// Runtime key shared by rendering, hit testing, drag validation and menus.
     pub key: String,
     /// Friendly display name.
     pub name: String,
@@ -458,6 +459,49 @@ fn synthesized_target(win: &RunningWindow) -> AppTarget {
     }
 }
 
+/// Preserve ordinary IDs. Running group keys always contain a colon, so
+/// reserve that namespace and disambiguate imported duplicates independently
+/// of which windows happen to be open. Only identical copies need an ordinal.
+fn pin_keys(pins: &[AppItem]) -> impl Iterator<Item = String> + '_ {
+    let mut counts = HashMap::with_capacity(pins.len());
+    for pin in pins {
+        *counts.entry(pin.id.as_str()).or_insert(0usize) += 1;
+    }
+    let mut seen = HashMap::new();
+    pins.iter().map(move |pin| {
+        if !pin.id.is_empty() && !pin.id.contains(':') && counts[pin.id.as_str()] == 1 {
+            return pin.id.clone();
+        }
+        // The hash only lives within this build. Ordinals also disambiguate
+        // collisions, without embedding arguments or private paths in keys.
+        let mut state = DefaultHasher::new();
+        (
+            &pin.id,
+            &pin.name,
+            &pin.target,
+            &pin.icon_path,
+            &pin.accent_hex,
+        )
+            .hash(&mut state);
+        let hash = state.finish();
+        let occurrence = seen.entry(hash).or_insert(0usize);
+        *occurrence += 1;
+        format!("pin:{hash:016x}:{occurrence}")
+    })
+}
+
+/// Reject stale menu/drag actions if a refresh or another edit changed the pin.
+pub fn resolve_pin(pinned: &[AppItem], entries: &[TaskbarEntry], key: &str) -> Option<usize> {
+    let entry = entries.iter().find(|e| e.is_pinned && e.key == key)?;
+    let index = entry.pin_index?;
+    let pin = pinned.get(index)?;
+    (pin.target == entry.target
+        && pin.name == entry.name
+        && pin.icon_path == entry.icon_path
+        && pin_keys(pinned).nth(index)?.as_str() == key)
+        .then_some(index)
+}
+
 /// Merge pinned `board.dock` apps with currently running windows, deduplicating matches
 /// and preserving stable ordering for unpinned running apps across focus changes.
 pub fn merge_taskbar_entries(
@@ -468,8 +512,9 @@ pub fn merge_taskbar_entries(
     let mut entries: Vec<TaskbarEntry> = pinned
         .iter()
         .enumerate()
-        .map(|(i, item)| TaskbarEntry {
-            key: item.id.clone(),
+        .zip(pin_keys(pinned))
+        .map(|((i, item), key)| TaskbarEntry {
+            key,
             name: item.name.clone(),
             target: item.target.clone(),
             icon_path: item.icon_path.clone(),

@@ -860,6 +860,24 @@
     "evidence": "已接入菜单与溢出列表的滚轮和分页按钮，复用页码控件，刷新命中区域并限制非左键执行命令。Windows GNU 全目标 Clippy 与 Wine 下 22 项 deck-win 测试通过，待原生合成、焦点与真实窗口回归。"
   },
   {
+    "id": "TASKBAR-004",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/taskbar.rs",
+      "crates/deck-core/tests/taskbar_pipeline.rs",
+      "crates/deck-win/src/app/taskbar_input.rs",
+      "tests/windows/README.md"
+    ],
+    "depends": [
+      "TASKBAR-003"
+    ],
+    "accept": "固定项 ID 重复、为空或同运行窗口分组键冲突时，每项仍有独立的视觉与命令标识。拖动与取消固定核对当前目标，失效命令不修改其他项，保留配置中的原始 ID。",
+    "evidence": "先复现 8 项仅 5 个不同命令标识。按重复、空和保留前缀分别处理运行时键，7 项任务栏管线测试通过，含完整重复、拖动后解析、过期菜单和普通项稳定性。Windows GNU Clippy 通过，待界面验收。"
+  },
+  {
     "id": "INPUT-001",
     "milestone": "0.4",
     "priority": 1,

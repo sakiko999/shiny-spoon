@@ -11,11 +11,11 @@ use crate::win_tracker;
 use crate::window::{
     kill_timer, set_timer, sync_desktop_zorder, DesktopMode, MouseBtn, TIMER_TASKBAR_TOOLTIP,
 };
-use deck_core::edit::{pin_app_to_dock, reorder_dock_pin, unpin_from_dock_by_key};
+use deck_core::edit::{pin_app_to_dock, reorder_dock_pin};
 use deck_core::model::{make_id, AppItem};
 use deck_core::taskbar::{
-    build_chrome_context_menu, build_item_context_menu, hit_test_taskbar, SystemButton,
-    TaskbarEntry, TaskbarHit, TaskbarLayout, TaskbarMenuCmd,
+    build_chrome_context_menu, build_item_context_menu, hit_test_taskbar, resolve_pin,
+    SystemButton, TaskbarEntry, TaskbarHit, TaskbarLayout, TaskbarMenuCmd,
 };
 use std::time::Instant;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
@@ -370,7 +370,8 @@ impl App {
             }
             let destination = self.pending_tb_press.take().and_then(|press| {
                 let key = press.entry_key?;
-                if self.board.dock.get(drag.from_pin_idx)?.id != key {
+                if resolve_pin(&self.board.dock, &self.taskbar_entries, &key)? != drag.from_pin_idx
+                {
                     return None;
                 }
                 pin_target(
@@ -605,7 +606,8 @@ impl App {
                 }
             }
             TaskbarMenuCmd::UnpinFromTaskbar(key) => {
-                if unpin_from_dock_by_key(&mut self.board, &key) {
+                if let Some(index) = resolve_pin(&self.board.dock, &self.taskbar_entries, &key) {
+                    self.board.dock.remove(index);
                     self.save();
                     self.refresh_windows();
                     self.dirty = true;
