@@ -180,6 +180,21 @@
     "evidence": "verify.py 通过；Wine 运行 --help、--version、--recover-layout 正反例，第二份恢复、原件保留、有效和新版拒绝通过。等待 Windows 实机。"
   },
   {
+    "id": "SHELL-005",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "review",
+    "risk": "L4",
+    "scope": [
+      "crates/deck-core/src/shell.rs",
+      "crates/deck-core/src/lib.rs",
+      "crates/deck-core/tests/shell_journal.rs"
+    ],
+    "depends": [],
+    "accept": "兼容原四字段恢复日志，拒绝损坏或不支持的状态。独立验证保留首次状态、分步恢复与失败写入。",
+    "evidence": "5 项 Linux 核心测试通过，含旧日志、分步恢复、写入失败及过时确认。Windows 实机恢复验证待 SHELL-002。"
+  },
+  {
     "id": "SHELL-001",
     "milestone": "0.4",
     "priority": 0,
