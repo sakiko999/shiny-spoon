@@ -1772,7 +1772,7 @@
     "id": "QA-018",
     "milestone": "0.4",
     "priority": 2,
-    "status": "ready",
+    "status": "done",
     "risk": "L1",
     "scope": [
       "crates/deck-core/tests/persistence_history_churn.rs"
@@ -1780,7 +1780,8 @@
     "depends": [
       "QA-001"
     ],
-    "accept": "在测试目录中用 BoardFile 连续多轮提交、原样保存和外部写入冲突。用独立的历史队列核对主布局及最近三代备份的字节，检查冲突分支中的未保存副本不会污染轮换链。"
+    "accept": "在测试目录中用 BoardFile 连续多轮提交、原样保存和外部写入冲突。用独立的历史队列核对主布局及最近三代备份的字节，检查冲突分支中的未保存副本不会污染轮换链。",
+    "evidence": "crates/deck-core/tests/persistence_history_churn.rs"
   },
   {
     "id": "UX-001",
