@@ -99,3 +99,10 @@ cargo build --release --target x86_64-pc-windows-gnu -p deck-win
 ## License
 
 MIT OR Apache-2.0. Depends on `smooth-compose`, `smooth-motion`, and `smooth-shapes` (MIT OR Apache-2.0) from `https://github.com/fursonek/smooth`.
+
+## Development and maintenance
+
+See the [roadmap](ROADMAP.md), [upstream comparison](docs/RESEARCH.md),
+[engineering and Windows verification guide](docs/ENGINEERING.md) and
+[maintenance runbook](docs/MAINTENANCE.md). Run `python scripts/verify.py`
+from the checkout root for the same checks as CI.

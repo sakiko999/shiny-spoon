@@ -1,0 +1,467 @@
+[
+  {
+    "id": "AGENT-001",
+    "milestone": "M0",
+    "priority": 0,
+    "status": "done",
+    "risk": "L4",
+    "scope": [
+      "AGENTS.md"
+    ],
+    "depends": [],
+    "accept": "新会话能定位工具链、规则和任务"
+  },
+  {
+    "id": "AGENT-002",
+    "milestone": "M0",
+    "priority": 0,
+    "status": "done",
+    "risk": "L4",
+    "scope": [
+      ".agent/tasks.json"
+    ],
+    "depends": [],
+    "accept": "路线图可读，依赖环被拒绝"
+  },
+  {
+    "id": "AGENT-003",
+    "milestone": "M0",
+    "priority": 0,
+    "status": "done",
+    "risk": "L4",
+    "scope": [
+      "docs/ENGINEERING.md"
+    ],
+    "depends": [],
+    "accept": "记录模块、性能和产品边界"
+  },
+  {
+    "id": "AGENT-004",
+    "milestone": "M0",
+    "priority": 0,
+    "status": "done",
+    "risk": "L4",
+    "scope": [
+      "scripts/verify.py"
+    ],
+    "depends": [],
+    "accept": "统一入口选择 Linux 交叉或 Windows 原生目标"
+  },
+  {
+    "id": "AGENT-005",
+    "milestone": "M0",
+    "priority": 0,
+    "status": "done",
+    "risk": "L4",
+    "scope": [
+      ".github/workflows/build.yml"
+    ],
+    "depends": [],
+    "accept": "CI 阻止格式、静态检查、测试与构建失败"
+  },
+  {
+    "id": "AGENT-006",
+    "milestone": "M0",
+    "priority": 1,
+    "status": "done",
+    "risk": "L4",
+    "scope": [
+      ".github"
+    ],
+    "depends": [],
+    "accept": "工单与 PR 均要求复现和验收证据"
+  },
+  {
+    "id": "AGENT-007",
+    "milestone": "M0",
+    "priority": 1,
+    "status": "done",
+    "risk": "L4",
+    "scope": [
+      ".github/CODEOWNERS"
+    ],
+    "depends": [],
+    "accept": "保护高风险路径，自动任务越界被拒绝"
+  },
+  {
+    "id": "AGENT-008",
+    "milestone": "M0",
+    "priority": 1,
+    "status": "done",
+    "risk": "L4",
+    "scope": [
+      ".github/workflows/maintenance.yml"
+    ],
+    "depends": [],
+    "accept": "每日规划、受限补丁、可选 PR 和停机开关"
+  },
+  {
+    "id": "STORAGE-001",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/store.rs",
+      "crates/deck-core/tests/storage.rs"
+    ],
+    "depends": [],
+    "accept": "替换失败保留旧文件，覆盖成功可重读，Windows 与 Linux 均通过"
+  },
+  {
+    "id": "STORAGE-002",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/store.rs",
+      "crates/deck-win/src/app.rs",
+      "crates/deck-core/tests/storage.rs"
+    ],
+    "depends": [],
+    "accept": "区分首次启动、损坏和未来版本，后两者不写回且报告原因"
+  },
+  {
+    "id": "STORAGE-003",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/store.rs",
+      "crates/deck-core/tests/storage.rs"
+    ],
+    "depends": [
+      "STORAGE-001",
+      "STORAGE-002"
+    ],
+    "accept": "轮换三份可读备份，模拟主文件损坏后可恢复"
+  },
+  {
+    "id": "STORAGE-004",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/model.rs",
+      "crates/deck-core/tests/migration.rs"
+    ],
+    "depends": [
+      "STORAGE-002"
+    ],
+    "accept": "历史样本升级后固定项和分组保持不变，重复迁移幂等"
+  },
+  {
+    "id": "SHELL-001",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "ready",
+    "risk": "L4",
+    "scope": [
+      "crates/deck-win/src/shell_native.rs"
+    ],
+    "depends": [
+      "STORAGE-001"
+    ],
+    "accept": "复用原子替换，恢复日志写入失败时禁止接管"
+  },
+  {
+    "id": "QA-002",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "tests/windows"
+    ],
+    "depends": [],
+    "accept": "隔离的交互式 Win11 快照下试用与退出，核对任务栏、图标和 AppBar，记录前置条件"
+  },
+  {
+    "id": "SHELL-002",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "ready",
+    "risk": "L4",
+    "scope": [
+      "tests/windows",
+      "crates/deck-win/src/guard.rs"
+    ],
+    "depends": [
+      "QA-002",
+      "SHELL-001"
+    ],
+    "accept": "主进程及进程树终止后核对原始状态，重复恢复无副作用"
+  },
+  {
+    "id": "SHELL-003",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "ready",
+    "risk": "L4",
+    "scope": [
+      "tests/windows",
+      "crates/deck-win/src/shell_native.rs"
+    ],
+    "depends": [
+      "QA-002",
+      "SHELL-001"
+    ],
+    "accept": "Explorer 重启、锁屏唤醒后托盘与桌面恢复"
+  },
+  {
+    "id": "DISPLAY-001",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/window.rs",
+      "tests/windows"
+    ],
+    "depends": [
+      "QA-002"
+    ],
+    "accept": "混合 DPI 热拔插后窗口留在可见区域"
+  },
+  {
+    "id": "QA-001",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L1",
+    "scope": [
+      "crates/deck-core/tests/layout_sequences.rs"
+    ],
+    "depends": [],
+    "accept": "新增确定性生成的编辑序列测试，覆盖跨文件夹移动与保存重读，断言应用守恒并输出失败种子"
+  },
+  {
+    "id": "QA-003",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L1",
+    "scope": [
+      "crates/deck-core/tests/search_corpus.rs"
+    ],
+    "depends": [],
+    "accept": "新增中英文搜索排序和去重回归测试，覆盖完全匹配、前缀、重复项与空查询"
+  },
+  {
+    "id": "PERF-001",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "scripts/benchmark.ps1",
+      "docs/performance"
+    ],
+    "depends": [],
+    "accept": "固定硬件采集冷启动、空闲、交互 P95、内存和句柄，保存五轮基线"
+  },
+  {
+    "id": "PERF-002",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/background.rs",
+      "tests/windows"
+    ],
+    "depends": [
+      "PERF-001"
+    ],
+    "accept": "全屏、电池、远程会话和锁屏重叠时仅在全部解除后恢复"
+  },
+  {
+    "id": "ARCH-001",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app"
+    ],
+    "depends": [],
+    "accept": "提取输入路由，快捷键与拖拽行为保持一致"
+  },
+  {
+    "id": "ARCH-002",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/scene.rs",
+      "crates/deck-win/src/scene"
+    ],
+    "depends": [],
+    "accept": "提取卡片渲染，以固定 DPI 对比前后截图"
+  },
+  {
+    "id": "UX-001",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/edit.rs"
+    ],
+    "depends": [],
+    "accept": "移动、合并、拆分可撤销重做"
+  },
+  {
+    "id": "UX-002",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/search.rs"
+    ],
+    "depends": [
+      "QA-003"
+    ],
+    "accept": "拼音和首字母检索不挤掉精确匹配"
+  },
+  {
+    "id": "UX-003",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/app.rs"
+    ],
+    "depends": [],
+    "accept": "纯键盘启动、返回、焦点可见，游戏时不抢焦点"
+  },
+  {
+    "id": "UX-004",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/scene.rs"
+    ],
+    "depends": [],
+    "accept": "拖动有落点预览，取消不改布局"
+  },
+  {
+    "id": "UX-005",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/window.rs"
+    ],
+    "depends": [
+      "DISPLAY-001"
+    ],
+    "accept": "按稳定身份恢复各屏布局"
+  },
+  {
+    "id": "UX-006",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/apps.rs"
+    ],
+    "depends": [],
+    "accept": "批量导入快捷方式可去重并报告无效项"
+  },
+  {
+    "id": "DESIGN-001",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src"
+    ],
+    "depends": [],
+    "accept": "统一桌面和任务栏颜色、间距及动效参数"
+  },
+  {
+    "id": "DESIGN-002",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src"
+    ],
+    "depends": [
+      "DESIGN-001"
+    ],
+    "accept": "主题可往返导入导出，失败恢复原主题"
+  },
+  {
+    "id": "DESIGN-003",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src"
+    ],
+    "depends": [
+      "DESIGN-001"
+    ],
+    "accept": "高对比、减少动画和 225% 文字无裁剪"
+  },
+  {
+    "id": "SPACE-001",
+    "milestone": "0.6",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates"
+    ],
+    "depends": [
+      "UX-005",
+      "UX-001"
+    ],
+    "accept": "开发与游戏工作空间可预览切换，缺失应用和断屏时可回退"
+  },
+  {
+    "id": "EXT-001",
+    "milestone": "0.7-0.9",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates"
+    ],
+    "depends": [
+      "SPACE-001"
+    ],
+    "accept": "声明式组件拒绝越权路径、过大资源和未知版本"
+  },
+  {
+    "id": "RELEASE-001",
+    "milestone": "1.0",
+    "priority": 0,
+    "status": "ready",
+    "risk": "L4",
+    "scope": [
+      "docs",
+      "tests/windows"
+    ],
+    "depends": [
+      "EXT-001"
+    ],
+    "accept": "完成签名、升级回滚、卸载恢复及 24 小时压力验收"
+  }
+]

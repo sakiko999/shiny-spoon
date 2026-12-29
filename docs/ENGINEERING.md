@@ -1,0 +1,22 @@
+# 工程与测试约定
+
+## 边界
+
+- deck-core 负责 Board、编辑、布局、搜索、任务栏模型及持久化，可在 Linux 无窗口测试。状态转换先写纯函数测试，平台细节留在 deck-win。
+- deck-win 的 main 管生命周期，app 编排事件，scene 与 taskbar_ui 负责呈现，text 管 DirectWrite，background 管后台渲染。先在 crate 内分模块，再根据依赖决定独立 crate。
+- shell_native 与 guard 共同承担接管与恢复。隐藏原生界面前必须有有效日志。恢复要幂等，未完整恢复时保留日志。不得通过跳过恢复来减少启动耗时。
+- 设计约束：以逻辑像素定义间距，文字跟随系统缩放。焦点、悬停和按下应可区分，降低动画时仍有状态反馈。检查亮暗主题、100%/150%/225% 文字与混合 DPI。
+
+## 验证
+
+从仓库根目录运行 `python scripts/verify.py`（Linux 可用 python3）。Python 3.11+、rustup、固定工具链见 rust-toolchain.toml。Linux 需 gcc-mingw-w64-x86-64 和 `rustup target add x86_64-pc-windows-gnu`，Windows 需 Visual Studio C++ Build Tools 与 Windows SDK。首次执行 `cargo fetch --locked`，离线可设置 CARGO_NET_OFFLINE=true。
+
+入口检查排期和调度测试、rustfmt、核心测试、Clippy 和 release 构建。Windows 还运行 --version。普通 CI 禁止接管桌面。Windows GNU 交叉编译不能证明 MSVC 或图形行为。涉及发布、存储和恢复的变更要求双平台通过并注明未覆盖的失效场景。
+
+## Windows 11 验收
+
+仅使用可回滚、无私人数据和令牌的交互式虚拟机。记录系统构建、Explorer 会话、显示器、DPI、图标可见性、任务栏自动隐藏与工作区矩形。设置 SMOOTHDECK_HOME 到本次测试独立目录。先 --try、--quit 核对无接管，再测试正式启动、异常退出和 Explorer 重启。检查日志生命周期、任务栏、工作区与桌面图标。重复 --restore 后应幂等。失败先保存脱敏证据，再回滚快照。缺少 Explorer 或交互会话时标记未执行。
+
+## 性能基线
+
+固定硬件、电源、分辨率、刷新率、应用数量与背景，预热后采集五轮。区分冷启动到可交互、空闲 60 秒 CPU/GPU、搜索及拖拽 P95、工作集、句柄、24 小时增长趋势。初步目标为冷启动小于 1 秒、静态平均 CPU 低于 0.5%、搜索 P95 低于 30 ms。先记录实测方差再设置阻断阈值。

@@ -1,0 +1,17 @@
+# 维护手册
+
+## 日常命令
+
+在仓库根目录运行 `python scripts/queue_tasks.py list` 查看全部任务，`next` 选人工或受监督开发任务，`auto` 只选当前阶段的 L1 单文件新测试，`check` 校验清单。无候选返回空。任务按依赖拓扑顺序录入。每周维护者核对 blocked、review、失败运行和性能记录。工单只用于收集需求，不直接作为模型输入。
+
+ready → review → done。blocked 和 review 必须包含 evidence。依赖有待验收项时不能结单。自动 PR 中 done 表示合并后的状态，拒绝 PR 时主分支不变。同一 main 提交定时生成累计三次后自动暂停，手动运行可继续。连续失败三次后由维护者改为 blocked 并记录日志链接。L0 文档、L1 测试、L2 交互、L3 数据/系统接口、L4 接管/权限/发布。本阶段所有 PR 仍由人批准，禁止直接推送 main。
+
+## GitHub 启用顺序
+
+1. 合并至 main，启用 Actions。先确认 Build SmoothDeck 的 verify (ubuntu-latest) 与 verify (windows-latest) 成功。为 main 配置 ruleset，要求 PR、上述两个状态检查、代码所有者批准、推新提交后撤销旧批准，禁止强推。确认 CODEOWNERS 指向有写权限且可独立审核的账号。个人仓库须避免作者成为唯一可批准者。
+2. 默认每天 04:23 UTC 及手动触发 Roadmap maintenance。不开任何开关时只写 Actions 摘要。并发组串行，已有 maintenance/ PR 则暂停生成。首次用手动运行检查计划。
+3. 仅在可信 main 上启用模型。设置 Actions secret OPENAI_API_KEY，配置模型用量上限，再设置变量 MAINTENANCE_ENABLED=true。每次运行最多一次模型会话（一个 Codex 会话可消耗多次 API 请求），超时 15 分钟。只读生成，输出 proposal.rs 保留七天。单独的只读权限 Linux runner 运行候选测试，无发布凭据。下载候选前先检查 verify 结果。可在干净分支运行 `python scripts/queue_tasks.py install QA-001 /path/to/proposal.rs`，再执行统一验证。ID 必须仍为当前 auto 结果。
+4. 可选 PR 交付：创建 maintenance-pr 环境，只允许受保护的 main，在该环境保存短期细粒度 MAINTENANCE_TOKEN，仅限本仓库 Contents 与 Pull requests 读写，不授予 Workflows 或管理员权限。设置变量 MAINTENANCE_PR=true。使用独立身份使 PR 能触发正常 CI。发布任务从原始提交重建变更，仅复制指定文件并推进清单，不执行生成代码。main 已变化则拒绝推送。检查 PR 中的断言、生成内容与状态再批准。不要将写入令牌提供给模型或测试。
+5. 两个开关改为 false 并取消在途运行即可停机。撤销令牌、关闭未合并 PR，已合并问题使用 revert PR 一并恢复清单。模型不可用时手工执行 next，保留原有 CI。
+
+计划执行依赖 GitHub 默认分支及服务可用性。此设计不向外部模型发送 Issue、PR 评论或用户配置。开启模型会允许其读取仓库源码，启用前确认代码共享范围。自动合并、真实桌面故障注入、自动发版均不属于此调度器。

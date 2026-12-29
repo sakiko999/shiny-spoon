@@ -1,0 +1,130 @@
+name: Roadmap maintenance
+on:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+  pull-requests: read
+concurrency:
+  group: smoothdeck-maintenance
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    outputs:
+      task: ${{ steps.plan.outputs.task }}
+      id: ${{ steps.plan.outputs.id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/queue_tasks.py check
+          python3 scripts/queue_tasks.py list >> "$GITHUB_STEP_SUMMARY"
+          task=$(python3 scripts/queue_tasks.py auto)
+          if [[ -z "$task" ]]; then exit 0; fi
+          id=$(jq -r .id <<< "$task")
+          open=$(gh pr list --state open --json headRefName --limit 100 --jq '[.[] | select(.headRefName | startswith("maintenance/"))] | length')
+          if [[ "$open" != 0 ]]; then exit 0; fi
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            # Bound paid retries on an unchanged main. Manual runs can resume.
+            attempts=0
+            runs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/maintenance.yml/runs?head_sha=$GITHUB_SHA&status=completed&per_page=100" --jq '.workflow_runs[].id')
+            for run in $runs; do
+              used=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs" --jq '[.jobs[] | select(.name=="propose" and .conclusion!="skipped")] | length')
+              attempts=$((attempts + used))
+              if (( attempts >= 3 )); then
+                echo "Three attempts on this revision. Review before manual retry." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            done
+          fi
+          echo "task=$task" >> "$GITHUB_OUTPUT"
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+
+  propose:
+    needs: plan
+    if: needs.plan.outputs.id != '' && vars.MAINTENANCE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: openai/codex-action@72a8252ca7bc8723ad872daa57b92783c378dc11
+        with:
+          openai-api-key: ${{ secrets.OPENAI_API_KEY }}
+          permission-profile: ':read-only'
+          output-file: proposal.rs
+          prompt: |
+            Inspect the Rust sources read-only. Return ONLY the complete new Rust
+            integration test file, rustfmt 1.90 formatted, no fences or commentary.
+            Do not modify files. Use existing dependencies only. No network,
+            external commands or unsafe Rust in tests. CI runs verification separately.
+            Approved assignment from main: ${{ needs.plan.outputs.task }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: proposal
+          path: proposal.rs
+          if-no-files-found: error
+          retention-days: 7
+
+  verify:
+    needs: [plan, propose]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: proposal
+          path: ${{ runner.temp }}/proposal
+      - env:
+          TASK: ${{ needs.plan.outputs.id }}
+        run: |
+          python3 scripts/queue_tasks.py install "$TASK" "$RUNNER_TEMP/proposal/proposal.rs"
+          cargo fmt --all -- --check
+          cargo test --locked -p deck-core
+
+  publish:
+    needs: [plan, verify]
+    if: vars.MAINTENANCE_PR == 'true'
+    runs-on: ubuntu-latest
+    environment: maintenance-pr
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: proposal
+          path: ${{ runner.temp }}/proposal
+      - env:
+          TASK: ${{ needs.plan.outputs.id }}
+        run: |
+          python3 scripts/queue_tasks.py install "$TASK" "$RUNNER_TEMP/proposal/proposal.rs"
+          git add .agent/tasks.json crates/deck-core/tests
+          git -c user.name=SmoothDeck-Bot -c user.email=bot@users.noreply.github.com commit -m "test: $TASK"
+      - env:
+          GH_TOKEN: ${{ secrets.MAINTENANCE_TOKEN }}
+          TASK: ${{ needs.plan.outputs.id }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA"
+          gh auth setup-git
+          branch="maintenance/$TASK-$GITHUB_RUN_ID"
+          git push origin "HEAD:refs/heads/$branch"
+          gh pr create --base main --head "$branch" --title "test: $TASK" \
+            --body "Review assertions and queue transition against $TASK. Linux checks: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Requires Windows CI and human review."
