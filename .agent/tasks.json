@@ -707,6 +707,24 @@
     "evidence": "taskbar_pipeline 中三条冲突用例先失败后通过，原有 UWP 宿主与别名测试通过。"
   },
   {
+    "id": "TASKBAR-002",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-core/src/layout.rs",
+      "crates/deck-core/src/taskbar.rs",
+      "crates/deck-core/tests/taskbar_lists.rs"
+    ],
+    "depends": [
+      "TASKBAR-001",
+      "DISPLAY-004"
+    ],
+    "accept": "长菜单与溢出列表按屏幕高度和字号分页，覆盖所有行，任何坐标命中均指向正确的绝对索引。",
+    "evidence": "41 个同进程窗口只出现 6 个焦点命令的问题已复现并修复。3 项任务栏列表测试覆盖 720 组菜单、字号、长度、锚点与分辨率组合，校验所有行及空白边距。87 项 Linux 核心与 Windows GNU 全目标 Clippy 通过，待 Windows 接入验收。"
+  },
+  {
     "id": "PERF-001",
     "milestone": "0.4",
     "priority": 1,

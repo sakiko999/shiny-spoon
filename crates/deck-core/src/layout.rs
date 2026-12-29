@@ -190,7 +190,7 @@ pub struct ItemPage {
 }
 
 impl ItemPage {
-    fn new(len: usize, capacity: usize, requested: usize) -> Self {
+    pub(crate) fn new(len: usize, capacity: usize, requested: usize) -> Self {
         let count = len.div_ceil(capacity).max(1);
         let index = requested.min(count - 1);
         let start = index * capacity;

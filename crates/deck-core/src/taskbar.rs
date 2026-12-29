@@ -1,7 +1,7 @@
 //! Pure-Rust Glass Taskbar state merging, deduplication, layout, hit-testing, and context menus.
 //! Zero Windows dependencies so all logic is deterministically unit-testable on any host.
 
-use crate::layout::{Typography, MIN_VIEW_HEIGHT, MIN_VIEW_WIDTH};
+use crate::layout::{ItemPage, Typography, MIN_VIEW_HEIGHT, MIN_VIEW_WIDTH};
 use crate::model::{AppItem, AppTarget, MAX_DOCK_ITEMS};
 use smooth_shapes::{rect, Rect};
 use std::collections::HashMap;
@@ -805,27 +805,113 @@ pub fn tooltip_rect(
     rect(x.round(), y.round(), w.ceil(), h.ceil())
 }
 
-/// Computes floating glass context menu position above the taskbar, clamped to monitor bounds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TaskbarListKind {
+    Menu { label_width: f32 },
+    Overflow,
+}
+
+/// A page of taskbar commands or hidden applications. All rectangles are
+/// in monitor-local DIPs. Rows use absolute indices into the source list.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TaskbarList {
+    pub area: Rect,
+    pub page: ItemPage,
+    pub footer: Option<Rect>,
+    row_h: f32,
+}
+
+impl TaskbarList {
+    pub fn new(
+        bar: &TaskbarLayout,
+        anchor_x: f32,
+        len: usize,
+        text_scale: f32,
+        kind: TaskbarListKind,
+        requested: usize,
+    ) -> Self {
+        let typo = Typography::from_text_scale(text_scale);
+        let zoom = typo.text_scale - 1.;
+        let font = typo.menu_text_size;
+        let (width, row_h, limit) = match kind {
+            TaskbarListKind::Menu { label_width } => {
+                let min = (244. * (1. + zoom * 0.4)).round().clamp(244., 380.);
+                (
+                    (label_width + 46.).ceil().clamp(min, 400.),
+                    (font * 1.65 + 10.).ceil().clamp(32., 54.),
+                    12,
+                )
+            }
+            TaskbarListKind::Overflow => (
+                (264. * (1. + zoom * 0.35)).round().clamp(264., 380.),
+                (font * 1.7 + 14.).ceil().clamp(36., 56.),
+                10,
+            ),
+        };
+        let w = width.min((bar.screen_w - 2. * TASKBAR_OUTER_MARGIN).floor());
+        let x = (anchor_x - w / 2.).round().clamp(
+            TASKBAR_OUTER_MARGIN,
+            (bar.screen_w - TASKBAR_OUTER_MARGIN - w).floor(),
+        );
+        let bottom = (bar.main_island.y - 10.).floor();
+        let space = bottom - TASKBAR_OUTER_MARGIN - 12.;
+        let rows = |available: f32| ((available / row_h).floor().max(1.) as usize).min(limit);
+        let paged = len > rows(space);
+        let controls = if paged { 44. } else { 0. };
+        let page = ItemPage::new(len, rows(space - controls), requested);
+        let h = page.items.len().max(1) as f32 * row_h + 12. + controls;
+        let area = rect(x, bottom - h, w, h);
+        let footer = paged.then(|| rect(x + 6., bottom - 46., w - 12., 40.));
+        Self {
+            area,
+            page,
+            footer,
+            row_h,
+        }
+    }
+
+    pub fn row(&self, index: usize) -> Option<Rect> {
+        self.page.items.contains(&index).then(|| {
+            let offset = index - self.page.items.start;
+            rect(
+                self.area.x + 6.,
+                self.area.y + 6. + offset as f32 * self.row_h,
+                self.area.w - 12.,
+                self.row_h,
+            )
+        })
+    }
+
+    pub fn hit(&self, x: f32, y: f32) -> Option<usize> {
+        let local_y = y - self.area.y - 6.;
+        if x < self.area.x + 6.
+            || x >= self.area.right() - 6.
+            || local_y < 0.
+            || !x.is_finite()
+            || !y.is_finite()
+        {
+            return None;
+        }
+        let offset = (local_y / self.row_h).floor() as usize;
+        (offset < self.page.items.len()).then(|| self.page.items.start + offset)
+    }
+}
+
 pub fn context_menu_rect(
     layout: &TaskbarLayout,
     anchor_x: f32,
     item_count: usize,
     text_scale: f32,
 ) -> Rect {
-    let typo = Typography::from_text_scale(text_scale);
-    let row_h = (typo.menu_text_size * 1.65 + 10.0).ceil().clamp(32.0, 54.0);
-    let w = (244.0 * (1.0 + (typo.text_scale - 1.0) * 0.40))
-        .round()
-        .clamp(244.0, 380.0)
-        .min((layout.screen_w - TASKBAR_OUTER_MARGIN * 2.0).max(160.0));
-    let h = (item_count.max(1) as f32 * row_h + 12.0)
-        .min((layout.main_island.y - TASKBAR_OUTER_MARGIN - 12.0).max(60.0));
-    let x = (anchor_x - w * 0.5).clamp(
-        TASKBAR_OUTER_MARGIN,
-        (layout.screen_w - TASKBAR_OUTER_MARGIN - w).max(TASKBAR_OUTER_MARGIN),
-    );
-    let y = (layout.main_island.y - 10.0 - h).max(TASKBAR_OUTER_MARGIN);
-    rect(x.round(), y.round(), w, h)
+    TaskbarList::new(
+        layout,
+        anchor_x,
+        item_count,
+        text_scale,
+        TaskbarListKind::Menu { label_width: 0. },
+        0,
+    )
+    .area
 }
 
 /// Builds the right-click context menu items for a taskbar app slot.
@@ -860,7 +946,7 @@ pub fn build_item_context_menu(entry: &TaskbarEntry) -> Vec<TaskbarMenuItem> {
     }
 
     if entry.windows.len() > 1 {
-        for w in entry.windows.iter().take(6) {
+        for w in &entry.windows {
             let label = if w.title.trim().is_empty() {
                 entry.name.clone()
             } else {
