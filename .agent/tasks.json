@@ -509,16 +509,18 @@
     "id": "PERF-002",
     "milestone": "0.4",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-win/src/background.rs",
       "tests/windows"
     ],
     "depends": [
-      "PERF-001"
+      "PERF-001",
+      "PERF-003"
     ],
-    "accept": "全屏、电池、远程会话和锁屏重叠时仅在全部解除后恢复"
+    "accept": "全屏、电池、远程会话和锁屏重叠时仅在全部解除后恢复",
+    "evidence": "统一验证及 Wine 12 项 Windows 单测通过，含后台线程重复暂停、唤醒、停止和暂停原因重叠。新增实测步骤，电池、RDP 与 GPU 证据待验。"
   },
   {
     "id": "ARCH-001",

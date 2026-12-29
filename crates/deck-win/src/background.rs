@@ -134,7 +134,7 @@ struct RenderShared {
     parallax: AtomicBool,
     mouse_xy: AtomicU64,
     frame_ms: AtomicU32,
-    wake_mu: Mutex<bool>,
+    wake_mu: Mutex<()>,
     wake_cv: Condvar,
 }
 
@@ -147,27 +147,37 @@ impl RenderShared {
             parallax: AtomicBool::new(parallax),
             mouse_xy: AtomicU64::new(pack_xy(0.5, 0.5)),
             frame_ms: AtomicU32::new(frame_ms),
-            wake_mu: Mutex::new(visible),
+            wake_mu: Mutex::new(()),
             wake_cv: Condvar::new(),
         })
     }
 
     fn set_visible(&self, visible: bool) {
-        self.visible.store(visible, Ordering::Release);
-        if visible {
-            if let Ok(mut g) = self.wake_mu.lock() {
-                *g = true;
-                self.wake_cv.notify_all();
-            }
+        if !self.visible.swap(visible, Ordering::AcqRel) && visible {
+            self.wake();
         }
     }
 
     fn signal_stop(&self) {
         self.stop.store(true, Ordering::Release);
-        if let Ok(mut g) = self.wake_mu.lock() {
-            *g = true;
-            self.wake_cv.notify_all();
-        }
+        self.wake();
+    }
+
+    fn wake(&self) {
+        // Synchronize with the final predicate check before the worker sleeps.
+        let _guard = self.wake_mu.lock().unwrap_or_else(|e| e.into_inner());
+        self.wake_cv.notify_one();
+    }
+
+    fn wait_until_active(&self) -> bool {
+        let guard = self.wake_mu.lock().unwrap_or_else(|e| e.into_inner());
+        let _guard = self
+            .wake_cv
+            .wait_while(guard, |_| {
+                !self.visible.load(Ordering::Acquire) && !self.stop.load(Ordering::Acquire)
+            })
+            .unwrap_or_else(|e| e.into_inner());
+        !self.stop.load(Ordering::Acquire)
     }
 }
 
@@ -435,16 +445,8 @@ impl ThreadedShader {
                 let mut last = Instant::now();
                 while !s.stop.load(Ordering::Acquire) {
                     if !s.visible.load(Ordering::Acquire) {
-                        if let Ok(mut guard) = s.wake_mu.lock() {
-                            while !s.visible.load(Ordering::Acquire)
-                                && !s.stop.load(Ordering::Acquire)
-                            {
-                                *guard = false;
-                                guard = match s.wake_cv.wait(guard) {
-                                    Ok(g) => g,
-                                    Err(e) => e.into_inner(),
-                                };
-                            }
+                        if !s.wait_until_active() {
+                            break;
                         }
                         last = Instant::now();
                         continue;
@@ -863,6 +865,9 @@ impl BackgroundEngine {
     }
 
     pub fn set_visible(&mut self, visible: bool) {
+        if self.visible == visible {
+            return;
+        }
         self.visible = visible;
         match &self.backend {
             Some(Backend::Video { ref player, .. }) => {
@@ -1090,6 +1095,8 @@ impl BackgroundEngine {
         let uri = Uri::CreateUri(&HSTRING::from(file_uri(path))).map_err(|e| e.message())?;
         let source = MediaSource::CreateFromUri(&uri).map_err(|e| e.message())?;
         let player = MediaPlayer::new().map_err(|e| e.message())?;
+        // apply() starts a replacement only if the current policy permits it.
+        player.SetAutoPlay(false).map_err(|e| e.message())?;
         player.SetIsLoopingEnabled(true).map_err(|e| e.message())?;
         player.SetIsMuted(muted).map_err(|e| e.message())?;
         player.SetSource(&source).map_err(|e| e.message())?;
@@ -1124,9 +1131,6 @@ impl BackgroundEngine {
             })
             .map_err(|e| e.message())?;
         self.insert_bottom(&visual.cast().map_err(|e| e.message())?)?;
-        if self.visible {
-            let _ = player.Play();
-        }
         self.backend = Some(Backend::Video {
             player,
             _surface: surface,
@@ -1260,4 +1264,44 @@ fn mat4_perspective(fov_y: f32, aspect: f32, znear: f32, zfar: f32) -> [f32; 16]
         (znear * zfar) / (znear - zfar),
         0.0,
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::mpsc;
+
+    #[test]
+    fn paused_render_worker_can_resume_or_stop_without_a_frame() {
+        for resume in [false, true] {
+            let shared = RenderShared::new(false, true, 60);
+            let worker = shared.clone();
+            let (ready, started) = mpsc::channel();
+            let (send, result) = mpsc::channel();
+            let thread = std::thread::spawn(move || {
+                ready.send(()).unwrap();
+                send.send(worker.wait_until_active()).unwrap();
+            });
+            started.recv_timeout(Duration::from_secs(5)).unwrap();
+            shared.set_visible(false);
+            assert!(matches!(result.try_recv(), Err(mpsc::TryRecvError::Empty)));
+            if resume {
+                shared.set_visible(true);
+                shared.set_visible(true);
+            } else {
+                shared.signal_stop();
+            }
+            assert_eq!(result.recv_timeout(Duration::from_secs(5)).unwrap(), resume);
+            thread.join().unwrap();
+        }
+    }
+
+    #[test]
+    fn stop_wins_even_if_a_late_resume_arrives() {
+        let shared = RenderShared::new(true, false, 30);
+        shared.set_visible(false);
+        shared.signal_stop();
+        shared.set_visible(true);
+        assert!(!shared.wait_until_active());
+    }
 }
