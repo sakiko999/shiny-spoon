@@ -26,6 +26,7 @@ pub const CMD_RESCAN: usize = 1003;
 pub const CMD_STARTUP: usize = 1004;
 pub const CMD_SETTINGS: usize = 1005;
 pub const CMD_QUIT: usize = 1006;
+pub const CMD_RESTORE_SHELL: usize = 1007;
 
 pub const CMD_BG_GLASS: usize = 1099;
 pub const CMD_BG_LIVE: usize = 1100;
@@ -38,13 +39,19 @@ pub const CMD_BG_STUDIO: usize = 1105;
 pub struct TrayIcon {
     host: isize,
     icon: HICON,
+    tooltip: String,
     added: bool,
 }
 
 impl TrayIcon {
     pub fn new(host: isize, tooltip: &str) -> Self {
         let icon = create_tray_hicon();
-        let mut tray = Self { host, icon, added: false };
+        let mut tray = Self {
+            host,
+            icon,
+            tooltip: tooltip.to_string(),
+            added: false,
+        };
         tray.add(tooltip);
         tray
     }
@@ -73,7 +80,15 @@ impl TrayIcon {
         }
     }
 
-    pub fn set_tooltip(&self, tooltip: &str) {
+    /// Re-registers the notification icon after Windows Explorer restarts (`TaskbarCreated`).
+    pub fn re_add(&mut self) {
+        self.added = false;
+        let tip = self.tooltip.clone();
+        self.add(&tip);
+    }
+
+    pub fn set_tooltip(&mut self, tooltip: &str) {
+        self.tooltip = tooltip.to_string();
         if self.added {
             let nid = self.data(tooltip);
             unsafe {
@@ -128,6 +143,12 @@ impl TrayIcon {
             );
             let _ = AppendMenuW(menu, MF_STRING, CMD_SETTINGS, w!("Settings..."));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
+            let _ = AppendMenuW(
+                menu,
+                MF_STRING,
+                CMD_RESTORE_SHELL,
+                w!("Restore Native Desktop & Taskbar"),
+            );
             let _ = AppendMenuW(menu, MF_STRING, CMD_QUIT, w!("Quit SmoothDeck"));
 
             let mut pt = POINT::default();

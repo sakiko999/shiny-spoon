@@ -171,15 +171,22 @@ fn cross_folder_insert_moves_item_cleanly() {
 
 #[test]
 fn dock_overflow_evicts_to_page() {
-    let mut board = Board::default();
-    board.dock = (0..MAX_DOCK_ITEMS).map(|i| app(&format!("d{i}"), &format!("Dock {i}"))).collect();
+    let mut board = Board {
+        dock: (0..MAX_DOCK_ITEMS)
+            .map(|i| app(&format!("d{i}"), &format!("Dock {i}")))
+            .collect(),
+        ..Default::default()
+    };
     board.pages[0].slots.push(Slot::App(app("new", "New")));
 
     assert!(move_to_dock(&mut board, ItemLocation::PageSlot { page: 0, slot: 0 }, 0));
     assert_eq!(board.dock.len(), MAX_DOCK_ITEMS);
     assert_eq!(board.dock[0].id, "new");
     assert_eq!(board.pages[0].slots.len(), 1);
-    assert_eq!(board.pages[0].slots[0].id(), "d7");
+    assert_eq!(
+        board.pages[0].slots[0].id(),
+        format!("d{}", MAX_DOCK_ITEMS - 1)
+    );
 }
 
 #[test]
@@ -272,9 +279,357 @@ fn atomic_save_load_and_frosted_glass_serialization() {
     assert_eq!(loaded.background.active, BackgroundKind::FrostedGlass);
     assert_eq!(loaded.settings.ui_scale, 1.15);
     assert_eq!(loaded.settings.bg_quality, BgQuality::High);
+    assert!(loaded.settings.taskbar_enabled);
+    assert!(loaded.settings.taskbar_magnify);
     assert_eq!(get_folder(&loaded, 0, 0).unwrap().size, FolderSize::Wide);
 
     let _ = std::fs::remove_file(&tmp);
 
     assert_eq!(format_hotkey(HotkeySpec::default()), "Alt + Space");
+
+    // Legacy board JSON without taskbar_* fields defaults cleanly to true.
+    let legacy: Settings = serde_json::from_str("{}").expect("default settings");
+    assert!(legacy.taskbar_enabled);
+    assert!(legacy.taskbar_magnify);
+}
+
+#[test]
+fn copy_pin_unpin_and_reorder_preserve_desktop_slots() {
+    let mut board = Board::default();
+    let chrome = app("chrome", "Chrome");
+    board.pages[0].slots.push(Slot::App(chrome.clone()));
+
+    assert!(pin_app_to_dock(&mut board, chrome.clone()));
+    assert!(!pin_app_to_dock(&mut board, chrome.clone()), "dedups pinned app");
+    assert_eq!(board.dock.len(), 1);
+    assert_eq!(board.pages[0].slots.len(), 1, "desktop slot preserved");
+
+    assert!(pin_app_to_dock(&mut board, app("code", "VS Code")));
+    assert!(pin_app_to_dock(&mut board, app("term", "Terminal")));
+    assert!(reorder_dock_pin(&mut board, 2, 0));
+    assert_eq!(board.dock[0].id, "term");
+    assert_eq!(board.dock[1].id, "chrome");
+
+    assert!(unpin_from_dock_by_key(&mut board, &chrome.dedup_key()));
+    assert_eq!(board.dock.len(), 2);
+    assert_eq!(board.pages[0].slots.len(), 1, "unpin leaves desktop untouched");
+    assert!(!unpin_from_dock_by_key(&mut board, "nonexistent"));
+
+    // Respects MAX_DOCK_ITEMS cap.
+    for i in 0..(MAX_DOCK_ITEMS + 4) {
+        let _ = pin_app_to_dock(&mut board, app(&format!("extra-{i}"), &format!("Extra {i}")));
+    }
+    assert_eq!(board.dock.len(), MAX_DOCK_ITEMS);
+}
+
+#[test]
+fn taskbar_merge_deduplicates_pinned_and_isolates_uwp_app_frame_host() {
+    use deck_core::taskbar::*;
+
+    let pinned = vec![
+        AppItem {
+            id: "pin-explorer".into(),
+            name: "File Explorer".into(),
+            target: AppTarget::ShellApp {
+                aumid: "Microsoft.Windows.Explorer".into(),
+            },
+            icon_path: None,
+            accent_hex: None,
+        },
+        AppItem {
+            id: "pin-code".into(),
+            name: "VS Code".into(),
+            target: AppTarget::Executable {
+                path: r"C:\Users\dev\AppData\Local\Programs\Microsoft VS Code\Code.exe".into(),
+                args: String::new(),
+                workdir: String::new(),
+            },
+            icon_path: None,
+            accent_hex: None,
+        },
+        AppItem {
+            id: "pin-calc".into(),
+            name: "Calculator".into(),
+            target: AppTarget::ShellApp {
+                aumid: "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into(),
+            },
+            icon_path: None,
+            accent_hex: None,
+        },
+    ];
+
+    let running = vec![
+        // Matches pinned File Explorer via alias
+        RunningWindow {
+            hwnd: 101,
+            title: "Downloads".into(),
+            exe_path: r"C:\Windows\explorer.exe".into(),
+            aumid: None,
+            is_active: false,
+            is_minimized: false,
+            is_flashing: false,
+            monitor_idx: 0,
+        },
+        // Two VS Code windows, second is active
+        RunningWindow {
+            hwnd: 201,
+            title: "README.md - Visual Studio Code".into(),
+            exe_path: r"C:\Users\dev\AppData\Local\Programs\Microsoft VS Code\Code.exe".into(),
+            aumid: None,
+            is_active: false,
+            is_minimized: true,
+            is_flashing: false,
+            monitor_idx: 0,
+        },
+        RunningWindow {
+            hwnd: 202,
+            title: "taskbar.rs - Visual Studio Code".into(),
+            exe_path: r"c:\users\dev\appdata\local\programs\microsoft vs code\code.exe".into(),
+            aumid: None,
+            is_active: true,
+            is_minimized: false,
+            is_flashing: false,
+            monitor_idx: 0,
+        },
+        // UWP Calculator matched by exact AUMID (even under ApplicationFrameHost.exe!)
+        RunningWindow {
+            hwnd: 301,
+            title: "Calculator".into(),
+            exe_path: r"C:\Windows\System32\ApplicationFrameHost.exe".into(),
+            aumid: Some("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App".into()),
+            is_active: false,
+            is_minimized: false,
+            is_flashing: true,
+            monitor_idx: 0,
+        },
+        // Two DIFFERENT unpinned UWP apps hosted by ApplicationFrameHost.exe -> MUST NOT merge!
+        RunningWindow {
+            hwnd: 401,
+            title: "Settings".into(),
+            exe_path: r"C:\Windows\System32\ApplicationFrameHost.exe".into(),
+            aumid: Some("windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel".into()),
+            is_active: false,
+            is_minimized: false,
+            is_flashing: false,
+            monitor_idx: 0,
+        },
+        RunningWindow {
+            hwnd: 402,
+            title: "Photos".into(),
+            exe_path: r"C:\Windows\System32\ApplicationFrameHost.exe".into(),
+            aumid: None,
+            is_active: false,
+            is_minimized: false,
+            is_flashing: false,
+            monitor_idx: 0,
+        },
+        // Regular unpinned Win32 app
+        RunningWindow {
+            hwnd: 501,
+            title: "Untitled - Notepad".into(),
+            exe_path: r"C:\Windows\System32\notepad.exe".into(),
+            aumid: None,
+            is_active: false,
+            is_minimized: false,
+            is_flashing: false,
+            monitor_idx: 0,
+        },
+    ];
+
+    let prev_order = vec![r"exe:c:\windows\system32\notepad.exe".to_string()];
+    let merged = merge_taskbar_entries(&pinned, &running, &prev_order);
+
+    // 3 pinned (all matched, zero duplicates!) + 3 distinct unpinned (Notepad, Settings, Photos) = 6
+    assert_eq!(merged.len(), 6);
+    assert_eq!(merged[0].key, "pin-explorer");
+    assert_eq!(merged[0].indicator(), RunIndicator::Running);
+    assert_eq!(merged[0].windows.len(), 1);
+
+    assert_eq!(merged[1].key, "pin-code");
+    assert_eq!(merged[1].indicator(), RunIndicator::Active);
+    assert_eq!(merged[1].windows.len(), 2);
+    assert_eq!(merged[1].windows[0].hwnd, 202, "active window sorted first");
+    assert_eq!(merged[1].tooltip_title(), "taskbar.rs - Visual Studio Code");
+    assert!(merged[1].tooltip_subtitle().unwrap().contains("2 windows"));
+
+    assert_eq!(merged[2].key, "pin-calc");
+    assert_eq!(merged[2].indicator(), RunIndicator::Flashing);
+
+    // Previously seen unpinned Notepad keeps its stable slot ahead of newly arrived UWP apps.
+    assert!(!merged[3].is_pinned);
+    assert_eq!(merged[3].name, "Notepad");
+    assert_eq!(merged[4].windows[0].hwnd, 401);
+    assert_eq!(merged[5].windows[0].hwnd, 402);
+}
+
+#[test]
+fn taskbar_layout_overflow_text_scale_and_fitts_hit_testing() {
+    use deck_core::layout::Typography;
+    use deck_core::taskbar::*;
+
+    for ts in [1.0f32, 1.5, 2.25] {
+        let typo = Typography::from_text_scale(ts);
+        assert_eq!(
+            clock_font_sizes(ts),
+            (typo.taskbar_date_size, typo.taskbar_clock_size)
+        );
+        let clock = ClockMetrics::estimated(ts, 6, 8);
+
+        for (w, h) in [(1920.0f32, 1080.0f32), (1366.0, 768.0), (960.0, 540.0)] {
+            for count in [0usize, 6, 25] {
+                let pinned: Vec<AppItem> = (0..count.min(6))
+                    .map(|i| app(&format!("p{i}"), &format!("Pin {i}")))
+                    .collect();
+                let running: Vec<RunningWindow> = (0..count.saturating_sub(6))
+                    .map(|i| RunningWindow {
+                        hwnd: 1000 + i as isize,
+                        title: format!("Win {i}"),
+                        exe_path: format!(r"C:\Apps\run{i}.exe"),
+                        aumid: None,
+                        is_active: i == 0,
+                        is_minimized: false,
+                        is_flashing: false,
+                        monitor_idx: 0,
+                    })
+                    .collect();
+                let entries = merge_taskbar_entries(&pinned, &running, &[]);
+                let l = compute_taskbar_layout(w, h, ts, &entries, clock);
+
+                assert!(l.main_island.x >= TASKBAR_OUTER_MARGIN - 0.5, "{w}x{h} ts={ts} n={count}");
+                assert!(
+                    l.main_island.right() + TASKBAR_ISLAND_GAP <= l.right_island.x + 0.5,
+                    "islands collided on {w}x{h} ts={ts} n={count}: main={:?} right={:?}",
+                    l.main_island,
+                    l.right_island
+                );
+                assert!(l.right_island.right() <= w - TASKBAR_OUTER_MARGIN + 0.5);
+                assert!(l.main_island.bottom() < h);
+                assert_eq!(l.reserved_bottom, reserved_bottom_dip(ts));
+
+                if count == 25 && w <= 1366.0 {
+                    assert!(l.overflow_btn.is_some(), "expected overflow on {w}x{h}");
+                    assert!(l.visible_app_count < entries.len());
+                }
+
+                // Tooltip clears magnified icons above taskbar
+                let tip = tooltip_rect(&l, l.home_btn, 180.0, 34.0, true);
+                assert!(tip.bottom() <= l.main_island.y - 17.5);
+                assert!(tip.x >= TASKBAR_OUTER_MARGIN && tip.right() <= w - TASKBAR_OUTER_MARGIN);
+
+                // Context menu stays strictly above taskbar & inside monitor
+                let menu_items = build_chrome_context_menu(false);
+                let menu_r = context_menu_rect(&l, l.right_island.cx(), menu_items.len(), ts);
+                assert!(menu_r.bottom() <= l.main_island.y - 9.5);
+                assert!(menu_r.x >= TASKBAR_OUTER_MARGIN && menu_r.right() <= w - TASKBAR_OUTER_MARGIN);
+
+                // Fitts's Law: bottom edge below Home hits HomeButton; bottom-right corner hits ShowDesktop
+                assert_eq!(
+                    hit_test_taskbar(&l, &entries, (l.home_btn.cx(), h - 1.0)),
+                    Some(TaskbarHit::HomeButton)
+                );
+                assert_eq!(
+                    hit_test_taskbar(&l, &entries, (w - 1.0, h - 1.0)),
+                    Some(TaskbarHit::SystemBtn(SystemButton::ShowDesktop))
+                );
+                // Gap between islands is click-through
+                let mid_gap = (l.main_island.right() + l.right_island.x) * 0.5;
+                if l.right_island.x - l.main_island.right() > 2.0 {
+                    assert_eq!(hit_test_taskbar(&l, &entries, (mid_gap, l.main_island.cy())), None);
+                }
+
+                // Input regions extend to screen bottom/right and exclude tooltip
+                let regions = input_regions_dip(&l, Some(menu_r), None);
+                assert_eq!(regions.len(), 3);
+                assert!((regions[0].0.bottom() - h).abs() < 0.5);
+                assert!((regions[1].0.right() - w).abs() < 0.5);
+                assert!((regions[1].0.bottom() - h).abs() < 0.5);
+            }
+        }
+    }
+}
+
+#[test]
+fn screen_layout_zero_clipping_across_text_scales_and_taskbar_mode() {
+    use deck_core::layout::ScreenLayoutOptions;
+    use deck_core::taskbar::reserved_bottom_dip;
+
+    for ts in [1.0f32, 1.25, 1.5, 1.75, 2.0, 2.25] {
+        let inset = reserved_bottom_dip(ts);
+        for (w, h) in [(1920.0f32, 1080.0f32), (1280.0, 720.0), (960.0, 540.0)] {
+            for show_dock in [false, true] {
+                for show_close_btn in [false, true] {
+                    let l = ScreenLayout::compute_with_options(
+                        w,
+                        h,
+                        ScreenLayoutOptions {
+                            cols: 8,
+                            rows: 4,
+                            icon_size: 56.0,
+                            dock_len: 6,
+                            page_count: 2,
+                            text_scale: ts,
+                            bottom_inset: if show_dock { 0.0 } else { inset },
+                            show_dock,
+                            show_close_btn,
+                        },
+                    );
+                    let bottom_floor = h - l.bottom_inset;
+
+                    assert!(l.top_bar.bottom() < l.grid_bounds.y, "{w}x{h} ts={ts}");
+                    assert!(l.grid_bounds.bottom() <= l.dots_pill.y + 0.5, "{w}x{h} ts={ts}");
+                    assert!(l.dots_pill.bottom() <= l.dock_pill.y + 0.5, "{w}x{h} ts={ts}");
+                    assert!(l.dock_pill.bottom() <= bottom_floor + 0.5, "{w}x{h} ts={ts}");
+                    assert!(l.drawer_rect.bottom() <= bottom_floor + 0.5, "{w}x{h} ts={ts}");
+                    assert!(l.drawer_rect.right() <= w, "{w}x{h} ts={ts}");
+
+                    if show_close_btn {
+                        assert!(l.close_btn.w > 0.0 && l.close_btn.right() <= w);
+                    } else {
+                        assert_eq!(l.close_btn.w, 0.0);
+                        assert!(l.settings_btn.right() <= w);
+                    }
+
+                    // Loose tile must fit icon + gap + label height without vertical clipping
+                    let tile = l.tile_rect(0);
+                    assert!(
+                        6.0 + l.icon_size + 4.0 + l.tile_label_h <= tile.h + 4.5,
+                        "tile overflow on {w}x{h} ts={ts}: icon={} lbl={} tile_h={}",
+                        l.icon_size,
+                        l.tile_label_h,
+                        tile.h
+                    );
+
+                    // Search tile must fit icon + title + folder subtitle (fixes old 96>90 clip!)
+                    let st = l.search_tile_rect(0);
+                    let sub_h = (l.typo.sub_label_size * 1.35 + 2.0).ceil();
+                    assert!(
+                        6.0 + l.icon_size + 5.0 + l.typo.tile_label_line_h + 3.0 + sub_h <= st.h + 0.5,
+                        "search tile overflow on {w}x{h} ts={ts}: st={st:?}"
+                    );
+
+                    // Folder modal clears taskbar horizon
+                    let modal = l.folder_modal_rect(9);
+                    assert!(modal.bottom() <= bottom_floor + 0.5, "{w}x{h} ts={ts}");
+                }
+            }
+        }
+    }
+
+    // Dragging an app down into the taskbar zone when show_dock == false yields DropToDock!
+    let mut board = Board::default();
+    board.pages[0].slots.push(Slot::App(app("a1", "Alpha")));
+    let l = ScreenLayout::compute_with_options(
+        1920.0,
+        1080.0,
+        ScreenLayoutOptions {
+            bottom_inset: reserved_bottom_dip(1.0),
+            show_dock: false,
+            show_close_btn: false,
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        resolve_drag_intent(&l, &board, false, None, None, 0, (960.0, 1050.0)),
+        DragIntent::DropToDock { index: 0 }
+    );
 }

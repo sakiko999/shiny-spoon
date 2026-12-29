@@ -1,27 +1,90 @@
+//! Win32 window registration, Desktop Z-order management, system broadcast host,
+//! and unified UI event queue for SmoothDeck.
+
 use crate::hotkey::HOTKEY_ID;
+use crate::shell_native::{self, DesktopAnchor};
+use crate::taskbar_host::{self, TaskbarWindowPair};
 use crate::tray::WM_TRAY;
-use crate::win_util::{hwnd, hwnd_id, take_pwstr, MonitorInfo};
+use crate::win_tracker::WM_TRACKER_EVENT;
+use crate::win_util::{hwnd, hwnd_id, MonitorInfo};
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
+use std::ffi::c_void;
 use std::path::PathBuf;
-use windows::core::{w, HSTRING};
-use windows::Win32::Foundation::{HANDLE, LPARAM, LRESULT, WPARAM};
+use std::time::Duration;
+use windows::core::{w, HSTRING, PCWSTR};
+use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DwmSetWindowAttribute, DWMWA_EXCLUDED_FROM_PEEK, DWMWA_USE_HOSTBACKDROPBRUSH,
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows::Win32::System::RemoteDesktop::{
+    WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
+};
 use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus};
-use windows::Win32::UI::Shell::{DragAcceptFiles, DragFinish, DragQueryFileW, HDROP};
-use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+};
+use windows::Win32::UI::Shell::{
+    DragAcceptFiles, DragFinish, DragQueryFileW, ABN_FULLSCREENAPP, ABN_POSCHANGED, HDROP,
+};
+use windows::Win32::UI::WindowsAndMessaging::{
+    AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW,
+    DeregisterShellHookWindow, FindWindowW, GetWindowThreadProcessId, IsIconic, KillTimer,
+    LoadCursorW, PostMessageW, PostThreadMessageW, RegisterClassExW, RegisterShellHookWindow,
+    RegisterWindowMessageW, SetForegroundWindow, SetPropW, SetTimer, SetWindowPos, ShowWindow,
+    ASFW_ANY, CS_DBLCLKS, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MSGFLT_ALLOW, SC_MINIMIZE,
+    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW,
+    SW_SHOW, SW_SHOWNOACTIVATE, WINDOWPOS, WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND,
+    WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES,
+    WM_ENDSESSION, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL,
+    WM_QUERYENDSESSION, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_SYSCOMMAND,
+    WM_SYSKEYDOWN, WM_TIMER, WM_WINDOWPOSCHANGING, WM_WTSSESSION_CHANGE, WNDCLASSEXW,
+    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_POPUP, WTS_SESSION_LOCK,
+    WTS_SESSION_UNLOCK,
+};
 
-pub const HOST_CLASS: windows::core::PCWSTR = w!("SmoothDeckHost");
-pub const OVERLAY_CLASS: windows::core::PCWSTR = w!("SmoothDeckOverlay");
+pub const HOST_CLASS: PCWSTR = w!("SmoothDeckHost");
+pub const DESKTOP_CLASS: PCWSTR = w!("SmoothDeckDesktop");
+
+/// AppBar callback message registered with `SHAppBarMessage(ABM_NEW)`.
+pub const WM_APPBAR: u32 = WM_APP + 30;
+
+/// Shell hook notification codes not exported as named constants in `windows 0.62.2`.
+pub const HSHELL_RUDEAPPACTIVATED: u32 = 0x8004;
+pub const HSHELL_FLASH: u32 = 0x8006;
+
+const WM_MOUSELEAVE_CODE: u32 = 0x02A3;
+const WM_COPYGLOBALDATA_CODE: u32 = 0x0049;
 
 pub const TIMER_FRAME: usize = 1;
-pub const TIMER_HIDE: usize = 2;
 pub const TIMER_LONG_PRESS: usize = 3;
 pub const TIMER_EDGE_FLIP: usize = 4;
+pub const TIMER_ZORDER_GUARD: usize = 5;
+pub const TIMER_SHELL_CHECK: usize = 6;
+pub const TIMER_TASKBAR_CLOCK: usize = 7;
+pub const TIMER_TASKBAR_TOOLTIP: usize = 8;
+pub const TIMER_REHIDE_FOLLOWUP: usize = 9;
+
+/// Z-order presentation mode of SmoothDeck's Desktop surface.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DesktopMode {
+    /// Persistent Windows desktop anchored directly above Explorer's desktop host
+    /// (`Progman` or raised `WorkerW`), strictly below all normal windows.
+    Desktop,
+    /// Temporarily promoted above normal windows (below the Glass Taskbar) when
+    /// summoned via Hotkey or Spotlight.
+    Overlay,
+}
+
+/// Cross-instance IPC command posted to `SmoothDeckHost`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub enum IpcCommand {
+    Toggle = 1,
+    Quit = 2,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MouseBtn {
@@ -34,10 +97,18 @@ pub enum MouseBtn {
 pub enum WinEvent {
     Hotkey,
     ToggleRequest,
+    IpcQuit,
     TrayLeftClick,
     TrayRightClick,
     MenuCommand(usize),
     IconsReady,
+    TrackerWake,
+    ShellHook(u32, isize),
+    ExplorerRestarted,
+    AppBarPosChanged,
+    AppBarFullscreen(bool),
+    SettingChanged,
+    SessionLocked(bool),
     Move(i32, i32),
     Leave,
     Press(MouseBtn, i32, i32),
@@ -46,6 +117,13 @@ pub enum WinEvent {
     KeyDown(u16),
     Char(char),
     DropFiles(Vec<PathBuf>),
+    TaskbarMove(i32, i32),
+    TaskbarLeave,
+    TaskbarPress(MouseBtn, i32, i32),
+    TaskbarRelease(MouseBtn, i32, i32),
+    TaskbarWheel(i32),
+    TaskbarDismissPopovers,
+    TaskbarCaptureLost,
     Timer(usize),
     DpiChanged,
     DisplayChanged,
@@ -55,11 +133,33 @@ pub enum WinEvent {
 thread_local! {
     static QUEUE: RefCell<VecDeque<WinEvent>> = const { RefCell::new(VecDeque::new()) };
     static WAKE_PENDING: Cell<bool> = const { Cell::new(false) };
-    static TOGGLE_MSG: Cell<u32> = const { Cell::new(0) };
+    static IPC_MSG: Cell<u32> = const { Cell::new(0) };
+    static SHELLHOOK_MSG: Cell<u32> = const { Cell::new(0) };
+    static TASKBAR_CREATED_MSG: Cell<u32> = const { Cell::new(0) };
+    static HOST_HWND: Cell<isize> = const { Cell::new(0) };
+    static DESKTOP_HWND: Cell<isize> = const { Cell::new(0) };
+    static DESKTOP_MODE: Cell<DesktopMode> = const { Cell::new(DesktopMode::Desktop) };
+    static IN_ZORDER_SYNC: Cell<bool> = const { Cell::new(false) };
+    static DESKTOP_TRACKING_LEAVE: Cell<bool> = const { Cell::new(false) };
 }
 
-pub fn toggle_message_id() -> u32 {
-    TOGGLE_MSG.with(|m| {
+struct ZOrderSyncGuard;
+
+impl ZOrderSyncGuard {
+    fn enter() -> Self {
+        IN_ZORDER_SYNC.set(true);
+        Self
+    }
+}
+
+impl Drop for ZOrderSyncGuard {
+    fn drop(&mut self) {
+        IN_ZORDER_SYNC.set(false);
+    }
+}
+
+pub fn ipc_message_id() -> u32 {
+    IPC_MSG.with(|m| {
         let mut id = m.get();
         if id == 0 {
             id = unsafe { RegisterWindowMessageW(w!("SmoothDeckToggleInstance")) };
@@ -71,8 +171,12 @@ pub fn toggle_message_id() -> u32 {
 
 pub fn push_event(e: WinEvent) {
     QUEUE.with_borrow_mut(|q| {
-        if let (WinEvent::Move(..), Some(WinEvent::Move(..))) = (&e, q.back()) {
-            q.pop_back();
+        match (&e, q.back()) {
+            (WinEvent::Move(..), Some(WinEvent::Move(..)))
+            | (WinEvent::TaskbarMove(..), Some(WinEvent::TaskbarMove(..))) => {
+                q.pop_back();
+            }
+            _ => {}
         }
         q.push_back(e);
     });
@@ -105,48 +209,65 @@ pub fn register_classes() -> windows::core::Result<()> {
         };
         let _ = RegisterClassExW(&host_wc);
 
-        let overlay_wc = WNDCLASSEXW {
+        let desktop_wc = WNDCLASSEXW {
             cbSize: std::mem::size_of::<WNDCLASSEXW>() as u32,
+            style: CS_DBLCLKS,
             lpfnWndProc: Some(wnd_proc),
             hInstance: hinst.into(),
             hCursor: arrow,
-            lpszClassName: OVERLAY_CLASS,
+            lpszClassName: DESKTOP_CLASS,
             ..Default::default()
         };
-        let _ = RegisterClassExW(&overlay_wc);
-        let _ = toggle_message_id();
-        Ok(())
+        let _ = RegisterClassExW(&desktop_wc);
+
+        let _ = ipc_message_id();
+        SHELLHOOK_MSG.set(RegisterWindowMessageW(w!("SHELLHOOK")));
+        TASKBAR_CREATED_MSG.set(RegisterWindowMessageW(w!("TaskbarCreated")));
     }
+
+    taskbar_host::register_taskbar_classes()?;
+    Ok(())
 }
 
+/// Creates the invisible top-level system-event host window.
+/// Uses `WS_POPUP` (never shown) rather than `HWND_MESSAGE` so top-level broadcasts
+/// (`TaskbarCreated`, `SHELLHOOK`, `WM_SETTINGCHANGE`, `WM_DISPLAYCHANGE`, `WM_ENDSESSION`)
+/// are reliably delivered.
 pub fn create_host_window() -> windows::core::Result<isize> {
     unsafe {
         let hinst = GetModuleHandleW(None)?;
         let h = CreateWindowExW(
-            WINDOW_EX_STYLE::default(),
+            WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             HOST_CLASS,
             w!("SmoothDeck Host"),
-            WINDOW_STYLE::default(),
+            WS_POPUP,
             0,
             0,
             0,
             0,
-            Some(HWND_MESSAGE),
+            None,
             None,
             Some(hinst.into()),
             None,
         )?;
-        Ok(hwnd_id(h))
+        let _ = RegisterShellHookWindow(h);
+        let _ = WTSRegisterSessionNotification(h, NOTIFY_FOR_THIS_SESSION);
+        let _ = ChangeWindowMessageFilterEx(h, ipc_message_id(), MSGFLT_ALLOW, None);
+        let id = hwnd_id(h);
+        HOST_HWND.set(id);
+        Ok(id)
     }
 }
 
-pub fn create_overlay_window(m: &MonitorInfo) -> windows::core::Result<isize> {
+/// Creates SmoothDeck's persistent Desktop surface window (no `WS_EX_TOPMOST`, no `WS_EX_NOACTIVATE`
+/// so Search/rename receives keyboard focus while `WM_WINDOWPOSCHANGING` pins Z-order below apps).
+pub fn create_desktop_window(m: &MonitorInfo) -> windows::core::Result<isize> {
     unsafe {
         let hinst = GetModuleHandleW(None)?;
-        let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+        let ex = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW;
         let h = CreateWindowExW(
             ex,
-            OVERLAY_CLASS,
+            DESKTOP_CLASS,
             &HSTRING::from("SmoothDeck"),
             WS_POPUP,
             m.x,
@@ -158,8 +279,11 @@ pub fn create_overlay_window(m: &MonitorInfo) -> windows::core::Result<isize> {
             Some(hinst.into()),
             None,
         )?;
-        // Prevent Windows from treating the fullscreen overlay as a game/DND trigger.
-        let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(std::ptr::dangling_mut::<std::ffi::c_void>())));
+        let _ = SetPropW(
+            h,
+            w!("NonRudeHWND"),
+            Some(HANDLE(std::ptr::dangling_mut::<c_void>())),
+        );
         let one: i32 = 1;
         let _ = DwmSetWindowAttribute(
             h,
@@ -174,42 +298,136 @@ pub fn create_overlay_window(m: &MonitorInfo) -> windows::core::Result<isize> {
             std::mem::size_of::<i32>() as u32,
         );
         DragAcceptFiles(h, true);
-        Ok(hwnd_id(h))
+        let _ = ChangeWindowMessageFilterEx(h, WM_DROPFILES, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(h, WM_COPYDATA, MSGFLT_ALLOW, None);
+        let _ = ChangeWindowMessageFilterEx(h, WM_COPYGLOBALDATA_CODE, MSGFLT_ALLOW, None);
+
+        let id = hwnd_id(h);
+        DESKTOP_HWND.set(id);
+        DESKTOP_MODE.set(DesktopMode::Desktop);
+        Ok(id)
     }
 }
 
-pub fn move_overlay(overlay: isize, m: &MonitorInfo) {
+/// Shows the Desktop window initially without stealing focus and anchors it directly above
+/// Explorer's desktop host (`Progman` / `WorkerW`).
+pub fn show_desktop_initial(desktop: isize) {
+    DESKTOP_MODE.set(DesktopMode::Desktop);
     unsafe {
+        let _guard = ZOrderSyncGuard::enter();
+        let _ = ShowWindow(hwnd(desktop), SW_SHOWNOACTIVATE);
+    }
+    sync_desktop_zorder(desktop);
+}
+
+/// Transitions SmoothDeck's Desktop window between persistent `Desktop` layer and
+/// temporary `Overlay` (Hotkey / Spotlight) layer, always keeping `taskbar_pair` above both.
+pub fn set_desktop_mode(
+    desktop: isize,
+    mode: DesktopMode,
+    taskbar_pair: Option<&TaskbarWindowPair>,
+) {
+    DESKTOP_MODE.set(mode);
+    let h = hwnd(desktop);
+    match mode {
+        DesktopMode::Overlay => {
+            unsafe {
+                let _guard = ZOrderSyncGuard::enter();
+                let _ = ShowWindow(h, SW_SHOW);
+                let _ = SetWindowPos(
+                    h,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
+                );
+                let _ = SetForegroundWindow(h);
+                let _ = SetFocus(Some(h));
+            }
+            if let Some(pair) = taskbar_pair {
+                pair.raise_topmost();
+            }
+        }
+        DesktopMode::Desktop => {
+            unsafe {
+                let _guard = ZOrderSyncGuard::enter();
+                let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+                let _ = SetWindowPos(
+                    h,
+                    Some(HWND_NOTOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                );
+            }
+            sync_desktop_zorder(desktop);
+            if let Some(pair) = taskbar_pair {
+                pair.raise_topmost();
+            }
+        }
+    }
+}
+
+/// Re-anchors the Desktop window immediately above Explorer's desktop host (`Progman` or
+/// raised `WorkerW`). No-op while in `DesktopMode::Overlay`.
+pub fn sync_desktop_zorder(desktop: isize) {
+    if DESKTOP_MODE.get() != DesktopMode::Desktop || desktop == 0 {
+        return;
+    }
+    let h = hwnd(desktop);
+    let _guard = ZOrderSyncGuard::enter();
+    unsafe {
+        if IsIconic(h).as_bool() {
+            let _ = ShowWindow(h, SW_SHOWNOACTIVATE);
+        }
+        if let DesktopAnchor::InsertAfter(after) = shell_native::desktop_insert_after(h) {
+            let _ = SetWindowPos(
+                h,
+                Some(after),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            );
+        }
+    }
+}
+
+/// Moves and resizes the Desktop window to monitor `m` while preserving its current Z-order mode.
+pub fn move_desktop(desktop: isize, m: &MonitorInfo) {
+    let h = hwnd(desktop);
+    unsafe {
+        let _guard = ZOrderSyncGuard::enter();
         let _ = SetWindowPos(
-            hwnd(overlay),
-            Some(HWND_TOPMOST),
+            h,
+            None,
             m.x,
             m.y,
             m.w,
             m.h,
-            SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+            SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
         );
+    }
+    if DESKTOP_MODE.get() == DesktopMode::Desktop {
+        sync_desktop_zorder(desktop);
     }
 }
 
-pub fn show_overlay(overlay: isize, show: bool) {
+/// Sends an IPC command (`Toggle` or `Quit`) to an already-running instance and returns its PID.
+pub fn send_ipc_command(cmd: IpcCommand) -> Option<u32> {
     unsafe {
-        if show {
-            let _ = ShowWindow(hwnd(overlay), SW_SHOW);
-            let _ = SetWindowPos(
-                hwnd(overlay),
-                Some(HWND_TOPMOST),
-                0,
-                0,
-                0,
-                0,
-                SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW,
-            );
-            let _ = SetForegroundWindow(hwnd(overlay));
-            let _ = SetFocus(Some(hwnd(overlay)));
-        } else {
-            let _ = ShowWindow(hwnd(overlay), SW_HIDE);
-        }
+        let h = FindWindowW(HOST_CLASS, w!("SmoothDeck Host")).ok()?;
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        PostMessageW(Some(h), ipc_message_id(), WPARAM(cmd as usize), LPARAM(0))
+            .ok()
+            .map(|()| pid)
     }
 }
 
@@ -225,29 +443,65 @@ pub fn kill_timer(owner: isize, id: usize) {
     }
 }
 
-pub fn notify_existing_instance() -> bool {
-    unsafe {
-        if let Ok(h) = FindWindowW(HOST_CLASS, w!("SmoothDeck Host")) {
-            let _ = PostMessageW(Some(h), toggle_message_id(), WPARAM(0), LPARAM(0));
-            return true;
-        }
-        false
-    }
-}
+unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let is_host = hwnd_id(h) == HOST_HWND.get();
+    let is_desktop = hwnd_id(h) == DESKTOP_HWND.get();
 
-unsafe extern "system" fn wnd_proc(
-    h: windows::Win32::Foundation::HWND,
-    msg: u32,
-    w: WPARAM,
-    l: LPARAM,
-) -> LRESULT {
-    let toggle_msg = TOGGLE_MSG.with(|m| m.get());
-    if toggle_msg != 0 && msg == toggle_msg {
-        push_event(WinEvent::ToggleRequest);
+    let ipc_msg = IPC_MSG.get();
+    if ipc_msg != 0 && msg == ipc_msg {
+        if w.0 == IpcCommand::Quit as usize {
+            push_event(WinEvent::IpcQuit);
+        } else {
+            push_event(WinEvent::ToggleRequest);
+        }
+        return LRESULT(0);
+    }
+
+    let shellhook_msg = SHELLHOOK_MSG.get();
+    if shellhook_msg != 0 && msg == shellhook_msg {
+        if is_host {
+            push_event(WinEvent::ShellHook(w.0 as u32, l.0));
+        }
+        return LRESULT(0);
+    }
+
+    let taskbar_created_msg = TASKBAR_CREATED_MSG.get();
+    if taskbar_created_msg != 0 && msg == taskbar_created_msg {
+        if is_host {
+            push_event(WinEvent::ExplorerRestarted);
+        }
         return LRESULT(0);
     }
 
     match msg {
+        WM_WINDOWPOSCHANGING if is_desktop => {
+            if DESKTOP_MODE.get() == DesktopMode::Desktop && !IN_ZORDER_SYNC.get() {
+                let wp = l.0 as *mut WINDOWPOS;
+                if !wp.is_null() {
+                    let wp = &mut *wp;
+                    if !wp.flags.contains(SWP_NOZORDER) {
+                        match shell_native::desktop_insert_after(h) {
+                            DesktopAnchor::AlreadyCorrect => {
+                                wp.flags |= SWP_NOZORDER;
+                            }
+                            DesktopAnchor::InsertAfter(after) => {
+                                wp.hwndInsertAfter = after;
+                            }
+                        }
+                    }
+                }
+                return LRESULT(0);
+            }
+            DefWindowProcW(h, msg, w, l)
+        }
+        WM_SYSCOMMAND if is_desktop => {
+            if DESKTOP_MODE.get() == DesktopMode::Desktop
+                && (w.0 & 0xFFF0) == SC_MINIMIZE as usize
+            {
+                return LRESULT(0);
+            }
+            DefWindowProcW(h, msg, w, l)
+        }
         WM_HOTKEY => {
             if w.0 as i32 == HOTKEY_ID {
                 push_event(WinEvent::Hotkey);
@@ -274,13 +528,60 @@ unsafe extern "system" fn wnd_proc(
             push_event(WinEvent::IconsReady);
             LRESULT(0)
         }
+        WM_TRACKER_EVENT => {
+            push_event(WinEvent::TrackerWake);
+            LRESULT(0)
+        }
+        WM_APPBAR => {
+            match w.0 as u32 {
+                ABN_POSCHANGED => push_event(WinEvent::AppBarPosChanged),
+                ABN_FULLSCREENAPP => push_event(WinEvent::AppBarFullscreen(l.0 != 0)),
+                _ => {}
+            }
+            LRESULT(0)
+        }
+        WM_SETTINGCHANGE => {
+            if is_host {
+                push_event(WinEvent::SettingChanged);
+            }
+            LRESULT(0)
+        }
+        WM_WTSSESSION_CHANGE => {
+            if is_host {
+                match w.0 as u32 {
+                    WTS_SESSION_LOCK => push_event(WinEvent::SessionLocked(true)),
+                    WTS_SESSION_UNLOCK => push_event(WinEvent::SessionLocked(false)),
+                    _ => {}
+                }
+            }
+            LRESULT(0)
+        }
+        WM_QUERYENDSESSION => LRESULT(1),
+        WM_ENDSESSION => {
+            if is_host && w.0 != 0 {
+                shell_native::restore_all_async(Duration::from_secs(2));
+                push_event(WinEvent::Quit);
+            }
+            LRESULT(0)
+        }
         WM_MOUSEMOVE => {
+            if is_desktop && !DESKTOP_TRACKING_LEAVE.replace(true) {
+                let mut tme = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: h,
+                    dwHoverTime: 0,
+                };
+                let _ = TrackMouseEvent(&mut tme);
+            }
             let (x, y) = unpack_xy(l);
             push_event(WinEvent::Move(x, y));
             LRESULT(0)
         }
-        // WM_MOUSELEAVE
-        0x02A3 => {
+        WM_MOUSELEAVE_CODE => {
+            if is_desktop {
+                DESKTOP_TRACKING_LEAVE.set(false);
+            }
             push_event(WinEvent::Leave);
             LRESULT(0)
         }
@@ -360,41 +661,45 @@ unsafe extern "system" fn wnd_proc(
             LRESULT(0)
         }
         WM_DPICHANGED => {
-            let suggested = l.0 as *const windows::Win32::Foundation::RECT;
+            let suggested = l.0 as *const RECT;
             if !suggested.is_null() {
                 let r = *suggested;
+                let _guard = ZOrderSyncGuard::enter();
                 let _ = SetWindowPos(
                     h,
-                    Some(HWND_TOPMOST),
+                    None,
                     r.left,
                     r.top,
                     r.right - r.left,
                     r.bottom - r.top,
-                    SWP_NOACTIVATE | SWP_NOOWNERZORDER,
+                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
                 );
             }
             push_event(WinEvent::DpiChanged);
             LRESULT(0)
         }
         WM_DISPLAYCHANGE => {
-            push_event(WinEvent::DisplayChanged);
+            if is_host {
+                push_event(WinEvent::DisplayChanged);
+            }
             LRESULT(0)
         }
         WM_CLOSE => {
-            // Do not destroy on Alt+F4; instead hide via Esc-like flow or ignore.
-            push_event(WinEvent::KeyDown(0x1B));
+            // Do not destroy Desktop on Alt+F4; route to Escape/dismiss flow.
+            if is_desktop {
+                push_event(WinEvent::KeyDown(0x1B));
+            }
             LRESULT(0)
         }
         WM_DESTROY => {
-            if h == FindWindowW(HOST_CLASS, w!("SmoothDeck Host")).unwrap_or_default() {
+            if hwnd_id(h) == HOST_HWND.get() {
+                let _ = DeregisterShellHookWindow(h);
+                let _ = WTSUnRegisterSessionNotification(h);
                 push_event(WinEvent::Quit);
             }
             DefWindowProcW(h, msg, w, l)
         }
-        _ => {
-            let _unused: fn(windows::core::PWSTR) -> String = take_pwstr;
-            DefWindowProcW(h, msg, w, l)
-        }
+        _ => DefWindowProcW(h, msg, w, l),
     }
 }
 

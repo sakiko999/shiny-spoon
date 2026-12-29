@@ -1,10 +1,12 @@
+use smooth_shapes::color::{rgb, Color};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::{w, HSTRING, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromPoint, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    GetMonitorInfoW, MonitorFromPoint, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+    MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Registry::{
@@ -22,10 +24,13 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MonitorInfo {
+    pub id: isize,
     pub x: i32,
     pub y: i32,
     pub w: i32,
     pub h: i32,
+    /// Work area `(left, top, right, bottom)` in physical screen pixels.
+    pub work: (i32, i32, i32, i32),
     pub scale: f32,
 }
 
@@ -63,6 +68,35 @@ pub fn take_pwstr(p: PWSTR) -> String {
     }
 }
 
+pub fn monitor_primary() -> MonitorInfo {
+    unsafe {
+        let mon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+        monitor_info_from_hmonitor(mon, None)
+    }
+}
+
+#[allow(dead_code)]
+pub fn monitor_by_id(id: isize) -> Option<MonitorInfo> {
+    if id == 0 {
+        return None;
+    }
+    unsafe {
+        let mon = HMONITOR(id as *mut _);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            rcMonitor: RECT::default(),
+            rcWork: RECT::default(),
+            dwFlags: 0,
+        };
+        if GetMonitorInfoW(mon, &mut info).as_bool() {
+            Some(monitor_info_from_hmonitor(mon, None))
+        } else {
+            None
+        }
+    }
+}
+
+#[allow(dead_code)]
 pub fn monitor_under_cursor() -> MonitorInfo {
     unsafe {
         let mut pt = POINT { x: 0, y: 0 };
@@ -87,10 +121,7 @@ pub fn monitor_for_window(h: isize) -> MonitorInfo {
     }
 }
 
-unsafe fn monitor_info_from_hmonitor(
-    mon: windows::Win32::Graphics::Gdi::HMONITOR,
-    dpi_override: Option<u32>,
-) -> MonitorInfo {
+unsafe fn monitor_info_from_hmonitor(mon: HMONITOR, dpi_override: Option<u32>) -> MonitorInfo {
     let mut info = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
         rcMonitor: RECT::default(),
@@ -109,14 +140,29 @@ unsafe fn monitor_info_from_hmonitor(
         };
         let scale = (dpi as f32 / 96.0).clamp(1.0, 3.5);
         MonitorInfo {
+            id: mon.0 as isize,
             x: info.rcMonitor.left,
             y: info.rcMonitor.top,
             w: (info.rcMonitor.right - info.rcMonitor.left).max(640),
             h: (info.rcMonitor.bottom - info.rcMonitor.top).max(460),
+            work: (
+                info.rcWork.left,
+                info.rcWork.top,
+                info.rcWork.right,
+                info.rcWork.bottom,
+            ),
             scale,
         }
     } else {
-        MonitorInfo { x: 0, y: 0, w: 1920, h: 1080, scale: 1.0 }
+        MonitorInfo {
+            id: mon.0 as isize,
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+            work: (0, 0, 1920, 1040),
+            scale: 1.0,
+        }
     }
 }
 
@@ -200,6 +246,32 @@ pub fn transparency_enabled() -> bool {
     )
     .map(|v| v != 0)
     .unwrap_or(true)
+}
+
+/// Reads Windows 11 Accessibility "Text size" (`TextScaleFactor`, 100..=225 -> `1.0..=2.25`).
+pub fn text_scale_factor() -> f32 {
+    reg_read_u32(
+        HKEY_CURRENT_USER,
+        r"Software\Microsoft\Accessibility",
+        "TextScaleFactor",
+    )
+    .map(|v| (v.clamp(100, 225) as f32) / 100.0)
+    .unwrap_or(1.0)
+}
+
+/// Reads Windows DWM `AccentColor` (stored in ABGR byte order), falling back to soft sky blue.
+pub fn system_accent_color() -> Color {
+    let Some(abgr) = reg_read_u32(
+        HKEY_CURRENT_USER,
+        r"Software\Microsoft\Windows\DWM",
+        "AccentColor",
+    ) else {
+        return rgb(0x60A5FA);
+    };
+    let r = (abgr & 0xff) as f32 / 255.0;
+    let g = ((abgr >> 8) & 0xff) as f32 / 255.0;
+    let b = ((abgr >> 16) & 0xff) as f32 / 255.0;
+    Color { r, g, b, a: 1.0 }
 }
 
 pub fn reduced_motion() -> bool {

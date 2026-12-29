@@ -346,6 +346,44 @@ pub fn move_from_dock(
     true
 }
 
+/// Pin an app to the Taskbar/Dock without removing it from its Desktop page or Bento folder.
+/// Deduplicates by `dedup_key()` and respects `MAX_DOCK_ITEMS`.
+pub fn pin_app_to_dock(board: &mut Board, item: AppItem) -> bool {
+    let key = item.dedup_key();
+    if board.dock.iter().any(|a| a.dedup_key() == key) {
+        return false;
+    }
+    if board.dock.len() >= MAX_DOCK_ITEMS {
+        return false;
+    }
+    board.dock.push(item);
+    true
+}
+
+/// Remove a pinned app from `board.dock` by its `id` or `dedup_key()`, leaving Desktop slots intact.
+pub fn unpin_from_dock_by_key(board: &mut Board, key_or_id: &str) -> bool {
+    let lower = key_or_id.to_lowercase();
+    let Some(idx) = board
+        .dock
+        .iter()
+        .position(|a| a.id == key_or_id || a.dedup_key() == lower)
+    else {
+        return false;
+    };
+    board.dock.remove(idx);
+    true
+}
+
+/// Reorder a pinned Taskbar/Dock item in place.
+pub fn reorder_dock_pin(board: &mut Board, from: usize, to: usize) -> bool {
+    if from >= board.dock.len() || to >= board.dock.len() || from == to {
+        return false;
+    }
+    let item = board.dock.remove(from);
+    board.dock.insert(to, item);
+    true
+}
+
 pub fn remove_item(board: &mut Board, loc: ItemLocation) -> bool {
     let removed = match loc {
         ItemLocation::PageSlot { page, slot } => board

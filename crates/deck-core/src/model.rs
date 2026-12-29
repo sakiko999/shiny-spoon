@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use smooth_motion::{Speed, Style};
 
 pub const BOARD_VERSION: u32 = 2;
-pub const MAX_DOCK_ITEMS: usize = 8;
+pub const MAX_DOCK_ITEMS: usize = 16;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Board {
@@ -375,6 +375,10 @@ pub struct Settings {
     pub launch_at_startup: bool,
     #[serde(default = "default_true")]
     pub close_on_launch: bool,
+    #[serde(default = "default_true")]
+    pub taskbar_enabled: bool,
+    #[serde(default = "default_true")]
+    pub taskbar_magnify: bool,
 }
 
 fn default_cols() -> usize {
@@ -407,6 +411,8 @@ impl Default for Settings {
             theme: ThemeMode::default(),
             launch_at_startup: false,
             close_on_launch: true,
+            taskbar_enabled: true,
+            taskbar_magnify: true,
         }
     }
 }

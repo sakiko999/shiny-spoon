@@ -1,6 +1,7 @@
-use crate::apps::{extract_app_icon, load_image_wic, save_png_wic, Pixels};
+use crate::apps::{extract_app_icon, extract_hwnd_icon, load_image_wic, save_png_wic, Pixels};
 use crate::win_util::{hwnd, icons_dir};
 use deck_core::model::{AppItem, AppTarget};
+use deck_core::taskbar::normalize_exe_stem;
 use smooth_compose::Bitmap;
 use smooth_shapes::color::Color;
 use std::collections::{HashMap, HashSet};
@@ -20,7 +21,8 @@ struct IconReq {
     cache_key: String,
     target: AppTarget,
     custom_icon: Option<String>,
-    disk_path: PathBuf,
+    fallback_hwnd: Option<isize>,
+    disk_path: Option<PathBuf>,
 }
 
 struct IconResp {
@@ -34,6 +36,7 @@ pub struct IconStore {
     next_ver: u64,
     pending: HashSet<String>,
     missing: HashSet<String>,
+    hwnd_tried: HashSet<String>,
     wake_posted: Arc<AtomicBool>,
     tx: Sender<IconReq>,
     rx: Receiver<IconResp>,
@@ -53,17 +56,7 @@ impl IconStore {
             .spawn(move || unsafe {
                 let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
                 while let Ok(req) = req_rx.recv() {
-                    let pixels = if req.custom_icon.is_none() && req.disk_path.is_file() {
-                        load_image_wic(&req.disk_path.to_string_lossy(), ICON_SIZE_PX)
-                    } else {
-                        let got = extract_app_icon(&req.target, req.custom_icon.as_deref(), ICON_SIZE_PX);
-                        if req.custom_icon.is_none() {
-                            if let Some(ref p) = got {
-                                save_png_wic(&req.disk_path, p);
-                            }
-                        }
-                        got
-                    };
+                    let pixels = extract_icon_for_req(&req);
                     let _ = res_tx.send(IconResp {
                         cache_key: req.cache_key,
                         pixels,
@@ -83,6 +76,7 @@ impl IconStore {
             next_ver: 1,
             pending: HashSet::new(),
             missing: HashSet::new(),
+            hwnd_tried: HashSet::new(),
             wake_posted,
             tx: req_tx,
             rx: res_rx,
@@ -94,32 +88,70 @@ impl IconStore {
         self.cache.remove(&key);
         self.pending.remove(&key);
         self.missing.remove(&key);
+        self.hwnd_tried.remove(&key);
         self.next_ver += 1;
         self.versions.insert(key, self.next_ver);
     }
 
     /// Monotonic version number for dirty-checking per-tile icon repaints.
     pub fn icon_version(&self, item: &AppItem) -> u64 {
-        let key = item_cache_key(item);
+        self.icon_version_for_target(&item.target, item.icon_path.as_deref(), None)
+    }
+
+    /// Monotonic version number for a taskbar or running-window target icon.
+    pub fn icon_version_for_target(
+        &self,
+        target: &AppTarget,
+        custom_icon: Option<&str>,
+        fallback_hwnd: Option<isize>,
+    ) -> u64 {
+        let key = target_cache_key(target, custom_icon, fallback_hwnd);
         self.versions.get(&key).copied().unwrap_or(0)
     }
 
     /// Returns cached bitmap if ready, otherwise enqueues background extraction.
     pub fn get(&mut self, item: &AppItem) -> Option<Rc<Bitmap>> {
-        let key = item_cache_key(item);
+        self.get_for_target(&item.target, item.icon_path.as_deref(), None)
+    }
+
+    /// Returns cached bitmap for an arbitrary `AppTarget` (optionally falling back to `fallback_hwnd`'s
+    /// live window icon via `WM_GETICON` / `GetClassLongPtrW`), sharing cache entries with pinned items.
+    pub fn get_for_target(
+        &mut self,
+        target: &AppTarget,
+        custom_icon: Option<&str>,
+        fallback_hwnd: Option<isize>,
+    ) -> Option<Rc<Bitmap>> {
+        let key = target_cache_key(target, custom_icon, fallback_hwnd);
         if let Some(bmp) = self.cache.get(&key) {
             return Some(bmp.clone());
         }
-        if self.missing.contains(&key) || self.pending.contains(&key) {
+        if self.pending.contains(&key) {
             return None;
         }
-        let disk_name = format!("{}.png", fnv1a_hex(&item.target.dedup_key()));
-        let disk_path = icons_dir().join(disk_name);
+        if self.missing.contains(&key) {
+            // If an earlier target-only lookup failed, allow one retry once a live HWND is available.
+            if fallback_hwnd.is_some() && !self.hwnd_tried.contains(&key) {
+                self.missing.remove(&key);
+            } else {
+                return None;
+            }
+        }
+        if fallback_hwnd.is_some() {
+            self.hwnd_tried.insert(key.clone());
+        }
+        let disk_path = if custom_icon.is_none() && !is_transient_hwnd_key(&key) {
+            let disk_name = format!("{}.png", fnv1a_hex(&target.dedup_key()));
+            Some(icons_dir().join(disk_name))
+        } else {
+            None
+        };
         self.pending.insert(key.clone());
         let _ = self.tx.send(IconReq {
             cache_key: key,
-            target: item.target.clone(),
-            custom_icon: item.icon_path.clone(),
+            target: target.clone(),
+            custom_icon: custom_icon.map(str::to_string),
+            fallback_hwnd,
             disk_path,
         });
         None
@@ -147,11 +179,77 @@ impl IconStore {
     }
 }
 
-fn item_cache_key(item: &AppItem) -> String {
-    match &item.icon_path {
-        Some(p) => format!("{}|icon:{p}", item.target.dedup_key()),
-        None => item.target.dedup_key(),
+fn extract_icon_for_req(req: &IconReq) -> Option<Pixels> {
+    // For UWP windows without AUMID (ApplicationFrameHost.exe or empty exe), prefer the live HWND icon first.
+    let prefer_hwnd = req.fallback_hwnd.is_some() && needs_hwnd_icon_first(&req.target);
+    if prefer_hwnd {
+        if let Some(px) = req
+            .fallback_hwnd
+            .and_then(|h| extract_hwnd_icon(h, ICON_SIZE_PX))
+        {
+            return Some(px);
+        }
     }
+
+    if let Some(ref disk_path) = req.disk_path {
+        if disk_path.is_file() {
+            if let Some(px) = load_image_wic(&disk_path.to_string_lossy(), ICON_SIZE_PX) {
+                return Some(px);
+            }
+        }
+    }
+
+    let got = extract_app_icon(&req.target, req.custom_icon.as_deref(), ICON_SIZE_PX);
+    if let Some(ref p) = got {
+        if let Some(ref disk_path) = req.disk_path {
+            save_png_wic(disk_path, p);
+        }
+        return got;
+    }
+
+    if !prefer_hwnd {
+        if let Some(px) = req
+            .fallback_hwnd
+            .and_then(|h| extract_hwnd_icon(h, ICON_SIZE_PX))
+        {
+            return Some(px);
+        }
+    }
+    None
+}
+
+fn needs_hwnd_icon_first(target: &AppTarget) -> bool {
+    match target {
+        AppTarget::Executable { path, .. } => {
+            let stem = normalize_exe_stem(path);
+            stem.is_empty() || stem == "applicationframehost"
+        }
+        _ => false,
+    }
+}
+
+fn is_transient_hwnd_key(key: &str) -> bool {
+    key.starts_with("hwnd:")
+}
+
+fn item_cache_key(item: &AppItem) -> String {
+    target_cache_key(&item.target, item.icon_path.as_deref(), None)
+}
+
+fn target_cache_key(
+    target: &AppTarget,
+    custom_icon: Option<&str>,
+    fallback_hwnd: Option<isize>,
+) -> String {
+    if let Some(p) = custom_icon {
+        return format!("{}|icon:{p}", target.dedup_key());
+    }
+    if needs_hwnd_icon_first(target) {
+        if let Some(h) = fallback_hwnd {
+            return format!("hwnd:{h}");
+        }
+    }
+    target.dedup_key()
 }
 
 fn fnv1a_hex(s: &str) -> String {

@@ -2,10 +2,10 @@ use crate::win_util::{hwnd, take_pwstr};
 use deck_core::model::{make_id, AppItem, AppTarget};
 use std::path::Path;
 use windows::core::{w, Interface, HSTRING, PWSTR};
-use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, SIZE};
+use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, LPARAM, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    DeleteObject, GetDC, GetDIBits, ReleaseDC, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
-    DIB_RGB_COLORS, HBITMAP,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC,
+    SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS, HBITMAP,
 };
 use windows::Win32::Graphics::Imaging::{
     CLSID_WICImagingFactory, GUID_ContainerFormatPng, GUID_WICPixelFormat32bppBGRA,
@@ -26,7 +26,11 @@ use windows::Win32::UI::Shell::{
     BHID_EnumItems, KF_FLAG_DEFAULT, SIGDN_NORMALDISPLAY, SIGDN_PARENTRELATIVEPARSING,
     SIIGBF_BIGGERSIZEOK, SIIGBF_ICONONLY,
 };
-use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
+use windows::Win32::UI::WindowsAndMessaging::{
+    DrawIconEx, GetClassLongPtrW, GetIconInfo, SendMessageTimeoutW, DI_NORMAL, GCLP_HICON,
+    GCLP_HICONSM, HICON, ICONINFO, ICON_BIG, ICON_SMALL, ICON_SMALL2, SMTO_ABORTIFHUNG,
+    SW_SHOWNORMAL, WM_GETICON,
+};
 
 /// Premultiplied BGRA pixels.
 #[derive(Clone)]
@@ -313,6 +317,188 @@ fn hbitmap_to_pbgra(hbmp: HBITMAP) -> Option<Pixels> {
     }
 }
 
+/// Extracts a live window's icon via `WM_GETICON` (`ICON_BIG` / `ICON_SMALL2` / `ICON_SMALL`)
+/// falling back to `GetClassLongPtrW(GCLP_HICON / GCLP_HICONSM)`.
+/// Safe against hung windows via `SendMessageTimeoutW(SMTO_ABORTIFHUNG, 120ms)`.
+pub fn extract_hwnd_icon(target_hwnd: isize, size_px: u32) -> Option<Pixels> {
+    if target_hwnd == 0 {
+        return None;
+    }
+    unsafe {
+        let h = hwnd(target_hwnd);
+        let mut hicon_raw = 0usize;
+        for kind in [ICON_BIG, ICON_SMALL2, ICON_SMALL] {
+            let mut out = 0usize;
+            let ok = SendMessageTimeoutW(
+                h,
+                WM_GETICON,
+                WPARAM(kind as usize),
+                LPARAM(0),
+                SMTO_ABORTIFHUNG,
+                120,
+                Some(&mut out),
+            );
+            if ok.0 != 0 && out != 0 {
+                hicon_raw = out;
+                break;
+            }
+        }
+        if hicon_raw == 0 {
+            hicon_raw = GetClassLongPtrW(h, GCLP_HICON);
+        }
+        if hicon_raw == 0 {
+            hicon_raw = GetClassLongPtrW(h, GCLP_HICONSM);
+        }
+        if hicon_raw == 0 {
+            return None;
+        }
+        // Returned HICON belongs to the target window/class — do NOT DestroyIcon!
+        hicon_to_pbgra(HICON(hicon_raw as *mut _), size_px)
+    }
+}
+
+fn hicon_to_pbgra(hicon: HICON, size_px: u32) -> Option<Pixels> {
+    unsafe {
+        let mut info = ICONINFO::default();
+        GetIconInfo(hicon, &mut info).ok()?;
+
+        // Check whether hbmColor already has native per-pixel alpha (modern Win10/11 32-bit icons).
+        let mut color_dim = 0i32;
+        let direct = if !info.hbmColor.is_invalid() {
+            let mut obj = windows::Win32::Graphics::Gdi::BITMAP::default();
+            let got = windows::Win32::Graphics::Gdi::GetObjectW(
+                info.hbmColor.into(),
+                std::mem::size_of::<windows::Win32::Graphics::Gdi::BITMAP>() as i32,
+                Some(&mut obj as *mut _ as *mut _),
+            );
+            if got > 0 && obj.bmWidth > 0 && obj.bmHeight > 0 {
+                color_dim = obj.bmWidth.max(obj.bmHeight);
+                if obj.bmBitsPixel == 32 && hbitmap_has_alpha(info.hbmColor, obj.bmWidth as u32, obj.bmHeight as u32) {
+                    hbitmap_to_pbgra(info.hbmColor)
+                } else {
+                    None
+                }
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+
+        if !info.hbmColor.is_invalid() {
+            let _ = DeleteObject(info.hbmColor.into());
+        }
+        if !info.hbmMask.is_invalid() {
+            let _ = DeleteObject(info.hbmMask.into());
+        }
+        if direct.is_some() {
+            return direct;
+        }
+
+        // Legacy XOR+AND mask icon fallback: draw onto black & white 32-bit DIBs to recover exact alpha.
+        let sz = if color_dim > 0 {
+            color_dim.clamp(32, size_px.clamp(32, 160) as i32)
+        } else {
+            size_px.clamp(32, 64) as i32
+        };
+        let on_black = render_hicon_dib(hicon, sz, 0x00)?;
+        let on_white = render_hicon_dib(hicon, sz, 0xff)?;
+        let mut bgra = vec![0u8; (sz * sz * 4) as usize];
+        for ((dst, b), w) in bgra
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(on_black.as_chunks::<4>().0.iter())
+            .zip(on_white.as_chunks::<4>().0.iter())
+        {
+            let diff_b = w[0].saturating_sub(b[0]);
+            let diff_g = w[1].saturating_sub(b[1]);
+            let diff_r = w[2].saturating_sub(b[2]);
+            let alpha = 255u8.saturating_sub(diff_b.max(diff_g).max(diff_r));
+            dst[0] = b[0].min(alpha);
+            dst[1] = b[1].min(alpha);
+            dst[2] = b[2].min(alpha);
+            dst[3] = alpha;
+        }
+        Some(Pixels {
+            w: sz as u32,
+            h: sz as u32,
+            bgra,
+        })
+    }
+}
+
+unsafe fn hbitmap_has_alpha(hbmp: HBITMAP, w: u32, h: u32) -> bool {
+    let mut bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: w as i32,
+            biHeight: -(h as i32),
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut buf = vec![0u8; (w * h * 4) as usize];
+    let hdc = GetDC(None);
+    let lines = GetDIBits(
+        hdc,
+        hbmp,
+        0,
+        h,
+        Some(buf.as_mut_ptr() as *mut _),
+        &mut bmi,
+        DIB_RGB_COLORS,
+    );
+    ReleaseDC(None, hdc);
+    lines != 0 && buf.as_chunks::<4>().0.iter().any(|p| p[3] != 0)
+}
+
+unsafe fn render_hicon_dib(hicon: HICON, sz: i32, bg_fill: u8) -> Option<Vec<u8>> {
+    let hdc_screen = GetDC(None);
+    let mem_dc = CreateCompatibleDC(Some(hdc_screen));
+    ReleaseDC(None, hdc_screen);
+    if mem_dc.is_invalid() {
+        return None;
+    }
+    let bmi = BITMAPINFO {
+        bmiHeader: BITMAPINFOHEADER {
+            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+            biWidth: sz,
+            biHeight: -sz,
+            biPlanes: 1,
+            biBitCount: 32,
+            biCompression: BI_RGB.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let mut bits = std::ptr::null_mut();
+    let Ok(dib) = CreateDIBSection(Some(mem_dc), &bmi, DIB_RGB_COLORS, &mut bits, None, 0) else {
+        let _ = DeleteDC(mem_dc);
+        return None;
+    };
+    if bits.is_null() {
+        let _ = DeleteObject(dib.into());
+        let _ = DeleteDC(mem_dc);
+        return None;
+    }
+    let byte_len = (sz * sz * 4) as usize;
+    std::ptr::write_bytes(bits as *mut u8, bg_fill, byte_len);
+    let old = SelectObject(mem_dc, dib.into());
+    let drawn = DrawIconEx(mem_dc, 0, 0, hicon, sz, sz, 0, None, DI_NORMAL).is_ok();
+    let mut out = vec![0u8; byte_len];
+    if drawn {
+        std::ptr::copy_nonoverlapping(bits as *const u8, out.as_mut_ptr(), byte_len);
+    }
+    let _ = SelectObject(mem_dc, old);
+    let _ = DeleteObject(dib.into());
+    let _ = DeleteDC(mem_dc);
+    drawn.then_some(out)
+}
+
 pub fn resolve_dropped_path(path: &Path) -> Option<AppItem> {
     if !path.exists() {
         return None;
@@ -456,8 +642,9 @@ pub fn launch_app(owner: isize, target: &AppTarget, as_admin: bool) -> bool {
         } else {
             windows::core::PCWSTR(dir_h.as_ptr())
         };
+        let owner_hwnd = if owner != 0 { Some(hwnd(owner)) } else { None };
         let res = ShellExecuteW(
-            Some(hwnd(owner)),
+            owner_hwnd,
             verb,
             &file_h,
             params_p,
@@ -466,4 +653,9 @@ pub fn launch_app(owner: isize, target: &AppTarget, as_admin: bool) -> bool {
         );
         res.0 as isize > 32
     }
+}
+
+/// Launches an `AppTarget` with no owner window (used by Taskbar new-instance / run-as-admin actions).
+pub fn launch_target(target: &AppTarget, as_admin: bool) -> bool {
+    launch_app(0, target, as_admin)
 }

@@ -1,11 +1,13 @@
 use crate::background::BackgroundEngine;
 use crate::icons::{monogram_colors, IconStore};
+use crate::text::{snap_dip, LabelSpec, LabelTone, TextEngine, TextSurface, TwoPartLabelSpec};
 use crate::win_util::MonitorInfo;
-use deck_core::layout::{pack_page_slots, ScreenLayout};
+use deck_core::layout::{
+    pack_page_slots, DrawerMetrics, ScreenLayout, ScreenLayoutOptions, Typography,
+};
 use deck_core::model::{
     AppItem, BackgroundConfig, BackgroundKind, BgQuality, Board, BuiltinPreset, CustomBgType,
-    FolderItem, FolderSize, HotkeySpec, ItemLocation, MotionSpeedPref, MotionStylePref, Slot,
-    ThemeMode,
+    FolderSize, HotkeySpec, ItemLocation, MotionSpeedPref, MotionStylePref, Slot, ThemeMode,
 };
 use deck_core::search::SearchResult;
 use deck_core::store::format_hotkey;
@@ -13,7 +15,9 @@ use smooth_compose::effect::Effect;
 use smooth_compose::glass::{fade, go, put, scale, span, ui_color};
 use smooth_compose::parts::Caret;
 use smooth_compose::play::{bloom, dip, hop, Held};
-use smooth_compose::{Align, Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Painter, Shape, TextStyle};
+use smooth_compose::{
+    Align, Backdrop, Bitmap, Gfx, Glass, GlassStyle, Layer, Painter, Shape, TextStyle,
+};
 use smooth_motion::{Motion, Spring};
 use smooth_shapes::color::{rgb, Color, Palette};
 use smooth_shapes::{rect, Rect};
@@ -31,12 +35,19 @@ use windows::UI::Composition::{
 use windows::Win32::System::WinRT::Composition::ICompositorDesktopInterop;
 use windows_numerics::{Vector2, Vector3};
 
+const BADGE_PAD: f32 = 4.0;
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum DrawerMode {
     BackgroundStudio,
     AddApp { filter: String, scroll: usize },
     Settings,
-    EditItem { loc: ItemLocation, name: String, target_summary: String, icon_path: Option<String> },
+    EditItem {
+        loc: ItemLocation,
+        name: String,
+        target_summary: String,
+        icon_path: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +79,9 @@ pub enum HitAction {
     SetTheme(ThemeMode),
     ToggleCloseOnLaunch,
     ToggleStartup,
+    ToggleTaskbar,
+    ToggleTaskbarMagnify,
+    RestoreNativeShell,
     PickCustomIcon,
     SaveItemEdit,
     DeleteEditingItem,
@@ -110,7 +124,12 @@ pub struct ContextMenuState {
 fn px(r: Rect, k: f32) -> Rect {
     let x = (r.x * k).round();
     let y = (r.y * k).round();
-    rect(x, y, ((r.right() * k).round() - x).max(1.0), ((r.bottom() * k).round() - y).max(1.0))
+    rect(
+        x,
+        y,
+        ((r.right() * k).round() - x).max(1.0),
+        ((r.bottom() * k).round() - y).max(1.0),
+    )
 }
 
 fn shape_close(a: Shape, b: Shape) -> bool {
@@ -119,6 +138,22 @@ fn shape_close(a: Shape, b: Shape) -> bool {
         && (a.rect.w - b.rect.w).abs() < 0.5
         && (a.rect.h - b.rect.h).abs() < 0.5
         && (a.radius - b.radius).abs() < 0.5
+}
+
+fn rect_close(a: Rect, b: Rect) -> bool {
+    (a.x - b.x).abs() < 0.1
+        && (a.y - b.y).abs() < 0.1
+        && (a.w - b.w).abs() < 0.1
+        && (a.h - b.h).abs() < 0.1
+}
+
+fn tone_code(t: LabelTone) -> u64 {
+    match t {
+        LabelTone::WallpaperLight => 1,
+        LabelTone::WallpaperDarkOnLight => 2,
+        LabelTone::CardDark => 3,
+        LabelTone::CardLight => 4,
+    }
 }
 
 struct Hasher64(u64);
@@ -172,11 +207,18 @@ struct TrackedGlass {
 
 impl TrackedGlass {
     fn new(glass: Glass) -> Self {
-        Self { glass, last_shape: None, shown: false }
+        Self {
+            glass,
+            last_shape: None,
+            shown: false,
+        }
     }
 
     fn place(&mut self, r_dip: Rect, radius_dip: f32, k: f32, spring: Option<Spring>) {
-        let target = Shape { rect: px(r_dip, k), radius: (radius_dip * k).round() };
+        let target = Shape {
+            rect: px(r_dip, k),
+            radius: (radius_dip * k).round(),
+        };
         if !self.shown {
             self.shown = true;
             let _ = self.glass.show();
@@ -188,7 +230,10 @@ impl TrackedGlass {
     }
 
     fn jump(&mut self, r_dip: Rect, radius_dip: f32, k: f32) {
-        let target = Shape { rect: px(r_dip, k), radius: (radius_dip * k).round() };
+        let target = Shape {
+            rect: px(r_dip, k),
+            radius: (radius_dip * k).round(),
+        };
         self.shown = true;
         self.last_shape = Some(target);
         let _ = self.glass.show();
@@ -216,65 +261,156 @@ impl TrackedGlass {
     }
 }
 
+#[derive(Clone)]
+struct CachedLabel {
+    x_dip: f32,
+    y_dip: f32,
+    w_dip: f32,
+    h_dip: f32,
+    text: String,
+    font_size: f32,
+    line_h: f32,
+    weight: u16,
+    max_lines: u8,
+    tone: LabelTone,
+    color: Option<Color>,
+}
+
+/// Visual hierarchy for a single app or compact-folder tile:
+/// `outer` -> `jiggle` -> `[halo, icon_holder -> icon_layer, label_surface]`
+/// Hover/press scales ONLY `icon_holder` so `label_surface` stays 1:1 physical-pixel crisp.
 struct TileVisual {
     outer: ContainerVisual,
     jiggle: ContainerVisual,
     halo: SpriteVisual,
-    layer: Layer,
+    icon_holder: ContainerVisual,
+    icon_layer: Layer,
+    label_surface: TextSurface,
     size_dip: (f32, f32),
+    icon_rect_dip: Rect,
+    holder_size_dip: (f32, f32),
+    holder_pad_dip: f32,
     scale: f32,
     pos_px: (f32, f32),
     is_jiggling: bool,
-    paint_sig: u64,
+    hovered: bool,
+    icon_sig: u64,
+    label_sig: u64,
+    last_label: Option<CachedLabel>,
 }
 
 impl TileVisual {
-    fn new(gfx: &Rc<Gfx>, w_dip: f32, h_dip: f32, scale: f32) -> windows::core::Result<Self> {
+    fn new(
+        gfx: &Rc<Gfx>,
+        text_engine: &Rc<TextEngine>,
+        w_dip: f32,
+        h_dip: f32,
+        icon_rect_dip: Rect,
+        scale: f32,
+    ) -> windows::core::Result<Self> {
         let c = &gfx.compositor;
         let outer = c.CreateContainerVisual()?;
         let jiggle = c.CreateContainerVisual()?;
         let halo = c.CreateSpriteVisual()?;
-        let layer = gfx.layer()?;
+        let icon_holder = c.CreateContainerVisual()?;
+        let icon_layer = gfx.layer()?;
+        let label_surface = text_engine.surface()?;
+        label_surface.clear();
 
         halo.SetBrush(&c.CreateColorBrushWithColor(ui_color(Color::WHITE.alpha(0.0)))?)?;
         halo.SetOpacity(0.0)?;
 
+        icon_holder.Children()?.InsertAtTop(&icon_layer.visual)?;
         jiggle.Children()?.InsertAtTop(&halo)?;
-        jiggle.Children()?.InsertAtTop(&layer.visual)?;
+        jiggle.Children()?.InsertAtTop(&icon_holder)?;
+        jiggle.Children()?.InsertAtTop(&label_surface.visual)?;
         outer.Children()?.InsertAtTop(&jiggle)?;
 
         let mut tv = Self {
             outer,
             jiggle,
             halo,
-            layer,
+            icon_holder,
+            icon_layer,
+            label_surface,
             size_dip: (0.0, 0.0),
+            icon_rect_dip: Rect::default(),
+            holder_size_dip: (0.0, 0.0),
+            holder_pad_dip: 0.0,
             scale: 0.0,
             pos_px: (f32::MIN, f32::MIN),
             is_jiggling: false,
-            paint_sig: 0,
+            hovered: false,
+            icon_sig: 0,
+            label_sig: 0,
+            last_label: None,
         };
-        tv.resize(w_dip, h_dip, scale);
+        tv.resize(w_dip, h_dip, icon_rect_dip, scale);
         Ok(tv)
     }
 
-    fn resize(&mut self, w_dip: f32, h_dip: f32, scale: f32) {
-        if (self.size_dip.0 - w_dip).abs() < 0.2
-            && (self.size_dip.1 - h_dip).abs() < 0.2
+    fn resize(&mut self, w_dip: f32, h_dip: f32, icon_rect_dip: Rect, scale: f32) {
+        let w_s = snap_dip(w_dip.max(1.0), scale);
+        let h_s = snap_dip(h_dip.max(1.0), scale);
+        let ir_s = rect(
+            snap_dip(icon_rect_dip.x, scale),
+            snap_dip(icon_rect_dip.y, scale),
+            snap_dip(icon_rect_dip.w.max(1.0), scale),
+            snap_dip(icon_rect_dip.h.max(1.0), scale),
+        );
+        if (self.size_dip.0 - w_s).abs() < 0.05
+            && (self.size_dip.1 - h_s).abs() < 0.05
+            && rect_close(self.icon_rect_dip, ir_s)
             && (self.scale - scale).abs() < 0.001
         {
             return;
         }
-        self.size_dip = (w_dip, h_dip);
+        self.size_dip = (w_s, h_s);
+        self.icon_rect_dip = ir_s;
         self.scale = scale;
-        self.paint_sig = 0;
-        let (pw, ph) = ((w_dip * scale).round(), (h_dip * scale).round());
+        self.icon_sig = 0;
+        self.label_sig = 0;
+
+        let pw = (w_s * scale).round();
+        let ph = (h_s * scale).round();
         let _ = self.outer.SetSize(Vector2 { X: pw, Y: ph });
         let _ = self.jiggle.SetSize(Vector2 { X: pw, Y: ph });
-        let _ = self.jiggle.SetCenterPoint(Vector3 { X: pw * 0.5, Y: ph * 0.5, Z: 0.0 });
+        let _ = self.jiggle.SetCenterPoint(Vector3 {
+            X: pw * 0.5,
+            Y: ph * 0.5,
+            Z: 0.0,
+        });
+
+        let pad_px = (BADGE_PAD * scale).round();
+        let ix_px = (ir_s.x * scale).round() - pad_px;
+        let iy_px = (ir_s.y * scale).round() - pad_px;
+        let iw_px = (ir_s.w * scale).round() + pad_px * 2.0;
+        let ih_px = (ir_s.h * scale).round() + pad_px * 2.0;
+        self.holder_pad_dip = pad_px / scale;
+        self.holder_size_dip = (iw_px / scale, ih_px / scale);
+
+        let _ = self.icon_holder.SetOffset(Vector3 {
+            X: ix_px,
+            Y: iy_px,
+            Z: 0.0,
+        });
+        let _ = self.icon_holder.SetSize(Vector2 { X: iw_px, Y: ih_px });
+        let _ = self.icon_holder.SetCenterPoint(Vector3 {
+            X: iw_px * 0.5,
+            Y: ih_px * 0.5,
+            Z: 0.0,
+        });
+
         let halo_pad = (8.0 * scale).round();
-        let _ = self.halo.SetSize(Vector2 { X: pw + halo_pad * 2.0, Y: ph + halo_pad * 2.0 });
-        let _ = self.halo.SetOffset(Vector3 { X: -halo_pad, Y: -halo_pad, Z: 0.0 });
+        let _ = self.halo.SetSize(Vector2 {
+            X: pw + halo_pad * 2.0,
+            Y: ph + halo_pad * 2.0,
+        });
+        let _ = self.halo.SetOffset(Vector3 {
+            X: -halo_pad,
+            Y: -halo_pad,
+            Z: 0.0,
+        });
         let _ = self.halo.SetCenterPoint(Vector3 {
             X: pw * 0.5 + halo_pad,
             Y: ph * 0.5 + halo_pad,
@@ -305,8 +441,12 @@ impl TileVisual {
         }
         self.is_jiggling = on;
         if on {
-            let Ok(c) = self.jiggle.Compositor() else { return };
-            let Ok(anim) = c.CreateScalarKeyFrameAnimation() else { return };
+            let Ok(c) = self.jiggle.Compositor() else {
+                return;
+            };
+            let Ok(anim) = c.CreateScalarKeyFrameAnimation() else {
+                return;
+            };
             let deg = if gentle {
                 0.75 + ((seed % 4) as f32) * 0.12
             } else {
@@ -330,16 +470,65 @@ impl TileVisual {
                 let _ = self.halo.SetBrush(&b);
             }
         }
-        let _ = fade(&self.halo, None, if on { 1.0 } else { 0.0 }, Duration::from_millis(120), Duration::ZERO);
-        let _ = scale(&self.jiggle, None, if on { 1.08 } else { 1.0 }, spring, Duration::ZERO);
+        let _ = fade(
+            &self.halo,
+            None,
+            if on { 1.0 } else { 0.0 },
+            Duration::from_millis(120),
+            Duration::ZERO,
+        );
+        let _ = scale(
+            &self.jiggle,
+            None,
+            if on { 1.08 } else { 1.0 },
+            spring,
+            Duration::ZERO,
+        );
     }
 
-    fn set_hover(&self, hovered: bool, spring: Option<Spring>) {
-        let _ = scale(&self.jiggle, None, if hovered { 1.07 } else { 1.0 }, spring, Duration::ZERO);
+    fn set_hover(&mut self, hovered: bool, spring: Option<Spring>) {
+        if self.hovered == hovered {
+            return;
+        }
+        self.hovered = hovered;
+        // Scale ONLY the icon holder so the text label beneath stays 1:1 physical-pixel crisp.
+        let _ = scale(
+            &self.icon_holder,
+            None,
+            if hovered { 1.07 } else { 1.0 },
+            spring,
+            Duration::ZERO,
+        );
+        // Subtly boost/unboost the tight pill backing on enter/leave (never per pixel!).
+        if let Some(ref cl) = self.last_label {
+            let spec = LabelSpec {
+                text: &cl.text,
+                font_size: cl.font_size,
+                line_h: cl.line_h,
+                weight: cl.weight,
+                max_lines: cl.max_lines,
+                align: Align::Center,
+                tone: cl.tone,
+                color: cl.color,
+                pill_boost: hovered,
+                v_center: false,
+            };
+            let _ = self
+                .label_surface
+                .paint_label(cl.w_dip, cl.h_dip, self.scale, &spec);
+            self.label_surface.place(cl.x_dip, cl.y_dip, self.scale);
+        }
     }
 
     fn set_pressed(&self, down: bool, spring: Option<Spring>) {
-        let _ = scale(&self.jiggle, None, if down { 0.91 } else { 1.0 }, spring, Duration::ZERO);
+        let target = if down {
+            0.91
+        } else if self.hovered {
+            1.07
+        } else {
+            1.0
+        };
+        let _ = scale(&self.icon_holder, None, target, spring, Duration::ZERO);
     }
 
     fn trigger_hop(&self, motion: Motion) {
@@ -355,6 +544,87 @@ impl TileVisual {
     fn trigger_dip(&self, motion: Motion) {
         if let Ok(v) = self.jiggle.cast::<Visual>() {
             let _ = dip(&v, 8.0, motion.bounce());
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn sync_label(
+        &mut self,
+        x_dip: f32,
+        y_dip: f32,
+        w_dip: f32,
+        h_dip: f32,
+        text: &str,
+        font_size: f32,
+        line_h: f32,
+        weight: u16,
+        max_lines: u8,
+        tone: LabelTone,
+        color: Option<Color>,
+    ) {
+        let x_s = snap_dip(x_dip, self.scale);
+        let y_s = snap_dip(y_dip, self.scale);
+        let w_s = snap_dip(w_dip.max(1.0), self.scale);
+        let h_s = snap_dip(h_dip.max(1.0), self.scale);
+
+        let mut lh = Hasher64::new();
+        lh.mix_str(text);
+        lh.mix_f32(x_s);
+        lh.mix_f32(y_s);
+        lh.mix_f32(w_s);
+        lh.mix_f32(h_s);
+        lh.mix_f32(font_size);
+        lh.mix_f32(line_h);
+        lh.mix_u64(weight as u64);
+        lh.mix_u64(max_lines as u64);
+        lh.mix_u64(tone_code(tone));
+        lh.mix_bool(self.hovered);
+        lh.mix_f32(self.scale);
+        if let Some(c) = color {
+            lh.mix_bool(true);
+            lh.mix_color(c);
+        } else {
+            lh.mix_bool(false);
+        }
+        let sig = lh.finish();
+
+        if self.label_sig != sig || self.label_surface.stale() {
+            self.label_sig = sig;
+            let spec = LabelSpec {
+                text,
+                font_size,
+                line_h,
+                weight,
+                max_lines,
+                align: Align::Center,
+                tone,
+                color,
+                pill_boost: self.hovered,
+                v_center: false,
+            };
+            let _ = self.label_surface.paint_label(w_s, h_s, self.scale, &spec);
+            self.label_surface.place(x_s, y_s, self.scale);
+            self.last_label = Some(CachedLabel {
+                x_dip: x_s,
+                y_dip: y_s,
+                w_dip: w_s,
+                h_dip: h_s,
+                text: text.to_string(),
+                font_size,
+                line_h,
+                weight,
+                max_lines,
+                tone,
+                color,
+            });
+        }
+    }
+
+    fn hide_label(&mut self) {
+        if self.last_label.is_some() || self.label_sig != 0 {
+            self.last_label = None;
+            self.label_sig = 0;
+            self.label_surface.clear();
         }
     }
 }
@@ -409,23 +679,36 @@ impl FolderCardVisual {
     }
 
     fn resize(&mut self, w_dip: f32, h_dip: f32, scale: f32) {
-        if (self.size_dip.0 - w_dip).abs() < 0.2
-            && (self.size_dip.1 - h_dip).abs() < 0.2
+        let w_s = snap_dip(w_dip.max(1.0), scale);
+        let h_s = snap_dip(h_dip.max(1.0), scale);
+        if (self.size_dip.0 - w_s).abs() < 0.05
+            && (self.size_dip.1 - h_s).abs() < 0.05
             && (self.scale - scale).abs() < 0.001
         {
             return;
         }
-        self.size_dip = (w_dip, h_dip);
+        self.size_dip = (w_s, h_s);
         self.scale = scale;
         self.bg_sig = 0;
-        let (pw, ph) = ((w_dip * scale).round(), (h_dip * scale).round());
+        let (pw, ph) = ((w_s * scale).round(), (h_s * scale).round());
         let _ = self.outer.SetSize(Vector2 { X: pw, Y: ph });
         let _ = self.jiggle.SetSize(Vector2 { X: pw, Y: ph });
-        let _ = self.jiggle.SetCenterPoint(Vector3 { X: pw * 0.5, Y: ph * 0.5, Z: 0.0 });
+        let _ = self.jiggle.SetCenterPoint(Vector3 {
+            X: pw * 0.5,
+            Y: ph * 0.5,
+            Z: 0.0,
+        });
         let _ = self.children_root.SetSize(Vector2 { X: pw, Y: ph });
         let halo_pad = (6.0 * scale).round();
-        let _ = self.halo.SetSize(Vector2 { X: pw + halo_pad * 2.0, Y: ph + halo_pad * 2.0 });
-        let _ = self.halo.SetOffset(Vector3 { X: -halo_pad, Y: -halo_pad, Z: 0.0 });
+        let _ = self.halo.SetSize(Vector2 {
+            X: pw + halo_pad * 2.0,
+            Y: ph + halo_pad * 2.0,
+        });
+        let _ = self.halo.SetOffset(Vector3 {
+            X: -halo_pad,
+            Y: -halo_pad,
+            Z: 0.0,
+        });
         let _ = self.halo.SetCenterPoint(Vector3 {
             X: pw * 0.5 + halo_pad,
             Y: ph * 0.5 + halo_pad,
@@ -456,8 +739,12 @@ impl FolderCardVisual {
         }
         self.is_jiggling = on;
         if on {
-            let Ok(c) = self.jiggle.Compositor() else { return };
-            let Ok(anim) = c.CreateScalarKeyFrameAnimation() else { return };
+            let Ok(c) = self.jiggle.Compositor() else {
+                return;
+            };
+            let Ok(anim) = c.CreateScalarKeyFrameAnimation() else {
+                return;
+            };
             let deg = 0.6 + ((seed % 4) as f32) * 0.1;
             let _ = anim.InsertKeyFrame(0.0, -deg);
             let _ = anim.InsertKeyFrame(0.5, deg);
@@ -477,8 +764,20 @@ impl FolderCardVisual {
                 let _ = self.halo.SetBrush(&b);
             }
         }
-        let _ = fade(&self.halo, None, if on { 1.0 } else { 0.0 }, Duration::from_millis(120), Duration::ZERO);
-        let _ = scale(&self.jiggle, None, if on { 1.02 } else { 1.0 }, spring, Duration::ZERO);
+        let _ = fade(
+            &self.halo,
+            None,
+            if on { 1.0 } else { 0.0 },
+            Duration::from_millis(120),
+            Duration::ZERO,
+        );
+        let _ = scale(
+            &self.jiggle,
+            None,
+            if on { 1.02 } else { 1.0 },
+            spring,
+            Duration::ZERO,
+        );
     }
 
     fn trigger_bounce(&self, motion: Motion) {
@@ -488,12 +787,21 @@ impl FolderCardVisual {
 
 pub struct Scene {
     pub gfx: Rc<Gfx>,
+    text_engine: Rc<TextEngine>,
     _target: DesktopWindowTarget,
     root: ContainerVisual,
     pub bg: BackgroundEngine,
     pub monitor: MonitorInfo,
-    /// Effective scale = `monitor.scale * ui_scale`.
+    /// Effective coordinate scale = `monitor.scale * ui_scale`.
     pub scale: f32,
+    /// Windows 11 Accessibility Text Size multiplier (`1.0..=2.25`).
+    pub text_scale: f32,
+    /// Bottom DIP inset reserved for the floating Glass Taskbar (`0.0` when disabled).
+    pub bottom_inset: f32,
+    /// Whether the legacy in-desktop dock pill is shown (`false` when Glass Taskbar is active).
+    pub show_dock: bool,
+    /// Whether the top-right close button is shown (`false` in persistent Desktop mode).
+    pub show_close_btn: bool,
     pub pal: Palette,
     style_surface: GlassStyle,
     style_over: GlassStyle,
@@ -579,17 +887,27 @@ pub struct Scene {
 }
 
 impl Scene {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         overlay_hwnd: isize,
         m: MonitorInfo,
         dark: bool,
         board: &Board,
+        text_scale: f32,
+        bottom_inset: f32,
+        show_dock: bool,
+        show_close_btn: bool,
     ) -> windows::core::Result<Self> {
         let gfx = Gfx::new()?;
+        if !gfx.shared.has_family("Segoe UI Variable Text") {
+            gfx.shared.set_family("Segoe UI");
+        }
+        let text_engine = TextEngine::new(&gfx)?;
+
         let c = &gfx.compositor;
         let target = unsafe {
             c.cast::<ICompositorDesktopInterop>()?
-                .CreateDesktopWindowTarget(crate::win_util::hwnd(overlay_hwnd), true)?
+                .CreateDesktopWindowTarget(crate::win_util::hwnd(overlay_hwnd), false)?
         };
         let root = c.CreateContainerVisual()?;
         let (pw, ph) = (m.w as f32, m.h as f32);
@@ -597,6 +915,7 @@ impl Scene {
         target.SetRoot(&root)?;
 
         let scale = (m.scale * board.settings.ui_scale).clamp(0.75, 4.5);
+        let text_scale = text_scale.clamp(1.0, 2.25);
         let bg = BackgroundEngine::new(&gfx, m.w as u32, m.h as u32, scale)?;
         root.Children()?.InsertAtTop(&bg.root)?;
 
@@ -606,14 +925,20 @@ impl Scene {
         let style_over = make_overlay_style(&gfx, scale)?;
 
         let (dw, dh) = m.dip_size_with_ui(board.settings.ui_scale);
-        let layout = ScreenLayout::compute(
+        let layout = ScreenLayout::compute_with_options(
             dw,
             dh,
-            board.settings.cols,
-            board.settings.rows,
-            board.settings.icon_size,
-            board.dock.len(),
-            board.pages.len(),
+            ScreenLayoutOptions {
+                cols: board.settings.cols,
+                rows: board.settings.rows,
+                icon_size: board.settings.icon_size,
+                dock_len: board.dock.len(),
+                page_count: board.pages.len(),
+                text_scale,
+                bottom_inset,
+                show_dock,
+                show_close_btn,
+            },
         );
 
         let make_glass = |over: bool| -> windows::core::Result<TrackedGlass> {
@@ -628,7 +953,11 @@ impl Scene {
 
         let pages_viewport = c.CreateContainerVisual()?;
         pages_viewport.SetSize(Vector2 { X: pw, Y: ph })?;
-        pages_viewport.SetCenterPoint(Vector3 { X: pw * 0.5, Y: ph * 0.5, Z: 0.0 })?;
+        pages_viewport.SetCenterPoint(Vector3 {
+            X: pw * 0.5,
+            Y: ph * 0.5,
+            Z: 0.0,
+        })?;
         let pages_strip = c.CreateContainerVisual()?;
         pages_strip.SetSize(Vector2 { X: pw * 24.0, Y: ph })?;
         pages_viewport.Children()?.InsertAtTop(&pages_strip)?;
@@ -728,11 +1057,16 @@ impl Scene {
 
         let mut scene = Self {
             gfx,
+            text_engine,
             _target: target,
             root,
             bg,
             monitor: m,
             scale,
+            text_scale,
+            bottom_inset,
+            show_dock,
+            show_close_btn,
             pal,
             style_surface,
             style_over,
@@ -806,6 +1140,72 @@ impl Scene {
         Ok(scene)
     }
 
+    /// Share the process `Gfx` instance with `TaskbarUi` so both windows share one Compositor.
+    pub fn gfx(&self) -> Rc<Gfx> {
+        self.gfx.clone()
+    }
+
+    /// Share the crisp DirectWrite + Direct2D `TextEngine` with `TaskbarUi`.
+    #[allow(dead_code)]
+    pub fn text_engine(&self) -> Rc<TextEngine> {
+        self.text_engine.clone()
+    }
+
+    /// Pause or resume the animated background GPU worker (e.g. during fullscreen games or lock screen).
+    pub fn set_background_paused(&mut self, paused: bool) {
+        self.bg.set_visible(!paused);
+    }
+
+    /// Release transient D2D/WARP caches across both `Gfx` and `TextEngine`.
+    pub fn trim(&self) {
+        self.gfx.trim();
+        self.text_engine.trim();
+    }
+
+    /// Recover from a GPU/display device reset and invalidate all cached surfaces.
+    pub fn recover_devices(&mut self) -> bool {
+        let a = self.gfx.recover();
+        let b = self.text_engine.recover();
+        if a || b {
+            self.invalidate_all_paints();
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Update Desktop/Overlay chrome and taskbar inset dynamically.
+    pub fn set_shell_state(
+        &mut self,
+        bottom_inset: f32,
+        show_dock: bool,
+        show_close_btn: bool,
+        board: &Board,
+    ) {
+        if (self.bottom_inset - bottom_inset).abs() < 0.25
+            && self.show_dock == show_dock
+            && self.show_close_btn == show_close_btn
+        {
+            return;
+        }
+        self.bottom_inset = bottom_inset;
+        self.show_dock = show_dock;
+        self.show_close_btn = show_close_btn;
+        self.recompute_layout(board);
+        self.invalidate_all_paints();
+    }
+
+    /// Update Windows 11 Accessibility Text Size (`1.0..=2.25`) dynamically on `WM_SETTINGCHANGE`.
+    pub fn set_text_scale(&mut self, text_scale: f32, board: &Board) {
+        let clamped = text_scale.clamp(1.0, 2.25);
+        if (self.text_scale - clamped).abs() <= 0.005 {
+            return;
+        }
+        self.text_scale = clamped;
+        self.recompute_layout(board);
+        self.invalidate_all_paints();
+    }
+
     pub fn invalidate_all_paints(&mut self) {
         self.search_sig = 0;
         self.edit_sig = 0;
@@ -819,19 +1219,23 @@ impl Scene {
         self.menu_sig = 0;
         self.search_results_sig = 0;
         for t in self.page_tiles.values_mut() {
-            t.paint_sig = 0;
+            t.icon_sig = 0;
+            t.label_sig = 0;
         }
         for fc in self.folder_cards.values_mut() {
             fc.bg_sig = 0;
             for t in fc.children.values_mut() {
-                t.paint_sig = 0;
+                t.icon_sig = 0;
+                t.label_sig = 0;
             }
         }
         for t in self.dock_tiles.values_mut() {
-            t.paint_sig = 0;
+            t.icon_sig = 0;
+            t.label_sig = 0;
         }
         for t in self.folder_tiles.values_mut() {
-            t.paint_sig = 0;
+            t.icon_sig = 0;
+            t.label_sig = 0;
         }
         for g in [
             &mut self.search_glass,
@@ -880,14 +1284,33 @@ impl Scene {
         self.invalidate_all_paints();
     }
 
-    pub fn resize(&mut self, m: MonitorInfo, board: &Board, dark: bool) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn resize(
+        &mut self,
+        m: MonitorInfo,
+        board: &Board,
+        dark: bool,
+        text_scale: f32,
+        bottom_inset: f32,
+        show_dock: bool,
+        show_close_btn: bool,
+    ) {
         self.monitor = m;
+        self.text_scale = text_scale.clamp(1.0, 2.25);
+        self.bottom_inset = bottom_inset;
+        self.show_dock = show_dock;
+        self.show_close_btn = show_close_btn;
         self.scale = (m.scale * board.settings.ui_scale).clamp(0.75, 4.5);
+
         let (pw, ph) = (m.w as f32, m.h as f32);
         let _ = self.root.SetSize(Vector2 { X: pw, Y: ph });
         let _ = self.chrome_root.SetSize(Vector2 { X: pw, Y: ph });
         let _ = self.pages_viewport.SetSize(Vector2 { X: pw, Y: ph });
-        let _ = self.pages_viewport.SetCenterPoint(Vector3 { X: pw * 0.5, Y: ph * 0.5, Z: 0.0 });
+        let _ = self.pages_viewport.SetCenterPoint(Vector3 {
+            X: pw * 0.5,
+            Y: ph * 0.5,
+            Z: 0.0,
+        });
         let _ = self.pages_strip.SetSize(Vector2 { X: pw * 24.0, Y: ph });
         let _ = self.search_root.SetSize(Vector2 { X: pw, Y: ph });
         let _ = self.dock_tiles_root.SetSize(Vector2 { X: pw, Y: ph });
@@ -910,7 +1333,14 @@ impl Scene {
         ] {
             let _ = g.glass.resize_overlay(pw, ph);
         }
-        self.bg.resize(m.w as u32, m.h as u32, self.scale, &board.background, board.settings.bg_quality, dark);
+        self.bg.resize(
+            m.w as u32,
+            m.h as u32,
+            self.scale,
+            &board.background,
+            board.settings.bg_quality,
+            dark,
+        );
         self.refresh_palette(dark);
         self.recompute_layout(board);
         self.pages_strip_x = -(self.current_page_visual as f32) * m.w as f32;
@@ -920,30 +1350,67 @@ impl Scene {
     pub fn recompute_layout(&mut self, board: &Board) {
         self.scale = (self.monitor.scale * board.settings.ui_scale).clamp(0.75, 4.5);
         let (dw, dh) = self.monitor.dip_size_with_ui(board.settings.ui_scale);
-        self.layout = ScreenLayout::compute(
+        self.layout = ScreenLayout::compute_with_options(
             dw,
             dh,
-            board.settings.cols,
-            board.settings.rows,
-            board.settings.icon_size,
-            board.dock.len(),
-            board.pages.len(),
+            ScreenLayoutOptions {
+                cols: board.settings.cols,
+                rows: board.settings.rows,
+                icon_size: board.settings.icon_size,
+                dock_len: board.dock.len(),
+                page_count: board.pages.len(),
+                text_scale: self.text_scale,
+                bottom_inset: self.bottom_inset,
+                show_dock: self.show_dock,
+                show_close_btn: self.show_close_btn,
+            },
         );
     }
 
     pub fn animate_open(&mut self, motion: Motion) {
         self.bg.set_visible(true);
         let _ = fade(&self.root, Some(0.0), 1.0, motion.content_in(), Duration::ZERO);
-        let _ = scale(&self.pages_viewport, Some(1.05), 1.0, motion.panel(), Duration::ZERO);
-        let _ = go(&self.dock_glass.glass.root, h!("Offset.Y"), Some(48.0 * self.scale), 0.0, motion.panel(), Duration::ZERO);
-        let _ = fade(&self.chrome_root, Some(0.0), 1.0, motion.content_in(), Duration::from_millis(24));
+        let _ = scale(
+            &self.pages_viewport,
+            Some(1.05),
+            1.0,
+            motion.panel(),
+            Duration::ZERO,
+        );
+        if self.show_dock {
+            let _ = go(
+                &self.dock_glass.glass.root,
+                h!("Offset.Y"),
+                Some(48.0 * self.scale),
+                0.0,
+                motion.panel(),
+                Duration::ZERO,
+            );
+        }
+        let _ = fade(
+            &self.chrome_root,
+            Some(0.0),
+            1.0,
+            motion.content_in(),
+            Duration::from_millis(24),
+        );
     }
 
+    #[allow(dead_code)]
     pub fn animate_close(&mut self, motion: Motion) -> Duration {
         let d = motion.content_out().max(Duration::from_millis(110));
         let _ = fade(&self.root, None, 0.0, d, Duration::ZERO);
         let _ = scale(&self.pages_viewport, None, 1.03, motion.retreat(), Duration::ZERO);
-        let _ = go(&self.dock_glass.glass.root, h!("Offset.Y"), None, 28.0 * self.scale, motion.retreat(), Duration::ZERO);
+        if self.show_dock {
+            let _ = go(
+                &self.dock_glass.glass.root,
+                h!("Offset.Y"),
+                None,
+                28.0 * self.scale,
+                motion.retreat(),
+                Duration::ZERO,
+            );
+        }
         d
     }
 
@@ -976,7 +1443,13 @@ impl Scene {
             || self.menu_glass.glass.leaving()
     }
 
-    pub fn spawn_bloom(&mut self, r_dip: Rect, radius_dip: f32, at_dip: (f32, f32), motion: Motion) {
+    pub fn spawn_bloom(
+        &mut self,
+        r_dip: Rect,
+        radius_dip: f32,
+        at_dip: (f32, f32),
+        motion: Motion,
+    ) {
         let k = self.scale;
         let d = motion.bloom();
         if d.is_zero() {
@@ -991,7 +1464,8 @@ impl Scene {
             d,
         ) {
             let _ = self.fx_layer.Children().and_then(|kids| kids.InsertAtTop(&v));
-            self.fx_items.push((v, Instant::now() + d + Duration::from_millis(40)));
+            self.fx_items
+                .push((v, Instant::now() + d + Duration::from_millis(40)));
         }
     }
 
@@ -1023,11 +1497,35 @@ impl Scene {
                 return Some(t);
             }
         }
-        self.search_tiles.iter().find(|(id, _)| id == key).map(|(_, t)| t)
+        self.search_tiles
+            .iter()
+            .find(|(id, _)| id == key)
+            .map(|(_, t)| t)
     }
 
-    fn apply_hover(&self, key: &str, on: bool, motion: Motion) {
-        if let Some(t) = self.find_tile(key) {
+    fn find_tile_mut(&mut self, key: &str) -> Option<&mut TileVisual> {
+        if let Some(t) = self.page_tiles.get_mut(key) {
+            return Some(t);
+        }
+        if let Some(t) = self.dock_tiles.get_mut(key) {
+            return Some(t);
+        }
+        if let Some(t) = self.folder_tiles.get_mut(key) {
+            return Some(t);
+        }
+        for fc in self.folder_cards.values_mut() {
+            if let Some(t) = fc.children.get_mut(key) {
+                return Some(t);
+            }
+        }
+        self.search_tiles
+            .iter_mut()
+            .find(|(id, _)| id == key)
+            .map(|(_, t)| t)
+    }
+
+    fn apply_hover(&mut self, key: &str, on: bool, motion: Motion) {
+        if let Some(t) = self.find_tile_mut(key) {
             t.set_hover(on, motion.feedback());
         }
     }
@@ -1089,15 +1587,18 @@ impl Scene {
         self.stop_drag_visual(motion);
         let sz = self.layout.icon_size;
         let k = self.scale;
-        let off = self.gfx.offscreen((sz * k).ceil() as u32, (sz * k).ceil() as u32, k, |p| {
+        let px_sz = (sz * k).round().max(1.0) as u32;
+        let off = self.gfx.offscreen(px_sz, px_sz, k, |p| {
             paint_slot_icon_only(p, slot, rect(0.0, 0.0, sz, sz), icons, &self.pal);
         });
-        let Ok(bgra) = off else { return };
-        let bmp = Bitmap::new((sz * k).ceil() as u32, (sz * k).ceil() as u32, bgra);
+        let Ok(bgra) = off else {
+            return;
+        };
+        let bmp = Bitmap::new(px_sz, px_sz, bgra);
         if let Ok(h) = Held::new(
             &self.gfx,
             &bmp,
-            (sz * k, sz * k),
+            (px_sz as f32, px_sz as f32),
             (grip_dip.0 * k, grip_dip.1 * k),
             k,
             motion.bounce(),
@@ -1165,7 +1666,7 @@ impl Scene {
         );
         self.sync_dots(board, current_page, searching);
         self.sync_dock(board, icons, edit_mode, dragging_id, motion);
-        self.sync_search(searching, search_results, icons);
+        self.sync_search(searching, search_results, &board.background.active, icons);
         self.sync_folder(
             board,
             icons,
@@ -1190,85 +1691,157 @@ impl Scene {
     ) {
         let k = self.scale;
         let l = self.layout.clone();
+        let t = l.typo;
         let pal = self.pal;
 
         // Search pill
-        self.search_glass.place(l.search_pill, l.search_pill.h * 0.5, k, None);
+        let sp_w = snap_dip(l.search_pill.w, k);
+        let sp_h = snap_dip(l.search_pill.h, k);
+        let search_icon_sz = (t.bar_text_size * 1.05).clamp(14.0, 20.0);
+        let text_left = snap_dip(14.0 + search_icon_sz + 10.0, k);
+        self.search_glass
+            .place(l.search_pill, l.search_pill.h * 0.5, k, None);
         let sp = px(l.search_pill, k);
-        let _ = self.search_layer.visual.SetOffset(Vector3 { X: sp.x, Y: sp.y, Z: 0.0 });
+        let _ = self
+            .search_layer
+            .visual
+            .SetOffset(Vector3 { X: sp.x, Y: sp.y, Z: 0.0 });
         let mut sh = Hasher64::new();
         sh.mix_str(search_query);
-        sh.mix_f32(l.search_pill.w);
-        sh.mix_f32(l.search_pill.h);
+        sh.mix_f32(sp_w);
+        sh.mix_f32(sp_h);
         sh.mix_f32(k);
+        sh.mix_f32(t.text_scale);
+        sh.mix_bool(pal.dark);
         sh.mix_color(pal.text);
+        sh.mix_color(pal.dim);
         let sig = sh.finish();
         if self.search_sig != sig || self.search_layer.stale() {
             self.search_sig = sig;
-            let _ = self.search_layer.paint(l.search_pill.w, l.search_pill.h, k, |p| {
-                p.icon('\u{E721}', rect(13.0, 0.0, 24.0, l.search_pill.h), 14.5, pal.dim);
-                let txt_rect = rect(40.0, 0.0, (l.search_pill.w - 76.0).max(20.0), l.search_pill.h);
+            let _ = self.search_layer.paint(sp_w, sp_h, k, |p| {
+                p.icon(
+                    '\u{E721}',
+                    rect(snap_dip(12.0, k), 0.0, snap_dip(search_icon_sz + 8.0, k), sp_h),
+                    search_icon_sz,
+                    pal.dim,
+                );
+                let txt_rect = rect(text_left, 0.0, (sp_w - text_left - 38.0).max(20.0), sp_h);
                 if search_query.is_empty() {
                     p.text(
                         "Search apps...  (Type anywhere)",
                         txt_rect,
-                        TextStyle { size: 13.0, weight: 400, align: Align::Left, color: pal.faint, wrap: false },
+                        TextStyle {
+                            size: t.bar_text_size,
+                            weight: 400,
+                            align: Align::Left,
+                            color: pal.dim,
+                            wrap: false,
+                        },
                     );
                 } else {
                     p.text(
                         search_query,
                         txt_rect,
-                        TextStyle { size: 13.5, weight: 500, align: Align::Left, color: pal.text, wrap: false },
+                        TextStyle {
+                            size: t.bar_text_size,
+                            weight: 500,
+                            align: Align::Left,
+                            color: pal.text,
+                            wrap: false,
+                        },
                     );
-                    let clr = rect(l.search_pill.w - 34.0, (l.search_pill.h - 24.0) * 0.5, 24.0, 24.0);
+                    let clr = rect(snap_dip(sp_w - 34.0, k), snap_dip((sp_h - 24.0) * 0.5, k), 24.0, 24.0);
                     p.circle(clr.cx(), clr.cy(), 10.5, pal.track);
                     p.icon('\u{E711}', clr, 9.5, pal.dim);
                 }
             });
         }
-        self.hits.push(HitZone { rect: l.search_pill, action: HitAction::FocusSearch });
+        self.hits.push(HitZone {
+            rect: l.search_pill,
+            action: HitAction::FocusSearch,
+        });
         if !search_query.is_empty() {
-            let clr = rect(l.search_pill.right() - 36.0, l.search_pill.y + 4.0, 32.0, l.search_pill.h - 8.0);
-            self.hits.push(HitZone { rect: clr, action: HitAction::ClearSearch });
+            let clr = rect(
+                l.search_pill.right() - 36.0,
+                l.search_pill.y + 4.0,
+                32.0,
+                l.search_pill.h - 8.0,
+            );
+            self.hits.push(HitZone {
+                rect: clr,
+                action: HitAction::ClearSearch,
+            });
         }
         if search_focused && drawer.is_none() {
-            let tw = self.gfx.shared.measure(search_query, 13.5, 500, None).0;
-            let cx = (l.search_pill.x + 40.0 + tw + 1.0).min(l.search_pill.right() - 38.0);
+            let tw = self.gfx.shared.measure(search_query, t.bar_text_size, 500, None).0;
+            let cx = (l.search_pill.x + text_left + tw + 1.0).min(l.search_pill.right() - 38.0);
+            let ch = (t.bar_text_size * 1.45).min(l.search_pill.h - 14.0).max(14.0);
+            let cy = l.search_pill.cy() - ch * 0.5;
             let _ = self.search_caret.visual.SetIsVisible(true);
-            let _ = self.search_caret.place(rect(cx * k, (l.search_pill.y + 11.0) * k, 2.0 * k, (l.search_pill.h - 22.0) * k));
+            let _ = self
+                .search_caret
+                .place(rect(cx * k, cy * k, 2.0 * k, ch * k));
         } else {
             let _ = self.search_caret.visual.SetIsVisible(false);
         }
 
-        let paint_pill = |glass: &mut TrackedGlass, layer: &Layer, cached_sig: &mut u64, r_dip: Rect, active: bool, glyph: char, label: &str| {
+        let btn_icon_sz = (t.bar_btn_text_size * 1.04).clamp(13.0, 18.0);
+        let solo_icon_sz = (l.top_bar.h * 0.36).clamp(15.0, 20.0);
+
+        let paint_pill = |glass: &mut TrackedGlass,
+                          layer: &Layer,
+                          cached_sig: &mut u64,
+                          r_dip: Rect,
+                          active: bool,
+                          glyph: char,
+                          label: &str| {
+            let rw = snap_dip(r_dip.w, k);
+            let rh = snap_dip(r_dip.h, k);
             glass.place(r_dip, r_dip.h * 0.5, k, None);
             let rp = px(r_dip, k);
-            let _ = layer.visual.SetOffset(Vector3 { X: rp.x, Y: rp.y, Z: 0.0 });
+            let _ = layer
+                .visual
+                .SetOffset(Vector3 { X: rp.x, Y: rp.y, Z: 0.0 });
             let mut h = Hasher64::new();
             h.mix_bool(active);
             h.mix_u64(glyph as u64);
             h.mix_str(label);
-            h.mix_f32(r_dip.w);
-            h.mix_f32(r_dip.h);
+            h.mix_f32(rw);
+            h.mix_f32(rh);
             h.mix_f32(k);
+            h.mix_f32(t.text_scale);
+            h.mix_bool(pal.dark);
             h.mix_color(pal.accent);
             h.mix_color(pal.text);
             let s = h.finish();
             if *cached_sig != s || layer.stale() {
                 *cached_sig = s;
-                let _ = layer.paint(r_dip.w, r_dip.h, k, |p| {
+                let _ = layer.paint(rw, rh, k, |p| {
                     if active {
-                        p.fill(p.area().inset(3.0, 3.0), (r_dip.h - 6.0) * 0.5, pal.accent.alpha(0.38));
+                        p.fill(
+                            p.area().inset(3.0, 3.0),
+                            (rh - 6.0) * 0.5,
+                            pal.accent.alpha(0.38),
+                        );
                     }
-                    let col = if active { pal.text } else { pal.text.alpha(0.92) };
+                    let col = if active { pal.text } else { pal.text.alpha(0.94) };
                     if label.is_empty() {
-                        p.icon(glyph, p.area(), 15.0, col);
+                        p.icon(glyph, p.area(), solo_icon_sz, col);
                     } else {
-                        p.icon(glyph, rect(11.0, 0.0, 18.0, r_dip.h), 13.0, col);
+                        let gx = snap_dip(11.0, k);
+                        let gw = snap_dip(btn_icon_sz + 5.0, k);
+                        let tx = snap_dip(gx + gw + 2.0, k);
+                        p.icon(glyph, rect(gx, 0.0, gw, rh), btn_icon_sz, col);
                         p.text(
                             label,
-                            rect(31.0, 0.0, r_dip.w - 36.0, r_dip.h),
-                            TextStyle { size: 12.5, weight: 600, align: Align::Left, color: col, wrap: false },
+                            rect(tx, 0.0, (rw - tx - 6.0).max(16.0), rh),
+                            TextStyle {
+                                size: t.bar_btn_text_size,
+                                weight: 600,
+                                align: Align::Left,
+                                color: col,
+                                wrap: false,
+                            },
                         );
                     }
                 });
@@ -1284,22 +1857,73 @@ impl Scene {
             if edit_mode { '\u{E73E}' } else { '\u{E70F}' },
             if edit_mode { "Done" } else { "Edit" },
         );
-        self.hits.push(HitZone { rect: l.edit_btn, action: HitAction::ToggleEdit });
+        self.hits.push(HitZone {
+            rect: l.edit_btn,
+            action: HitAction::ToggleEdit,
+        });
 
         let add_on = matches!(drawer, Some(DrawerMode::AddApp { .. }));
-        paint_pill(&mut self.add_glass, &self.add_layer, &mut self.add_sig, l.add_btn, add_on, '\u{E710}', "Add");
-        self.hits.push(HitZone { rect: l.add_btn, action: HitAction::OpenAddDrawer });
+        paint_pill(
+            &mut self.add_glass,
+            &self.add_layer,
+            &mut self.add_sig,
+            l.add_btn,
+            add_on,
+            '\u{E710}',
+            "Add",
+        );
+        self.hits.push(HitZone {
+            rect: l.add_btn,
+            action: HitAction::OpenAddDrawer,
+        });
 
         let bg_on = matches!(drawer, Some(DrawerMode::BackgroundStudio));
-        paint_pill(&mut self.bg_glass, &self.bg_layer, &mut self.bg_sig, l.bg_btn, bg_on, '\u{E790}', "");
-        self.hits.push(HitZone { rect: l.bg_btn, action: HitAction::OpenBgDrawer });
+        paint_pill(
+            &mut self.bg_glass,
+            &self.bg_layer,
+            &mut self.bg_sig,
+            l.bg_btn,
+            bg_on,
+            '\u{E790}',
+            "",
+        );
+        self.hits.push(HitZone {
+            rect: l.bg_btn,
+            action: HitAction::OpenBgDrawer,
+        });
 
         let set_on = matches!(drawer, Some(DrawerMode::Settings));
-        paint_pill(&mut self.settings_glass, &self.settings_layer, &mut self.settings_sig, l.settings_btn, set_on, '\u{E713}', "");
-        self.hits.push(HitZone { rect: l.settings_btn, action: HitAction::OpenSettingsDrawer });
+        paint_pill(
+            &mut self.settings_glass,
+            &self.settings_layer,
+            &mut self.settings_sig,
+            l.settings_btn,
+            set_on,
+            '\u{E713}',
+            "",
+        );
+        self.hits.push(HitZone {
+            rect: l.settings_btn,
+            action: HitAction::OpenSettingsDrawer,
+        });
 
-        paint_pill(&mut self.close_glass, &self.close_layer, &mut self.close_sig, l.close_btn, false, '\u{E711}', "");
-        self.hits.push(HitZone { rect: l.close_btn, action: HitAction::CloseOverlay });
+        if l.show_close_btn {
+            paint_pill(
+                &mut self.close_glass,
+                &self.close_layer,
+                &mut self.close_sig,
+                l.close_btn,
+                false,
+                '\u{E711}',
+                "",
+            );
+            self.hits.push(HitZone {
+                rect: l.close_btn,
+                action: HitAction::CloseOverlay,
+            });
+        } else {
+            self.close_glass.hide();
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1324,13 +1948,23 @@ impl Scene {
         if (self.pages_strip_x - target_x).abs() > 0.5 {
             self.pages_strip_x = target_x;
             self.current_page_visual = current_page;
-            let _ = go(&self.pages_strip, h!("Offset.X"), None, target_x, motion.panel(), Duration::ZERO);
+            let _ = go(
+                &self.pages_strip,
+                h!("Offset.X"),
+                None,
+                target_x,
+                motion.panel(),
+                Duration::ZERO,
+            );
         }
 
         let mut alive_tiles = HashSet::new();
         let mut alive_cards = HashSet::new();
         let pal = self.pal;
         let layout = self.layout.clone();
+        let t = layout.typo;
+        let wall_tone = LabelTone::for_wallpaper(&board.background.active, pal.dark);
+        let card_tone = LabelTone::for_card(pal.dark);
 
         for (pi, page) in board.pages.iter().enumerate() {
             // Lazy adjacent-page materialization: only keep current ± 1 pages live in compositor.
@@ -1347,26 +1981,36 @@ impl Scene {
                         let id = folder.id.clone();
                         alive_cards.insert(id.clone());
                         let card_r = layout.card_rect(&p);
+                        let card_w = snap_dip(card_r.w, k);
+                        let card_h = snap_dip(card_r.h, k);
                         let is_editing_title = editing_folder_card == Some((pi, p.slot_idx));
                         let is_dragged = dragging_id == Some(id.as_str());
 
                         let card_vis = if let Some(fc) = self.folder_cards.get_mut(&id) {
                             fc
                         } else {
-                            let Ok(fc) = FolderCardVisual::new(&self.gfx, card_r.w, card_r.h, k) else {
+                            let Ok(fc) = FolderCardVisual::new(&self.gfx, card_w, card_h, k) else {
                                 continue;
                             };
-                            let _ = self.pages_strip.Children().and_then(|kids| kids.InsertAtTop(&fc.outer));
+                            let _ = self
+                                .pages_strip
+                                .Children()
+                                .and_then(|kids| kids.InsertAtTop(&fc.outer));
                             self.folder_cards.insert(id.clone(), fc);
                             self.folder_cards.get_mut(&id).unwrap()
                         };
 
-                        card_vis.resize(card_r.w, card_r.h, k);
+                        card_vis.resize(card_w, card_h, k);
                         card_vis.set_pos(page_off_x + card_r.x * k, card_r.y * k, motion.follow());
                         card_vis.set_jiggle(edit_mode && !is_dragged, p.slot_idx + pi * 17);
                         let _ = card_vis.outer.SetOpacity(if is_dragged { 0.30 } else { 1.0 });
 
-                        let shown_title = if is_editing_title { folder_title_draft } else { &folder.name };
+                        let shown_title = if is_editing_title {
+                            folder_title_draft
+                        } else {
+                            &folder.name
+                        };
+                        let hdr_h = snap_dip(layout.card_header_height(folder.size), k);
                         let mut bh = Hasher64::new();
                         bh.mix_str(shown_title);
                         bh.mix_u64(folder.items.len() as u64);
@@ -1376,60 +2020,80 @@ impl Scene {
                         bh.mix_bool(pal.dark);
                         bh.mix_color(pal.accent);
                         bh.mix_color(pal.text);
-                        bh.mix_f32(card_r.w);
-                        bh.mix_f32(card_r.h);
+                        bh.mix_f32(card_w);
+                        bh.mix_f32(card_h);
+                        bh.mix_f32(hdr_h);
                         bh.mix_f32(k);
+                        bh.mix_f32(t.text_scale);
                         let bsig = bh.finish();
 
                         if card_vis.bg_sig != bsig || card_vis.bg_layer.stale() {
                             card_vis.bg_sig = bsig;
                             let size_lbl = folder.size.short_label();
                             let count_lbl = format!("{}", folder.items.len());
-                            let hdr_h = if folder.size == FolderSize::Strip { 22.0 } else { 30.0 };
-                            let _ = card_vis.bg_layer.paint(card_r.w, card_r.h, k, |pt| {
+                            let sz_w = (48.0 * t.text_scale.sqrt()).round().clamp(48.0, 78.0);
+                            let cnt_w = (26.0 * t.text_scale.sqrt()).round().clamp(26.0, 44.0);
+                            let title_size = if folder.size == FolderSize::Strip {
+                                t.card_strip_title_size
+                            } else {
+                                t.card_title_size
+                            };
+                            let _ = card_vis.bg_layer.paint(card_w, card_h, k, |pt| {
                                 let a = pt.area();
                                 let rad = 20.0;
                                 // Frosted Bento glass card backdrop (single-pass D2D gradient — zero extra DWM pass!).
                                 let (c_top, c_bot, rim) = if pal.dark {
                                     (
-                                        Color::from_hsl(224.0, 0.24, 0.16).alpha(0.56),
-                                        Color::from_hsl(226.0, 0.26, 0.10).alpha(0.64),
+                                        Color::from_hsl(224.0, 0.24, 0.16).alpha(0.58),
+                                        Color::from_hsl(226.0, 0.26, 0.10).alpha(0.66),
                                         Color::WHITE.alpha(0.18),
                                     )
                                 } else {
                                     (
-                                        Color::WHITE.alpha(0.66),
-                                        Color::from_hsl(216.0, 0.28, 0.94).alpha(0.58),
-                                        Color::WHITE.alpha(0.82),
+                                        Color::WHITE.alpha(0.70),
+                                        Color::from_hsl(216.0, 0.28, 0.94).alpha(0.64),
+                                        Color::WHITE.alpha(0.86),
                                     )
                                 };
                                 pt.fill_gradient(a, rad, &[(0.0, c_top), (1.0, c_bot)], false);
-                                // Subtle top glass sheen line
                                 pt.fill_gradient(
                                     rect(12.0, 1.5, (a.w - 24.0).max(8.0), 1.5),
                                     0.75,
                                     &[
                                         (0.0, Color::WHITE.alpha(0.0)),
-                                        (0.5, Color::WHITE.alpha(if pal.dark { 0.28 } else { 0.65 })),
+                                        (
+                                            0.5,
+                                            Color::WHITE.alpha(if pal.dark { 0.28 } else { 0.68 }),
+                                        ),
                                         (1.0, Color::WHITE.alpha(0.0)),
                                     ],
                                     true,
                                 );
                                 pt.stroke(a, rad, 1.0, rim);
 
+                                let title_right_pad = if edit_mode { sz_w + 18.0 } else { cnt_w + 18.0 };
+                                let title_x = if edit_mode { 28.0 } else { 14.0 };
                                 if is_editing_title {
-                                    let tr = rect(12.0, 4.0, (a.w - 72.0).max(40.0), hdr_h - 6.0);
+                                    let tr = rect(
+                                        12.0,
+                                        4.0,
+                                        (a.w - title_right_pad - 12.0).max(40.0),
+                                        (hdr_h - 6.0).max(16.0),
+                                    );
                                     pt.fill(tr, 7.0, pal.well);
                                     pt.stroke(tr, 7.0, 1.0, pal.accent.alpha(0.8));
                                 }
 
-                                let title_right_pad = if edit_mode { 76.0 } else { 42.0 };
-                                let title_x = if edit_mode { 28.0 } else { 14.0 };
                                 pt.text(
                                     shown_title,
-                                    rect(title_x, 2.0, (a.w - title_x - title_right_pad).max(20.0), hdr_h),
+                                    rect(
+                                        snap_dip(title_x, k),
+                                        snap_dip(1.0, k),
+                                        (a.w - title_x - title_right_pad).max(20.0),
+                                        hdr_h,
+                                    ),
                                     TextStyle {
-                                        size: if folder.size == FolderSize::Strip { 11.0 } else { 12.5 },
+                                        size: title_size,
                                         weight: 600,
                                         align: Align::Left,
                                         color: pal.text,
@@ -1438,24 +2102,45 @@ impl Scene {
                                 );
 
                                 if edit_mode {
-                                    // Delete badge at top-left
                                     paint_delete_badge(pt, 6.0, (hdr_h - 14.0) * 0.5, pal.bad);
-                                    // Size cycle pill at top-right
-                                    let sz_r = rect(a.w - 64.0, 5.0, 54.0, hdr_h - 8.0);
-                                    pt.fill(sz_r, (hdr_h - 8.0) * 0.5, pal.accent.alpha(0.32));
+                                    let bh_pill = (hdr_h - 8.0).max(16.0);
+                                    let sz_r = rect(
+                                        snap_dip(a.w - sz_w - 10.0, k),
+                                        snap_dip((hdr_h - bh_pill) * 0.5, k),
+                                        sz_w,
+                                        bh_pill,
+                                    );
+                                    pt.fill(sz_r, bh_pill * 0.5, pal.accent.alpha(0.32));
                                     pt.text(
                                         size_lbl,
                                         sz_r,
-                                        TextStyle { size: 10.0, weight: 700, align: Align::Center, color: pal.text, wrap: false },
+                                        TextStyle {
+                                            size: t.card_badge_size,
+                                            weight: 700,
+                                            align: Align::Center,
+                                            color: pal.text,
+                                            wrap: false,
+                                        },
                                     );
                                 } else {
-                                    // Subtle item count badge
-                                    let cr = rect(a.w - 36.0, 6.0, 26.0, hdr_h - 10.0);
-                                    pt.fill(cr, (hdr_h - 10.0) * 0.5, pal.track);
+                                    let bh_pill = (hdr_h - 10.0).max(16.0);
+                                    let cr = rect(
+                                        snap_dip(a.w - cnt_w - 10.0, k),
+                                        snap_dip((hdr_h - bh_pill) * 0.5, k),
+                                        cnt_w,
+                                        bh_pill,
+                                    );
+                                    pt.fill(cr, bh_pill * 0.5, pal.track);
                                     pt.text(
                                         &count_lbl,
                                         cr,
-                                        TextStyle { size: 10.0, weight: 600, align: Align::Center, color: pal.dim, wrap: false },
+                                        TextStyle {
+                                            size: t.card_badge_size,
+                                            weight: 600,
+                                            align: Align::Center,
+                                            color: pal.dim,
+                                            wrap: false,
+                                        },
                                     );
                                 }
                             });
@@ -1464,9 +2149,13 @@ impl Scene {
                         // Direct clickable child app tiles inside the card.
                         let cap = folder.size.direct_capacity();
                         let has_overflow = folder.items.len() > cap;
-                        let direct_count = if has_overflow { cap.saturating_sub(1) } else { folder.items.len() };
-                        let local_card = rect(0.0, 0.0, card_r.w, card_r.h);
-                        let inner_icon_sz = layout.card_inner_icon_size(local_card, folder.size);
+                        let direct_count = if has_overflow {
+                            cap.saturating_sub(1)
+                        } else {
+                            folder.items.len()
+                        };
+                        let local_card = rect(0.0, 0.0, card_w, card_h);
+                        let inner_icon_sz = snap_dip(layout.card_inner_icon_size(local_card, folder.size), k);
                         let mut alive_children = HashSet::new();
 
                         for idx in 0..direct_count {
@@ -1475,53 +2164,83 @@ impl Scene {
                             alive_children.insert(cid.clone());
                             let tr = layout.card_inner_tile_rect(local_card, folder.size, idx);
                             let child_dragged = dragging_id == Some(cid.as_str());
+                            let show_label = layout.card_inner_show_label(tr);
+                            let iy = snap_dip(
+                                if show_label { 4.0 } else { (tr.h - inner_icon_sz) * 0.5 },
+                                k,
+                            );
+                            let ir = rect(
+                                snap_dip((tr.w - inner_icon_sz) * 0.5, k),
+                                iy,
+                                inner_icon_sz,
+                                inner_icon_sz,
+                            );
 
-                            let tv = if let Some(t) = card_vis.children.get_mut(&cid) {
-                                t
+                            let tv = if let Some(tv) = card_vis.children.get_mut(&cid) {
+                                tv
                             } else {
-                                let Ok(t) = TileVisual::new(&self.gfx, tr.w, tr.h, k) else { continue };
-                                let _ = card_vis.children_root.Children().and_then(|kids| kids.InsertAtTop(&t.outer));
-                                card_vis.children.insert(cid.clone(), t);
+                                let Ok(tv) = TileVisual::new(
+                                    &self.gfx,
+                                    &self.text_engine,
+                                    tr.w,
+                                    tr.h,
+                                    ir,
+                                    k,
+                                ) else {
+                                    continue;
+                                };
+                                let _ = card_vis
+                                    .children_root
+                                    .Children()
+                                    .and_then(|kids| kids.InsertAtTop(&tv.outer));
+                                card_vis.children.insert(cid.clone(), tv);
                                 card_vis.children.get_mut(&cid).unwrap()
                             };
-                            tv.resize(tr.w, tr.h, k);
+                            tv.resize(tr.w, tr.h, ir, k);
                             tv.set_pos(tr.x * k, tr.y * k, motion.follow());
                             tv.set_jiggle(edit_mode && !child_dragged, idx + p.slot_idx * 13, false);
                             let _ = tv.outer.SetOpacity(if child_dragged { 0.25 } else { 1.0 });
 
-                            let show_label = tr.h >= 54.0;
-                            let mut th = Hasher64::new();
-                            th.mix_str(&item.name);
-                            th.mix_u64(icons.icon_version(item));
-                            th.mix_bool(edit_mode);
-                            th.mix_bool(child_dragged);
-                            th.mix_bool(show_label);
-                            th.mix_f32(tr.w);
-                            th.mix_f32(tr.h);
-                            th.mix_f32(inner_icon_sz);
-                            th.mix_f32(k);
-                            th.mix_color(pal.text);
-                            let tsig = th.finish();
-                            if tv.paint_sig != tsig || tv.layer.stale() {
-                                tv.paint_sig = tsig;
+                            let mut ih = Hasher64::new();
+                            ih.mix_u64(icons.icon_version(item));
+                            ih.mix_bool(edit_mode);
+                            ih.mix_bool(child_dragged);
+                            ih.mix_bool(pal.dark);
+                            ih.mix_f32(inner_icon_sz);
+                            ih.mix_f32(k);
+                            let isig = ih.finish();
+                            if tv.icon_sig != isig || tv.icon_layer.stale() {
+                                tv.icon_sig = isig;
                                 let s_app = Slot::App(item.clone());
-                                let _ = tv.layer.paint(tr.w, tr.h, k, |pt| {
-                                    let iy = if show_label { 4.0 } else { (tr.h - inner_icon_sz) * 0.5 };
-                                    let ir = rect((tr.w - inner_icon_sz) * 0.5, iy, inner_icon_sz, inner_icon_sz);
-                                    paint_slot_icon_only(pt, &s_app, ir, icons, &pal);
-                                    if show_label {
-                                        paint_label_with_shadow(
-                                            pt,
-                                            &item.name,
-                                            rect(1.0, ir.bottom() + 2.0, tr.w - 2.0, 16.0),
-                                            10.2,
-                                            pal.text,
-                                        );
-                                    }
+                                let pad = tv.holder_pad_dip;
+                                let (hw, hh) = tv.holder_size_dip;
+                                let _ = tv.icon_layer.paint(hw, hh, k, |pt| {
+                                    let local_ir = rect(pad, pad, inner_icon_sz, inner_icon_sz);
+                                    paint_slot_icon_only(pt, &s_app, local_ir, icons, &pal);
                                     if edit_mode && !child_dragged {
-                                        paint_delete_badge_small(pt, ir.x + 1.0, ir.y + 1.0, pal.bad);
+                                        paint_delete_badge_small(pt, pad + 1.0, pad + 1.0, pal.bad);
                                     }
                                 });
+                            }
+
+                            if show_label {
+                                let ly = snap_dip(ir.bottom() + 3.0, k);
+                                let lh = (tr.h - ly).max(t.card_label_line_h);
+                                tv.sync_label(
+                                    1.0,
+                                    ly,
+                                    (tr.w - 2.0).max(12.0),
+                                    lh,
+                                    &item.name,
+                                    t.card_label_size,
+                                    t.card_label_line_h,
+                                    600,
+                                    1,
+                                    card_tone,
+                                    None,
+                                );
+                            } else {
+                                tv.hide_label();
                             }
                         }
 
@@ -1530,15 +2249,39 @@ impl Scene {
                             alive_children.insert(ov_id.clone());
                             let tr = layout.card_inner_tile_rect(local_card, folder.size, direct_count);
                             let remaining = folder.items.len() - direct_count;
-                            let tv = if let Some(t) = card_vis.children.get_mut(&ov_id) {
-                                t
+                            let show_label = layout.card_inner_show_label(tr);
+                            let iy = snap_dip(
+                                if show_label { 4.0 } else { (tr.h - inner_icon_sz) * 0.5 },
+                                k,
+                            );
+                            let ir = rect(
+                                snap_dip((tr.w - inner_icon_sz) * 0.5, k),
+                                iy,
+                                inner_icon_sz,
+                                inner_icon_sz,
+                            );
+
+                            let tv = if let Some(tv) = card_vis.children.get_mut(&ov_id) {
+                                tv
                             } else {
-                                let Ok(t) = TileVisual::new(&self.gfx, tr.w, tr.h, k) else { continue };
-                                let _ = card_vis.children_root.Children().and_then(|kids| kids.InsertAtTop(&t.outer));
-                                card_vis.children.insert(ov_id.clone(), t);
+                                let Ok(tv) = TileVisual::new(
+                                    &self.gfx,
+                                    &self.text_engine,
+                                    tr.w,
+                                    tr.h,
+                                    ir,
+                                    k,
+                                ) else {
+                                    continue;
+                                };
+                                let _ = card_vis
+                                    .children_root
+                                    .Children()
+                                    .and_then(|kids| kids.InsertAtTop(&tv.outer));
+                                card_vis.children.insert(ov_id.clone(), tv);
                                 card_vis.children.get_mut(&ov_id).unwrap()
                             };
-                            tv.resize(tr.w, tr.h, k);
+                            tv.resize(tr.w, tr.h, ir, k);
                             tv.set_pos(tr.x * k, tr.y * k, motion.follow());
                             tv.set_jiggle(false, 0, false);
 
@@ -1547,27 +2290,32 @@ impl Scene {
                             for it in folder.items.iter().skip(direct_count).take(4) {
                                 oh.mix_u64(icons.icon_version(it));
                             }
-                            oh.mix_f32(tr.w);
-                            oh.mix_f32(tr.h);
+                            oh.mix_bool(pal.dark);
+                            oh.mix_f32(inner_icon_sz);
                             oh.mix_f32(k);
-                            oh.mix_color(pal.text);
                             let osig = oh.finish();
-                            if tv.paint_sig != osig || tv.layer.stale() {
-                                tv.paint_sig = osig;
-                                let show_label = tr.h >= 54.0;
-                                let mini_items: Vec<AppItem> = folder.items.iter().skip(direct_count).take(4).cloned().collect();
-                                let _ = tv.layer.paint(tr.w, tr.h, k, |pt| {
-                                    let iy = if show_label { 4.0 } else { (tr.h - inner_icon_sz) * 0.5 };
-                                    let ir = rect((tr.w - inner_icon_sz) * 0.5, iy, inner_icon_sz, inner_icon_sz);
-                                    pt.fill(ir, ir.w * 0.24, pal.well);
-                                    pt.stroke(ir, ir.w * 0.24, 1.0, pal.line);
-                                    let pad = ir.w * 0.14;
-                                    let gap = ir.w * 0.08;
-                                    let ms = (ir.w - pad * 2.0 - gap) * 0.5;
+                            if tv.icon_sig != osig || tv.icon_layer.stale() {
+                                tv.icon_sig = osig;
+                                let mini_items: Vec<AppItem> = folder
+                                    .items
+                                    .iter()
+                                    .skip(direct_count)
+                                    .take(4)
+                                    .cloned()
+                                    .collect();
+                                let pad = tv.holder_pad_dip;
+                                let (hw, hh) = tv.holder_size_dip;
+                                let _ = tv.icon_layer.paint(hw, hh, k, |pt| {
+                                    let local_ir = rect(pad, pad, inner_icon_sz, inner_icon_sz);
+                                    pt.fill(local_ir, local_ir.w * 0.24, pal.well);
+                                    pt.stroke(local_ir, local_ir.w * 0.24, 1.0, pal.line);
+                                    let ipad = local_ir.w * 0.14;
+                                    let gap = local_ir.w * 0.08;
+                                    let ms = (local_ir.w - ipad * 2.0 - gap) * 0.5;
                                     for (mi, mit) in mini_items.iter().enumerate() {
                                         let mr = rect(
-                                            ir.x + pad + (mi % 2) as f32 * (ms + gap),
-                                            ir.y + pad + (mi / 2) as f32 * (ms + gap),
+                                            local_ir.x + ipad + (mi % 2) as f32 * (ms + gap),
+                                            local_ir.y + ipad + (mi / 2) as f32 * (ms + gap),
                                             ms,
                                             ms,
                                         );
@@ -1575,19 +2323,36 @@ impl Scene {
                                             pt.image_fit(&bmp, mr, 0.9);
                                         } else {
                                             let (c1, c2) = monogram_colors(&mit.name);
-                                            pt.fill_gradient(mr, ms * 0.25, &[(0.0, c1), (1.0, c2)], false);
+                                            pt.fill_gradient(
+                                                mr,
+                                                ms * 0.25,
+                                                &[(0.0, c1), (1.0, c2)],
+                                                false,
+                                            );
                                         }
                                     }
-                                    if show_label {
-                                        paint_label_with_shadow(
-                                            pt,
-                                            &format!("+{remaining} more"),
-                                            rect(1.0, ir.bottom() + 2.0, tr.w - 2.0, 16.0),
-                                            10.0,
-                                            pal.dim,
-                                        );
-                                    }
                                 });
+                            }
+
+                            if show_label {
+                                let ly = snap_dip(ir.bottom() + 3.0, k);
+                                let lh = (tr.h - ly).max(t.card_label_line_h);
+                                let ov_lbl = format!("+{remaining} more");
+                                tv.sync_label(
+                                    1.0,
+                                    ly,
+                                    (tr.w - 2.0).max(12.0),
+                                    lh,
+                                    &ov_lbl,
+                                    t.card_label_size,
+                                    t.card_label_line_h,
+                                    600,
+                                    1,
+                                    card_tone,
+                                    Some(card_tone.secondary_text_color()),
+                                );
+                            } else {
+                                tv.hide_label();
                             }
                         }
 
@@ -1598,8 +2363,11 @@ impl Scene {
                             .cloned()
                             .collect();
                         for cid in dead_kids {
-                            if let Some(t) = card_vis.children.remove(&cid) {
-                                let _ = card_vis.children_root.Children().and_then(|kids| kids.Remove(&t.outer));
+                            if let Some(tv) = card_vis.children.remove(&cid) {
+                                let _ = card_vis
+                                    .children_root
+                                    .Children()
+                                    .and_then(|kids| kids.Remove(&tv.outer));
                             }
                         }
                     }
@@ -1608,54 +2376,85 @@ impl Scene {
                         alive_tiles.insert(id.clone());
                         let cell = layout.placed_rect(&p);
                         let tr = layout.tile_rect_in(cell);
+                        let icon_sz = snap_dip(layout.icon_size, k);
+                        let icon_r = rect(
+                            snap_dip((tr.w - icon_sz) * 0.5, k),
+                            snap_dip(6.0, k),
+                            icon_sz,
+                            icon_sz,
+                        );
                         let is_dragged = dragging_id == Some(id.as_str());
 
-                        let entry = if let Some(t) = self.page_tiles.get_mut(&id) {
-                            t
+                        let entry = if let Some(tv) = self.page_tiles.get_mut(&id) {
+                            tv
                         } else {
-                            let Ok(t) = TileVisual::new(&self.gfx, tr.w, tr.h, k) else { continue };
-                            let _ = self.pages_strip.Children().and_then(|kids| kids.InsertAtTop(&t.outer));
-                            self.page_tiles.insert(id.clone(), t);
+                            let Ok(tv) = TileVisual::new(
+                                &self.gfx,
+                                &self.text_engine,
+                                tr.w,
+                                tr.h,
+                                icon_r,
+                                k,
+                            ) else {
+                                continue;
+                            };
+                            let _ = self
+                                .pages_strip
+                                .Children()
+                                .and_then(|kids| kids.InsertAtTop(&tv.outer));
+                            self.page_tiles.insert(id.clone(), tv);
                             self.page_tiles.get_mut(&id).unwrap()
                         };
 
-                        entry.resize(tr.w, tr.h, k);
+                        entry.resize(tr.w, tr.h, icon_r, k);
                         entry.set_pos(page_off_x + tr.x * k, tr.y * k, motion.follow());
                         entry.set_jiggle(edit_mode && !is_dragged, p.slot_idx + pi * 17, false);
                         let _ = entry.outer.SetOpacity(if is_dragged { 0.25 } else { 1.0 });
 
-                        let mut th = Hasher64::new();
-                        th.mix_str(slot.name());
-                        th.mix_bool(edit_mode);
-                        th.mix_bool(is_dragged);
-                        th.mix_f32(tr.w);
-                        th.mix_f32(tr.h);
-                        th.mix_f32(layout.icon_size);
-                        th.mix_f32(k);
-                        th.mix_color(pal.text);
+                        let mut ih = Hasher64::new();
+                        ih.mix_bool(edit_mode);
+                        ih.mix_bool(is_dragged);
+                        ih.mix_bool(pal.dark);
+                        ih.mix_f32(icon_sz);
+                        ih.mix_f32(k);
                         match slot {
-                            Slot::App(a) => th.mix_u64(icons.icon_version(a)),
+                            Slot::App(a) => ih.mix_u64(icons.icon_version(a)),
                             Slot::Folder(f) => {
-                                th.mix_u64(f.items.len() as u64);
+                                ih.mix_u64(f.items.len() as u64);
                                 for a in f.items.iter().take(9) {
-                                    th.mix_u64(icons.icon_version(a));
+                                    ih.mix_u64(icons.icon_version(a));
                                 }
                             }
                         }
-                        let tsig = th.finish();
-                        if entry.paint_sig != tsig || entry.layer.stale() {
-                            entry.paint_sig = tsig;
-                            let icon_sz = layout.icon_size;
-                            let _ = entry.layer.paint(tr.w, tr.h, k, |pt| {
-                                let icon_r = rect((tr.w - icon_sz) * 0.5, 6.0, icon_sz, icon_sz);
-                                paint_slot_icon_only(pt, slot, icon_r, icons, &pal);
-                                let label_r = rect(2.0, icon_r.bottom() + 5.0, tr.w - 4.0, 20.0);
-                                paint_label_with_shadow(pt, slot.name(), label_r, 11.5, pal.text);
+                        let isig = ih.finish();
+                        if entry.icon_sig != isig || entry.icon_layer.stale() {
+                            entry.icon_sig = isig;
+                            let pad = entry.holder_pad_dip;
+                            let (hw, hh) = entry.holder_size_dip;
+                            let _ = entry.icon_layer.paint(hw, hh, k, |pt| {
+                                let local_ir = rect(pad, pad, icon_sz, icon_sz);
+                                paint_slot_icon_only(pt, slot, local_ir, icons, &pal);
                                 if edit_mode && !is_dragged {
-                                    paint_delete_badge(pt, icon_r.x + 1.0, icon_r.y + 1.0, pal.bad);
+                                    paint_delete_badge(pt, pad + 1.0, pad + 1.0, pal.bad);
                                 }
                             });
                         }
+
+                        let ly = snap_dip(icon_r.bottom() + 5.0, k);
+                        let lh = (tr.h - ly).max(t.tile_label_line_h);
+                        entry.sync_label(
+                            2.0,
+                            ly,
+                            (tr.w - 4.0).max(16.0),
+                            lh,
+                            slot.name(),
+                            t.tile_label_size,
+                            t.tile_label_line_h,
+                            600,
+                            layout.tile_max_lines,
+                            wall_tone,
+                            None,
+                        );
                     }
                 }
             }
@@ -1669,8 +2468,11 @@ impl Scene {
             .cloned()
             .collect();
         for id in dead_tiles {
-            if let Some(t) = self.page_tiles.remove(&id) {
-                let _ = self.pages_strip.Children().and_then(|kids| kids.Remove(&t.outer));
+            if let Some(tv) = self.page_tiles.remove(&id) {
+                let _ = self
+                    .pages_strip
+                    .Children()
+                    .and_then(|kids| kids.Remove(&tv.outer));
             }
         }
 
@@ -1682,7 +2484,10 @@ impl Scene {
             .collect();
         for id in dead_cards {
             if let Some(fc) = self.folder_cards.remove(&id) {
-                let _ = self.pages_strip.Children().and_then(|kids| kids.Remove(&fc.outer));
+                let _ = self
+                    .pages_strip
+                    .Children()
+                    .and_then(|kids| kids.Remove(&fc.outer));
             }
         }
     }
@@ -1696,26 +2501,33 @@ impl Scene {
         let l = self.layout.clone();
         let pal = self.pal;
         let count = board.pages.len();
-        self.dots_glass.place(l.dots_pill, l.dots_pill.h * 0.5, k, None);
+        let dw = snap_dip(l.dots_pill.w, k);
+        let dh = snap_dip(l.dots_pill.h, k);
+        self.dots_glass
+            .place(l.dots_pill, l.dots_pill.h * 0.5, k, None);
         let dp = px(l.dots_pill, k);
-        let _ = self.dots_layer.visual.SetOffset(Vector3 { X: dp.x, Y: dp.y, Z: 0.0 });
+        let _ = self
+            .dots_layer
+            .visual
+            .SetOffset(Vector3 { X: dp.x, Y: dp.y, Z: 0.0 });
 
         let mut h = Hasher64::new();
         h.mix_u64(count as u64);
         h.mix_u64(current_page as u64);
-        h.mix_f32(l.dots_pill.w);
-        h.mix_f32(l.dots_pill.h);
+        h.mix_f32(dw);
+        h.mix_f32(dh);
         h.mix_f32(k);
+        h.mix_bool(pal.dark);
         h.mix_color(pal.text);
         let sig = h.finish();
         if self.dots_sig != sig || self.dots_layer.stale() {
             self.dots_sig = sig;
-            let _ = self.dots_layer.paint(l.dots_pill.w, l.dots_pill.h, k, |p| {
+            let _ = self.dots_layer.paint(dw, dh, k, |p| {
                 let pitch = 16.0;
-                let start = (l.dots_pill.w - count as f32 * pitch) * 0.5;
+                let start = (dw - count as f32 * pitch) * 0.5;
                 for i in 0..count {
                     let cx = start + i as f32 * pitch + pitch * 0.5;
-                    let cy = l.dots_pill.h * 0.5;
+                    let cy = dh * 0.5;
                     let active = i == current_page;
                     p.circle(
                         cx,
@@ -1742,10 +2554,16 @@ impl Scene {
         dragging_id: Option<&str>,
         motion: Motion,
     ) {
-        let k = self.scale;
         let l = self.layout.clone();
-        let pal = self.pal;
+        if !l.show_dock {
+            self.dock_glass.hide();
+            let _ = self.dock_tiles_root.SetIsVisible(false);
+            return;
+        }
+        let _ = self.dock_tiles_root.SetIsVisible(true);
 
+        let k = self.scale;
+        let pal = self.pal;
         self.dock_glass.place(l.dock_pill, 24.0, k, motion.panel());
 
         let mut alive = HashSet::new();
@@ -1754,36 +2572,55 @@ impl Scene {
             alive.insert(id.clone());
             let r = l.dock_slot_rect(i);
             let is_dragged = dragging_id == Some(id.as_str());
+            let icon_r = rect(0.0, 0.0, r.w, r.h);
 
-            let entry = if let Some(t) = self.dock_tiles.get_mut(&id) {
-                t
+            let entry = if let Some(tv) = self.dock_tiles.get_mut(&id) {
+                tv
             } else {
-                let Ok(t) = TileVisual::new(&self.gfx, r.w, r.h, k) else { continue };
-                let _ = self.dock_tiles_root.Children().and_then(|kids| kids.InsertAtTop(&t.outer));
-                self.dock_tiles.insert(id.clone(), t);
+                let Ok(tv) = TileVisual::new(
+                    &self.gfx,
+                    &self.text_engine,
+                    r.w,
+                    r.h,
+                    icon_r,
+                    k,
+                ) else {
+                    continue;
+                };
+                let _ = self
+                    .dock_tiles_root
+                    .Children()
+                    .and_then(|kids| kids.InsertAtTop(&tv.outer));
+                self.dock_tiles.insert(id.clone(), tv);
                 self.dock_tiles.get_mut(&id).unwrap()
             };
 
-            entry.resize(r.w, r.h, k);
+            entry.resize(r.w, r.h, icon_r, k);
             entry.set_pos(r.x * k, r.y * k, motion.follow());
             entry.set_jiggle(edit_mode && !is_dragged, i + 101, false);
+            entry.hide_label();
             let _ = entry.outer.SetOpacity(if is_dragged { 0.25 } else { 1.0 });
 
             let mut th = Hasher64::new();
             th.mix_u64(icons.icon_version(item));
             th.mix_bool(edit_mode);
             th.mix_bool(is_dragged);
+            th.mix_bool(pal.dark);
             th.mix_f32(r.w);
             th.mix_f32(r.h);
             th.mix_f32(k);
             let tsig = th.finish();
-            if entry.paint_sig != tsig || entry.layer.stale() {
-                entry.paint_sig = tsig;
+            if entry.icon_sig != tsig || entry.icon_layer.stale() {
+                entry.icon_sig = tsig;
                 let slot = Slot::App(item.clone());
-                let _ = entry.layer.paint(r.w, r.h, k, |p| {
-                    paint_slot_icon_only(p, &slot, rect(0.0, 0.0, r.w, r.h), icons, &pal);
+                let pad = entry.holder_pad_dip;
+                let (hw, hh) = entry.holder_size_dip;
+                let iw = snap_dip(r.w, k);
+                let ih = snap_dip(r.h, k);
+                let _ = entry.icon_layer.paint(hw, hh, k, |p| {
+                    paint_slot_icon_only(p, &slot, rect(pad, pad, iw, ih), icons, &pal);
                     if edit_mode && !is_dragged {
-                        paint_delete_badge(p, 1.0, 1.0, pal.bad);
+                        paint_delete_badge(p, pad + 1.0, pad + 1.0, pal.bad);
                     }
                 });
             }
@@ -1796,59 +2633,111 @@ impl Scene {
             .cloned()
             .collect();
         for id in dead {
-            if let Some(t) = self.dock_tiles.remove(&id) {
-                let _ = self.dock_tiles_root.Children().and_then(|kids| kids.Remove(&t.outer));
+            if let Some(tv) = self.dock_tiles.remove(&id) {
+                let _ = self
+                    .dock_tiles_root
+                    .Children()
+                    .and_then(|kids| kids.Remove(&tv.outer));
             }
         }
     }
 
-    fn sync_search(&mut self, searching: bool, results: &[SearchResult], icons: &mut IconStore) {
+    fn sync_search(
+        &mut self,
+        searching: bool,
+        results: &[SearchResult],
+        bg_kind: &BackgroundKind,
+        icons: &mut IconStore,
+    ) {
         let _ = self.search_root.SetIsVisible(searching);
         if !searching {
             return;
         }
+        let k = self.scale;
+        let l = self.layout.clone();
+        let t = l.typo;
+        let pal = self.pal;
+        let wall_tone = LabelTone::for_wallpaper(bg_kind, pal.dark);
+
         let mut h = Hasher64::new();
         for r in results.iter().take(24) {
             h.mix_str(&r.item.id);
+            h.mix_str(&r.item.name);
+            if let Some(ref f) = r.folder_name {
+                h.mix_str(f);
+            }
             h.mix_u64(icons.icon_version(&r.item));
         }
-        h.mix_f32(self.scale);
-        h.mix_f32(self.layout.search_grid_bounds.w);
+        h.mix_f32(k);
+        h.mix_f32(t.text_scale);
+        h.mix_bool(pal.dark);
+        h.mix_color(pal.text);
+        h.mix_u64(tone_code(wall_tone));
+        h.mix_f32(l.search_grid_bounds.w);
+        h.mix_f32(l.search_grid_bounds.h);
+        h.mix_f32(l.icon_size);
         let sig = h.finish();
         if self.search_results_sig == sig {
             return;
         }
         self.search_results_sig = sig;
 
-        for (_, t) in self.search_tiles.drain(..) {
-            let _ = self.search_root.Children().and_then(|kids| kids.Remove(&t.outer));
+        for (_, tv) in self.search_tiles.drain(..) {
+            let _ = self
+                .search_root
+                .Children()
+                .and_then(|kids| kids.Remove(&tv.outer));
         }
-        let k = self.scale;
-        let l = self.layout.clone();
-        let pal = self.pal;
-        let icon_sz = l.icon_size;
+
+        let icon_sz = snap_dip(l.icon_size, k);
+        let sub_line_h = (t.sub_label_size * 1.35).ceil();
 
         for (i, res) in results.iter().take(24).enumerate() {
             let tr = l.search_tile_rect(i);
-            let Ok(t) = TileVisual::new(&self.gfx, tr.w, tr.h, k) else { continue };
-            let _ = put(&t.outer, h!("Offset.X"), (tr.x * k).round());
-            let _ = put(&t.outer, h!("Offset.Y"), (tr.y * k).round());
+            let ir = rect(
+                snap_dip((tr.w - icon_sz) * 0.5, k),
+                snap_dip(6.0, k),
+                icon_sz,
+                icon_sz,
+            );
+            let Ok(mut tv) = TileVisual::new(&self.gfx, &self.text_engine, tr.w, tr.h, ir, k) else {
+                continue;
+            };
+            let _ = put(&tv.outer, h!("Offset.X"), (tr.x * k).round());
+            let _ = put(&tv.outer, h!("Offset.Y"), (tr.y * k).round());
+
             let slot = Slot::App(res.item.clone());
-            let _ = t.layer.paint(tr.w, tr.h, k, |p| {
-                let ir = rect((tr.w - icon_sz) * 0.5, 4.0, icon_sz, icon_sz);
-                paint_slot_icon_only(p, &slot, ir, icons, &pal);
-                let lr = rect(2.0, ir.bottom() + 5.0, tr.w - 4.0, 18.0);
-                paint_label_with_shadow(p, &res.item.name, lr, 11.5, pal.text);
-                if let Some(ref f) = res.folder_name {
-                    p.text(
-                        f,
-                        rect(2.0, lr.bottom() - 1.0, tr.w - 4.0, 14.0),
-                        TextStyle { size: 9.8, weight: 500, align: Align::Center, color: pal.dim, wrap: false },
-                    );
-                }
+            let pad = tv.holder_pad_dip;
+            let (hw, hh) = tv.holder_size_dip;
+            let _ = tv.icon_layer.paint(hw, hh, k, |p| {
+                paint_slot_icon_only(p, &slot, rect(pad, pad, icon_sz, icon_sz), icons, &pal);
             });
-            let _ = self.search_root.Children().and_then(|kids| kids.InsertAtTop(&t.outer));
-            self.search_tiles.push((res.item.id.clone(), t));
+
+            let ly = snap_dip(ir.bottom() + 5.0, k);
+            let lw = snap_dip((tr.w - 4.0).max(16.0), k);
+            let lh = snap_dip((tr.h - ly).max(t.tile_label_line_h), k);
+            let spec = TwoPartLabelSpec {
+                primary: &res.item.name,
+                primary_size: t.tile_label_size,
+                primary_line_h: t.tile_label_line_h,
+                secondary: res.folder_name.as_deref(),
+                secondary_size: t.sub_label_size,
+                secondary_line_h: sub_line_h,
+                weight: 600,
+                tone: wall_tone,
+                primary_color: None,
+                secondary_color: None,
+                pill_boost: false,
+            };
+            let _ = tv.label_surface.paint_two_part_label(lw, lh, k, &spec);
+            tv.label_surface.place(snap_dip(2.0, k), ly, k);
+            tv.label_sig = 1;
+
+            let _ = self
+                .search_root
+                .Children()
+                .and_then(|kids| kids.InsertAtTop(&tv.outer));
+            self.search_tiles.push((res.item.id.clone(), tv));
         }
     }
 
@@ -1867,13 +2756,22 @@ impl Scene {
         let Some((fp, fs)) = open_folder else {
             if self.folder_open {
                 self.folder_open = false;
-                let _ = fade(&self.folder_dim, None, 0.0, Duration::from_millis(130), Duration::ZERO);
+                let _ = fade(
+                    &self.folder_dim,
+                    None,
+                    0.0,
+                    Duration::from_millis(130),
+                    Duration::ZERO,
+                );
                 let _ = self.folder_dim.SetIsVisible(false);
                 self.folder_glass.pop_out(Duration::from_millis(120));
                 let _ = self.folder_caret.visual.SetIsVisible(false);
             }
-            for (_, t) in self.folder_tiles.drain() {
-                let _ = self.folder_tiles_root.Children().and_then(|kids| kids.Remove(&t.outer));
+            for (_, tv) in self.folder_tiles.drain() {
+                let _ = self
+                    .folder_tiles_root
+                    .Children()
+                    .and_then(|kids| kids.Remove(&tv.outer));
             }
             return;
         };
@@ -1882,11 +2780,19 @@ impl Scene {
         };
         let k = self.scale;
         let l = self.layout.clone();
+        let t = l.typo;
         let pal = self.pal;
+        let card_tone = LabelTone::for_card(pal.dark);
         let modal = l.folder_modal_rect(folder.items.len());
 
         let _ = self.folder_dim.SetIsVisible(true);
-        let _ = fade(&self.folder_dim, None, 1.0, Duration::from_millis(150), Duration::ZERO);
+        let _ = fade(
+            &self.folder_dim,
+            None,
+            1.0,
+            Duration::from_millis(150),
+            Duration::ZERO,
+        );
 
         if !self.folder_open {
             self.folder_open = true;
@@ -1903,19 +2809,31 @@ impl Scene {
         }
 
         let title_r = l.folder_title_rect(modal);
+        let tw_dip = snap_dip(title_r.w, k);
+        let th_dip = snap_dip(title_r.h, k);
         let tp = px(title_r, k);
-        let _ = self.folder_header.visual.SetOffset(Vector3 { X: tp.x, Y: tp.y, Z: 0.0 });
-        let shown_title = if editing_title { title_draft } else { &folder.name };
+        let _ = self
+            .folder_header
+            .visual
+            .SetOffset(Vector3 { X: tp.x, Y: tp.y, Z: 0.0 });
+        let shown_title = if editing_title {
+            title_draft
+        } else {
+            &folder.name
+        };
         let mut hh = Hasher64::new();
         hh.mix_str(shown_title);
         hh.mix_bool(editing_title);
-        hh.mix_f32(title_r.w);
+        hh.mix_f32(tw_dip);
+        hh.mix_f32(th_dip);
         hh.mix_f32(k);
+        hh.mix_f32(t.text_scale);
+        hh.mix_bool(pal.dark);
         hh.mix_color(pal.text);
         let hsig = hh.finish();
         if self.folder_header_sig != hsig || self.folder_header.stale() {
             self.folder_header_sig = hsig;
-            let _ = self.folder_header.paint(title_r.w, title_r.h, k, |p| {
+            let _ = self.folder_header.paint(tw_dip, th_dip, k, |p| {
                 if editing_title {
                     p.fill(p.area().inset(24.0, 2.0), 12.0, pal.well);
                     p.stroke(p.area().inset(24.0, 2.0), 12.0, 1.2, pal.accent.alpha(0.75));
@@ -1923,64 +2841,103 @@ impl Scene {
                 p.text(
                     shown_title,
                     p.area(),
-                    TextStyle { size: 20.0, weight: 600, align: Align::Center, color: pal.text, wrap: false },
+                    TextStyle {
+                        size: t.modal_title_size,
+                        weight: 600,
+                        align: Align::Center,
+                        color: pal.text,
+                        wrap: false,
+                    },
                 );
             });
         }
-        self.hits.push(HitZone { rect: title_r, action: HitAction::FolderTitleEdit });
+        self.hits.push(HitZone {
+            rect: title_r,
+            action: HitAction::FolderTitleEdit,
+        });
         if editing_title {
-            let tw = self.gfx.shared.measure(title_draft, 20.0, 600, None).0;
+            let tw = self.gfx.shared.measure(title_draft, t.modal_title_size, 600, None).0;
             let cx = title_r.cx() + tw * 0.5 + 2.0;
+            let ch = (t.modal_title_size * 1.30).min(title_r.h - 10.0).max(16.0);
+            let cy = title_r.cy() - ch * 0.5;
             let _ = self.folder_caret.visual.SetIsVisible(true);
-            let _ = self.folder_caret.place(rect(cx * k, (title_r.y + 8.0) * k, 2.0 * k, 26.0 * k));
+            let _ = self
+                .folder_caret
+                .place(rect(cx * k, cy * k, 2.0 * k, ch * k));
         } else {
             let _ = self.folder_caret.visual.SetIsVisible(false);
         }
 
         let mut alive = HashSet::new();
         let count = folder.items.len();
-        let icon_sz = l.icon_size;
+        let icon_sz = snap_dip(l.icon_size, k);
         for (i, item) in folder.items.iter().enumerate() {
             let id = item.id.clone();
             alive.insert(id.clone());
             let r = l.folder_item_rect(modal, i, count);
+            let ir = rect(
+                snap_dip((r.w - icon_sz) * 0.5, k),
+                snap_dip(6.0, k),
+                icon_sz,
+                icon_sz,
+            );
             let is_dragged = dragging_id == Some(id.as_str());
 
-            let entry = if let Some(t) = self.folder_tiles.get_mut(&id) {
-                t
+            let entry = if let Some(tv) = self.folder_tiles.get_mut(&id) {
+                tv
             } else {
-                let Ok(t) = TileVisual::new(&self.gfx, r.w, r.h, k) else { continue };
-                let _ = self.folder_tiles_root.Children().and_then(|kids| kids.InsertAtTop(&t.outer));
-                self.folder_tiles.insert(id.clone(), t);
+                let Ok(tv) = TileVisual::new(&self.gfx, &self.text_engine, r.w, r.h, ir, k) else {
+                    continue;
+                };
+                let _ = self
+                    .folder_tiles_root
+                    .Children()
+                    .and_then(|kids| kids.InsertAtTop(&tv.outer));
+                self.folder_tiles.insert(id.clone(), tv);
                 self.folder_tiles.get_mut(&id).unwrap()
             };
-            entry.resize(r.w, r.h, k);
+            entry.resize(r.w, r.h, ir, k);
             entry.set_pos(r.x * k, r.y * k, motion.follow());
             entry.set_jiggle(edit_mode && !is_dragged, i + 203, false);
             let _ = entry.outer.SetOpacity(if is_dragged { 0.25 } else { 1.0 });
 
-            let mut th = Hasher64::new();
-            th.mix_str(&item.name);
-            th.mix_u64(icons.icon_version(item));
-            th.mix_bool(edit_mode);
-            th.mix_bool(is_dragged);
-            th.mix_f32(r.w);
-            th.mix_f32(r.h);
-            th.mix_f32(k);
-            let tsig = th.finish();
-            if entry.paint_sig != tsig || entry.layer.stale() {
-                entry.paint_sig = tsig;
+            let mut ih = Hasher64::new();
+            ih.mix_u64(icons.icon_version(item));
+            ih.mix_bool(edit_mode);
+            ih.mix_bool(is_dragged);
+            ih.mix_bool(pal.dark);
+            ih.mix_f32(icon_sz);
+            ih.mix_f32(k);
+            let isig = ih.finish();
+            if entry.icon_sig != isig || entry.icon_layer.stale() {
+                entry.icon_sig = isig;
                 let slot = Slot::App(item.clone());
-                let _ = entry.layer.paint(r.w, r.h, k, |p| {
-                    let ir = rect((r.w - icon_sz) * 0.5, 6.0, icon_sz, icon_sz);
-                    paint_slot_icon_only(p, &slot, ir, icons, &pal);
-                    let lr = rect(2.0, ir.bottom() + 5.0, r.w - 4.0, 20.0);
-                    paint_label_with_shadow(p, &item.name, lr, 11.5, pal.text);
+                let pad = entry.holder_pad_dip;
+                let (hw, hh) = entry.holder_size_dip;
+                let _ = entry.icon_layer.paint(hw, hh, k, |p| {
+                    let local_ir = rect(pad, pad, icon_sz, icon_sz);
+                    paint_slot_icon_only(p, &slot, local_ir, icons, &pal);
                     if edit_mode && !is_dragged {
-                        paint_delete_badge(p, ir.x + 1.0, ir.y + 1.0, pal.bad);
+                        paint_delete_badge(p, pad + 1.0, pad + 1.0, pal.bad);
                     }
                 });
             }
+
+            let ly = snap_dip(ir.bottom() + 5.0, k);
+            let lh = (r.h - ly).max(t.tile_label_line_h);
+            entry.sync_label(
+                2.0,
+                ly,
+                (r.w - 4.0).max(16.0),
+                lh,
+                &item.name,
+                t.tile_label_size,
+                t.tile_label_line_h,
+                600,
+                l.tile_max_lines,
+                card_tone,
+                None,
+            );
         }
 
         let dead: Vec<String> = self
@@ -1990,8 +2947,11 @@ impl Scene {
             .cloned()
             .collect();
         for id in dead {
-            if let Some(t) = self.folder_tiles.remove(&id) {
-                let _ = self.folder_tiles_root.Children().and_then(|kids| kids.Remove(&t.outer));
+            if let Some(tv) = self.folder_tiles.remove(&id) {
+                let _ = self
+                    .folder_tiles_root
+                    .Children()
+                    .and_then(|kids| kids.Remove(&tv.outer));
             }
         }
     }
@@ -2019,8 +2979,12 @@ impl Scene {
 
         let k = self.scale;
         let l = self.layout.clone();
+        let dm = l.drawer_metrics();
+        let t = l.typo;
         let pal = self.pal;
         let dr = l.drawer_rect;
+        let dr_w = snap_dip(dr.w, k);
+        let dr_h = snap_dip(dr.h, k);
 
         if !self.drawer_open {
             self.drawer_open = true;
@@ -2032,17 +2996,24 @@ impl Scene {
         }
 
         let dp = px(dr, k);
-        let _ = self.drawer_layer.visual.SetOffset(Vector3 { X: dp.x, Y: dp.y, Z: 0.0 });
+        let _ = self
+            .drawer_layer
+            .visual
+            .SetOffset(Vector3 { X: dp.x, Y: dp.y, Z: 0.0 });
         let startup = crate::win_util::startup_enabled();
         let bg_err = self.bg.last_error.clone();
 
         let mut dh = Hasher64::new();
-        dh.mix_f32(dr.w);
-        dh.mix_f32(dr.h);
+        dh.mix_f32(dr_w);
+        dh.mix_f32(dr_h);
         dh.mix_f32(k);
+        dh.mix_f32(t.text_scale);
+        dh.mix_f32(l.bottom_inset);
+        dh.mix_bool(l.show_dock);
         dh.mix_f32(drawer_scroll);
         dh.mix_bool(pal.dark);
         dh.mix_color(pal.accent);
+        dh.mix_color(pal.text);
         dh.mix_bool(startup);
         if let Some(ref e) = bg_err {
             dh.mix_str(e);
@@ -2080,8 +3051,15 @@ impl Scene {
                 dh.mix_u64(board.settings.motion_speed as u64);
                 dh.mix_u64(board.settings.theme as u64);
                 dh.mix_bool(board.settings.close_on_launch);
+                dh.mix_bool(board.settings.taskbar_enabled);
+                dh.mix_bool(board.settings.taskbar_magnify);
             }
-            DrawerMode::EditItem { name, target_summary, icon_path, .. } => {
+            DrawerMode::EditItem {
+                name,
+                target_summary,
+                icon_path,
+                ..
+            } => {
                 dh.mix_u64(4);
                 dh.mix_str(name);
                 dh.mix_str(target_summary);
@@ -2103,9 +3081,9 @@ impl Scene {
         let mut caret_pos: Option<Rect> = None;
         let mut max_scroll = 0.0f32;
 
-        let _ = self.drawer_layer.paint(dr.w, dr.h, k, |p| {
-            let pad = 18.0;
-            let inner_w = dr.w - pad * 2.0;
+        let _ = self.drawer_layer.paint(dr_w, dr_h, k, |p| {
+            let pad = dm.pad;
+            let inner_w = dr_w - pad * 2.0;
 
             let title = match mode {
                 DrawerMode::BackgroundStudio => "Background Studio",
@@ -2113,19 +3091,29 @@ impl Scene {
                 DrawerMode::Settings => "SmoothDeck Settings",
                 DrawerMode::EditItem { .. } => "Edit Entry",
             };
+            let title_h = (dm.body_top - 20.0).max(28.0);
             p.text(
                 title,
-                rect(pad, 14.0, inner_w - 38.0, 32.0),
-                TextStyle { size: 18.0, weight: 700, align: Align::Left, color: pal.text, wrap: false },
+                rect(pad, 12.0, inner_w - 38.0, title_h),
+                TextStyle {
+                    size: t.drawer_title_size,
+                    weight: 700,
+                    align: Align::Left,
+                    color: pal.text,
+                    wrap: false,
+                },
             );
-            let close_r = rect(dr.w - pad - 28.0, 16.0, 28.0, 28.0);
+            let close_r = rect(dr_w - pad - 28.0, 12.0 + (title_h - 28.0) * 0.5, 28.0, 28.0);
             p.circle(close_r.cx(), close_r.cy(), 13.0, pal.track);
             p.icon('\u{E711}', close_r, 10.5, pal.text);
-            local_hits.push(HitZone { rect: close_r.offset(dr.x, dr.y), action: HitAction::CloseDrawer });
+            local_hits.push(HitZone {
+                rect: close_r.offset(dr.x, dr.y),
+                action: HitAction::CloseDrawer,
+            });
 
-            let body_top = 56.0;
-            let body_h = (dr.h - body_top - 12.0).max(120.0);
-            let body_rect = rect(0.0, body_top, dr.w, body_h);
+            let body_top = dm.body_top;
+            let body_h = (dr_h - body_top - 12.0).max(120.0);
+            let body_rect = rect(0.0, body_top, dr_w, body_h);
             p.clip(body_rect);
             let mut y = body_top - drawer_scroll;
 
@@ -2142,74 +3130,128 @@ impl Scene {
                 }
             };
 
+            let paint_section = |p: &Painter, y: &mut f32, label: &str| {
+                p.text(
+                    label,
+                    rect(pad, *y, inner_w, dm.section_h),
+                    TextStyle {
+                        size: t.drawer_section_size,
+                        weight: 600,
+                        align: Align::Left,
+                        color: pal.dim,
+                        wrap: false,
+                    },
+                );
+                *y += dm.section_h + 4.0;
+            };
+
             match mode {
                 DrawerMode::BackgroundStudio => {
                     if let Some(ref err) = bg_err {
-                        let br = rect(pad, y, inner_w, 44.0);
+                        let eh = (p.height(err, t.drawer_row_sub_size, 500, (inner_w - 20.0).max(80.0))
+                            + 16.0)
+                            .max(44.0);
+                        let br = rect(pad, y, inner_w, eh);
                         p.fill(br, 10.0, pal.bad.alpha(0.20));
                         p.stroke(br, 10.0, 1.0, pal.bad.alpha(0.55));
                         p.text(
                             err,
-                            br.inset(10.0, 4.0),
-                            TextStyle { size: 11.0, weight: 500, align: Align::Left, color: pal.text, wrap: true },
+                            br.inset(10.0, 6.0),
+                            TextStyle {
+                                size: t.drawer_row_sub_size,
+                                weight: 500,
+                                align: Align::Left,
+                                color: pal.text,
+                                wrap: true,
+                            },
                         );
-                        y += 52.0;
+                        y += eh + 8.0;
                     }
 
-                    // 1. Transparent Glass preset (new!)
                     let glass_on = matches!(board.background.active, BackgroundKind::FrostedGlass);
-                    let gr = rect(pad, y, inner_w, 44.0);
-                    paint_option_row(p, gr, "Transparent Glass", "Airy frosted desktop sheen", glass_on, &pal);
-                    push_hit(&mut local_hits, gr, HitAction::SelectBg(BackgroundKind::FrostedGlass));
-                    y += 50.0;
-
-                    // 2. Deep Desktop Blur
-                    let live_on = matches!(board.background.active, BackgroundKind::LiveDesktopBlur);
-                    let lr = rect(pad, y, inner_w, 44.0);
-                    paint_option_row(p, lr, "Deep Desktop Blur", "Richer Windows 11 Acrylic veil", live_on, &pal);
-                    push_hit(&mut local_hits, lr, HitAction::SelectBg(BackgroundKind::LiveDesktopBlur));
-                    y += 54.0;
-
-                    p.text(
-                        "Built-in Shader & 3D Scenes",
-                        rect(pad, y, inner_w, 20.0),
-                        TextStyle { size: 11.5, weight: 600, align: Align::Left, color: pal.dim, wrap: false },
+                    let gr = rect(pad, y, inner_w, dm.option_row_h);
+                    paint_option_row(
+                        p,
+                        gr,
+                        "Transparent Glass",
+                        "Airy frosted desktop sheen",
+                        glass_on,
+                        &pal,
+                        &t,
+                        &dm,
                     );
-                    y += 24.0;
+                    push_hit(&mut local_hits, gr, HitAction::SelectBg(BackgroundKind::FrostedGlass));
+                    y += dm.option_row_h + 6.0;
 
+                    let live_on = matches!(board.background.active, BackgroundKind::LiveDesktopBlur);
+                    let lr = rect(pad, y, inner_w, dm.option_row_h);
+                    paint_option_row(
+                        p,
+                        lr,
+                        "Deep Desktop Blur",
+                        "Richer Windows 11 Acrylic veil",
+                        live_on,
+                        &pal,
+                        &t,
+                        &dm,
+                    );
+                    push_hit(
+                        &mut local_hits,
+                        lr,
+                        HitAction::SelectBg(BackgroundKind::LiveDesktopBlur),
+                    );
+                    y += dm.option_row_h + 10.0;
+
+                    paint_section(p, &mut y, "Built-in Shader & 3D Scenes");
                     for preset in BuiltinPreset::ALL {
-                        let on = matches!(board.background.active, BackgroundKind::BuiltinShader(x) if x == preset);
-                        let pr = rect(pad, y, inner_w, 42.0);
-                        paint_option_row(p, pr, preset.label(), preset.subtitle(), on, &pal);
-                        push_hit(&mut local_hits, pr, HitAction::SelectBg(BackgroundKind::BuiltinShader(preset)));
-                        y += 48.0;
+                        let on = matches!(
+                            board.background.active,
+                            BackgroundKind::BuiltinShader(x) if x == preset
+                        );
+                        let pr = rect(pad, y, inner_w, dm.option_row_h);
+                        paint_option_row(
+                            p,
+                            pr,
+                            preset.label(),
+                            preset.subtitle(),
+                            on,
+                            &pal,
+                            &t,
+                            &dm,
+                        );
+                        push_hit(
+                            &mut local_hits,
+                            pr,
+                            HitAction::SelectBg(BackgroundKind::BuiltinShader(preset)),
+                        );
+                        y += dm.option_row_h + 6.0;
                     }
 
-                    y += 6.0;
-                    p.text(
-                        "Render Quality",
-                        rect(pad, y, inner_w, 20.0),
-                        TextStyle { size: 11.5, weight: 600, align: Align::Left, color: pal.dim, wrap: false },
-                    );
-                    y += 24.0;
+                    y += 4.0;
+                    paint_section(p, &mut y, "Render Quality");
                     let qw = (inner_w - 12.0) / 3.0;
                     for (i, q) in BgQuality::ALL.iter().enumerate() {
                         let on = board.settings.bg_quality == *q;
-                        let qr = rect(pad + i as f32 * (qw + 6.0), y, qw, 28.0);
+                        let qr = rect(pad + i as f32 * (qw + 6.0), y, qw, dm.chip_h);
                         p.fill(qr, 8.0, if on { pal.accent.alpha(0.38) } else { pal.card });
-                        p.text(q.label(), qr, TextStyle { size: 11.5, weight: 600, align: Align::Center, color: pal.text, wrap: false });
+                        p.text(
+                            q.label(),
+                            qr,
+                            TextStyle {
+                                size: t.drawer_btn_size,
+                                weight: 600,
+                                align: Align::Center,
+                                color: pal.text,
+                                wrap: false,
+                            },
+                        );
                         push_hit(&mut local_hits, qr, HitAction::SetBgQuality(*q));
                     }
-                    y += 38.0;
+                    y += dm.chip_h + 10.0;
 
-                    p.text(
-                        "Dim Scrim & Parallax",
-                        rect(pad, y, inner_w, 20.0),
-                        TextStyle { size: 11.5, weight: 600, align: Align::Left, color: pal.dim, wrap: false },
-                    );
-                    y += 24.0;
-
-                    let slider_r = rect(pad, y, inner_w - 86.0, 26.0);
+                    paint_section(p, &mut y, "Dim Scrim & Parallax");
+                    let par_w = (82.0 * t.text_scale.sqrt()).round().clamp(82.0, 128.0);
+                    let slider_r = rect(pad, y, (inner_w - par_w - 10.0).max(80.0), dm.chip_h);
                     let track_r = rect(slider_r.x, slider_r.cy() - 3.0, slider_r.w, 6.0);
                     p.fill(track_r, 3.0, pal.track);
                     let frac = (board.background.dim_opacity / 0.78).clamp(0.0, 1.0);
@@ -2219,23 +3261,31 @@ impl Scene {
                         local_slider = Some(slider_r.offset(dr.x, dr.y));
                     }
 
-                    let par_r = rect(slider_r.right() + 10.0, y, 76.0, 26.0);
-                    p.fill(par_r, 13.0, if board.background.parallax { pal.accent.alpha(0.35) } else { pal.track });
+                    let par_r = rect(slider_r.right() + 10.0, y, par_w, dm.chip_h);
+                    p.fill(
+                        par_r,
+                        dm.chip_h * 0.5,
+                        if board.background.parallax {
+                            pal.accent.alpha(0.35)
+                        } else {
+                            pal.track
+                        },
+                    );
                     p.text(
                         if board.background.parallax { "Parallax" } else { "Static" },
                         par_r,
-                        TextStyle { size: 11.0, weight: 600, align: Align::Center, color: pal.text, wrap: false },
+                        TextStyle {
+                            size: t.drawer_btn_size,
+                            weight: 600,
+                            align: Align::Center,
+                            color: pal.text,
+                            wrap: false,
+                        },
                     );
                     push_hit(&mut local_hits, par_r, HitAction::ToggleParallax);
-                    y += 38.0;
+                    y += dm.chip_h + 12.0;
 
-                    p.text(
-                        "Upload Custom Background",
-                        rect(pad, y, inner_w, 20.0),
-                        TextStyle { size: 11.5, weight: 600, align: Align::Left, color: pal.dim, wrap: false },
-                    );
-                    y += 24.0;
-
+                    paint_section(p, &mut y, "Upload Custom Background");
                     let bw = (inner_w - 8.0) * 0.5;
                     for (idx, (kind, label)) in [
                         (CustomBgType::Image, "+ Image"),
@@ -2247,90 +3297,177 @@ impl Scene {
                     .enumerate()
                     {
                         let bx = pad + (idx % 2) as f32 * (bw + 8.0);
-                        let by = y + (idx / 2) as f32 * 38.0;
-                        let r = rect(bx, by, bw, 32.0);
+                        let by = y + (idx / 2) as f32 * (dm.btn_h + 6.0);
+                        let r = rect(bx, by, bw, dm.btn_h);
                         p.fill(r, 10.0, pal.card);
                         p.stroke(r, 10.0, 1.0, pal.line);
-                        p.text(label, r, TextStyle { size: 12.0, weight: 600, align: Align::Center, color: pal.text, wrap: false });
+                        p.text(
+                            label,
+                            r,
+                            TextStyle {
+                                size: t.drawer_btn_size,
+                                weight: 600,
+                                align: Align::Center,
+                                color: pal.text,
+                                wrap: false,
+                            },
+                        );
                         push_hit(&mut local_hits, r, HitAction::UploadBg(*kind));
                     }
-                    y += 84.0;
+                    y += (dm.btn_h + 6.0) * 2.0 + 8.0;
 
                     if !board.custom_backgrounds.is_empty() {
-                        p.text(
-                            "Your Backgrounds",
-                            rect(pad, y, inner_w, 20.0),
-                            TextStyle { size: 11.5, weight: 600, align: Align::Left, color: pal.dim, wrap: false },
-                        );
-                        y += 24.0;
+                        paint_section(p, &mut y, "Your Backgrounds");
                         for cb in &board.custom_backgrounds {
                             let on = board.background.active.custom_id() == Some(cb.id.as_str());
-                            let row = rect(pad, y, inner_w - 34.0, 38.0);
-                            paint_option_row(p, row, &cb.name, cb.kind.label(), on, &pal);
-                            push_hit(&mut local_hits, row, HitAction::SelectBg(cb.to_background_kind()));
-                            let del_r = rect(row.right() + 6.0, y + 6.0, 26.0, 26.0);
+                            let row = rect(pad, y, inner_w - 34.0, dm.option_row_h);
+                            paint_option_row(
+                                p,
+                                row,
+                                &cb.name,
+                                cb.kind.label(),
+                                on,
+                                &pal,
+                                &t,
+                                &dm,
+                            );
+                            push_hit(
+                                &mut local_hits,
+                                row,
+                                HitAction::SelectBg(cb.to_background_kind()),
+                            );
+                            let del_r = rect(
+                                row.right() + 6.0,
+                                y + (dm.option_row_h - 26.0) * 0.5,
+                                26.0,
+                                26.0,
+                            );
                             p.circle(del_r.cx(), del_r.cy(), 12.0, pal.bad.alpha(0.25));
                             p.icon('\u{E711}', del_r, 9.5, pal.bad);
-                            push_hit(&mut local_hits, del_r, HitAction::DeleteCustomBg(cb.id.clone()));
-                            y += 44.0;
+                            push_hit(
+                                &mut local_hits,
+                                del_r,
+                                HitAction::DeleteCustomBg(cb.id.clone()),
+                            );
+                            y += dm.option_row_h + 6.0;
                         }
                     }
                 }
 
                 DrawerMode::AddApp { scroll, .. } => {
                     let bw = (inner_w - 8.0) * 0.5;
-                    let r1 = rect(pad, y, bw, 32.0);
+                    let r1 = rect(pad, y, bw, dm.btn_h);
                     p.fill(r1, 10.0, pal.accent.alpha(0.32));
-                    p.text("+ New Folder", r1, TextStyle { size: 12.0, weight: 600, align: Align::Center, color: pal.text, wrap: false });
+                    p.text(
+                        "+ New Folder",
+                        r1,
+                        TextStyle {
+                            size: t.drawer_btn_size,
+                            weight: 600,
+                            align: Align::Center,
+                            color: pal.text,
+                            wrap: false,
+                        },
+                    );
                     push_hit(&mut local_hits, r1, HitAction::NewFolderCard);
 
-                    let r2 = rect(r1.right() + 8.0, y, bw, 32.0);
+                    let r2 = rect(r1.right() + 8.0, y, bw, dm.btn_h);
                     p.fill(r2, 10.0, pal.card);
                     p.stroke(r2, 10.0, 1.0, pal.line);
-                    p.text("Smart Group", r2, TextStyle { size: 12.0, weight: 600, align: Align::Center, color: pal.text, wrap: false });
+                    p.text(
+                        "Smart Group",
+                        r2,
+                        TextStyle {
+                            size: t.drawer_btn_size,
+                            weight: 600,
+                            align: Align::Center,
+                            color: pal.text,
+                            wrap: false,
+                        },
+                    );
                     push_hit(&mut local_hits, r2, HitAction::SmartGroupFolders);
-                    y += 38.0;
+                    y += dm.btn_h + 6.0;
 
-                    let r3 = rect(pad, y, bw, 32.0);
+                    let r3 = rect(pad, y, bw, dm.btn_h);
                     p.fill(r3, 10.0, pal.card);
                     p.stroke(r3, 10.0, 1.0, pal.line);
-                    p.text("+ Exe / File", r3, TextStyle { size: 12.0, weight: 600, align: Align::Center, color: pal.text, wrap: false });
+                    p.text(
+                        "+ Exe / File",
+                        r3,
+                        TextStyle {
+                            size: t.drawer_btn_size,
+                            weight: 600,
+                            align: Align::Center,
+                            color: pal.text,
+                            wrap: false,
+                        },
+                    );
                     push_hit(&mut local_hits, r3, HitAction::AddCustomFile);
 
-                    let r4 = rect(r3.right() + 8.0, y, bw, 32.0);
+                    let r4 = rect(r3.right() + 8.0, y, bw, dm.btn_h);
                     p.fill(r4, 10.0, pal.card);
                     p.stroke(r4, 10.0, 1.0, pal.line);
-                    p.text("+ New Page", r4, TextStyle { size: 12.0, weight: 600, align: Align::Center, color: pal.text, wrap: false });
+                    p.text(
+                        "+ New Page",
+                        r4,
+                        TextStyle {
+                            size: t.drawer_btn_size,
+                            weight: 600,
+                            align: Align::Center,
+                            color: pal.text,
+                            wrap: false,
+                        },
+                    );
                     push_hit(&mut local_hits, r4, HitAction::NewEmptyPage);
-                    y += 42.0;
+                    y += dm.btn_h + 10.0;
 
                     p.text(
                         &format!("Installed Windows Apps ({})", catalog.len()),
-                        rect(pad, y, inner_w - 64.0, 20.0),
-                        TextStyle { size: 11.5, weight: 600, align: Align::Left, color: pal.dim, wrap: false },
+                        rect(pad, y, inner_w - 64.0, dm.section_h),
+                        TextStyle {
+                            size: t.drawer_section_size,
+                            weight: 600,
+                            align: Align::Left,
+                            color: pal.dim,
+                            wrap: false,
+                        },
                     );
-                    let up_r = rect(dr.w - pad - 56.0, y - 2.0, 24.0, 22.0);
-                    let dn_r = rect(dr.w - pad - 26.0, y - 2.0, 24.0, 22.0);
+                    let up_r = rect(dr_w - pad - 56.0, y + (dm.section_h - 22.0) * 0.5, 24.0, 22.0);
+                    let dn_r = rect(dr_w - pad - 26.0, y + (dm.section_h - 22.0) * 0.5, 24.0, 22.0);
                     p.fill(up_r, 6.0, pal.track);
                     p.fill(dn_r, 6.0, pal.track);
                     p.icon('\u{E70E}', up_r, 10.0, pal.text);
                     p.icon('\u{E70D}', dn_r, 10.0, pal.text);
                     push_hit(&mut local_hits, up_r, HitAction::ScrollAddList(-6));
                     push_hit(&mut local_hits, dn_r, HitAction::ScrollAddList(6));
-                    y += 26.0;
+                    y += dm.section_h + 6.0;
 
-                    let row_h = 42.0;
+                    let row_h = dm.catalog_row_h;
+                    let icon_sq = (row_h - 12.0).clamp(28.0, 36.0);
                     let max_rows = ((body_rect.bottom() - y) / (row_h + 4.0)).floor().max(1.0) as usize;
                     for (offset, app) in catalog.iter().skip(*scroll).take(max_rows).enumerate() {
                         let cat_idx = *scroll + offset;
                         let row = rect(pad, y, inner_w, row_h);
                         p.fill(row, 10.0, pal.card);
                         let slot = Slot::App(app.clone());
-                        paint_slot_icon_only(p, &slot, rect(row.x + 8.0, row.y + 6.0, 30.0, 30.0), icons, &pal);
+                        paint_slot_icon_only(
+                            p,
+                            &slot,
+                            rect(row.x + 8.0, row.y + (row_h - icon_sq) * 0.5, icon_sq, icon_sq),
+                            icons,
+                            &pal,
+                        );
+                        let text_x = row.x + 16.0 + icon_sq;
                         p.text(
                             &app.name,
-                            rect(row.x + 46.0, row.y, row.w - 82.0, row.h),
-                            TextStyle { size: 12.5, weight: 500, align: Align::Left, color: pal.text, wrap: false },
+                            rect(text_x, row.y, (row.right() - text_x - 34.0).max(40.0), row.h),
+                            TextStyle {
+                                size: t.drawer_row_title_size,
+                                weight: 500,
+                                align: Align::Left,
+                                color: pal.text,
+                                wrap: false,
+                            },
                         );
                         p.icon('\u{E710}', rect(row.right() - 32.0, row.y, 24.0, row.h), 12.0, pal.accent);
                         push_hit(&mut local_hits, row, HitAction::AddCatalogApp(cat_idx));
@@ -2339,124 +3476,370 @@ impl Scene {
                 }
 
                 DrawerMode::Settings => {
-                    p.text("Global Hotkey", rect(pad, y, inner_w, 20.0), TextStyle { size: 11.5, weight: 600, align: Align::Left, color: pal.dim, wrap: false });
-                    y += 24.0;
+                    paint_section(p, &mut y, "Global Hotkey");
                     let bw = (inner_w - 8.0) * 0.5;
-                    for (i, hk) in HotkeySpec::presets().iter().enumerate() {
+                    let presets = HotkeySpec::presets();
+                    for (i, hk) in presets.iter().enumerate() {
                         let on = board.settings.hotkey == *hk;
-                        let r = rect(pad + (i % 2) as f32 * (bw + 8.0), y + (i / 2) as f32 * 34.0, bw, 28.0);
+                        let r = rect(
+                            pad + (i % 2) as f32 * (bw + 8.0),
+                            y + (i / 2) as f32 * (dm.chip_h + 6.0),
+                            bw,
+                            dm.chip_h,
+                        );
                         p.fill(r, 8.0, if on { pal.accent.alpha(0.38) } else { pal.card });
-                        p.text(&format_hotkey(*hk), r, TextStyle { size: 11.5, weight: 600, align: Align::Center, color: pal.text, wrap: false });
+                        p.text(
+                            &format_hotkey(*hk),
+                            r,
+                            TextStyle {
+                                size: t.drawer_btn_size,
+                                weight: 600,
+                                align: Align::Center,
+                                color: pal.text,
+                                wrap: false,
+                            },
+                        );
                         push_hit(&mut local_hits, r, HitAction::SetHotkey(*hk));
                     }
-                    y += 144.0;
+                    let hk_rows = presets.len().div_ceil(2) as f32;
+                    y += hk_rows * (dm.chip_h + 6.0) + 6.0;
 
-                    p.text("Grid Density (Cols × Rows)", rect(pad, y, inner_w, 20.0), TextStyle { size: 11.5, weight: 600, align: Align::Left, color: pal.dim, wrap: false });
-                    y += 24.0;
+                    paint_section(p, &mut y, "Grid Density (Cols × Rows)");
                     let grids = [(6usize, 4usize), (8, 4), (8, 5), (10, 5), (10, 6)];
-                    let gw = (inner_w - 16.0) / 5.0;
-                    for (i, (c, r)) in grids.iter().enumerate() {
-                        let on = board.settings.cols == *c && board.settings.rows == *r;
-                        let br = rect(pad + i as f32 * (gw + 4.0), y, gw, 30.0);
-                        p.fill(br, 8.0, if on { pal.accent.alpha(0.38) } else { pal.card });
-                        p.text(&format!("{c}×{r}"), br, TextStyle { size: 11.5, weight: 600, align: Align::Center, color: pal.text, wrap: false });
-                        push_hit(&mut local_hits, br, HitAction::SetGrid(*c, *r));
+                    if dm.wrap_grid_presets {
+                        // 3 + 2 wrapped layout at >= 160% Windows Text Size so labels never clip.
+                        let gw3 = (inner_w - 12.0) / 3.0;
+                        let gw2 = (inner_w - 6.0) * 0.5;
+                        for (i, (c, r)) in grids.iter().enumerate() {
+                            let on = board.settings.cols == *c && board.settings.rows == *r;
+                            let br = if i < 3 {
+                                rect(pad + i as f32 * (gw3 + 6.0), y, gw3, dm.chip_h)
+                            } else {
+                                rect(
+                                    pad + (i - 3) as f32 * (gw2 + 6.0),
+                                    y + dm.chip_h + 6.0,
+                                    gw2,
+                                    dm.chip_h,
+                                )
+                            };
+                            p.fill(br, 8.0, if on { pal.accent.alpha(0.38) } else { pal.card });
+                            p.text(
+                                &format!("{c}×{r}"),
+                                br,
+                                TextStyle {
+                                    size: t.drawer_btn_size,
+                                    weight: 600,
+                                    align: Align::Center,
+                                    color: pal.text,
+                                    wrap: false,
+                                },
+                            );
+                            push_hit(&mut local_hits, br, HitAction::SetGrid(*c, *r));
+                        }
+                        y += (dm.chip_h + 6.0) * 2.0 + 4.0;
+                    } else {
+                        let gw = (inner_w - 16.0) / 5.0;
+                        for (i, (c, r)) in grids.iter().enumerate() {
+                            let on = board.settings.cols == *c && board.settings.rows == *r;
+                            let br = rect(pad + i as f32 * (gw + 4.0), y, gw, dm.chip_h);
+                            p.fill(br, 8.0, if on { pal.accent.alpha(0.38) } else { pal.card });
+                            p.text(
+                                &format!("{c}×{r}"),
+                                br,
+                                TextStyle {
+                                    size: t.drawer_btn_size,
+                                    weight: 600,
+                                    align: Align::Center,
+                                    color: pal.text,
+                                    wrap: false,
+                                },
+                            );
+                            push_hit(&mut local_hits, br, HitAction::SetGrid(*c, *r));
+                        }
+                        y += dm.chip_h + 10.0;
                     }
-                    y += 40.0;
 
-                    p.text("UI Scale (on top of Windows DPI)", rect(pad, y, inner_w, 20.0), TextStyle { size: 11.5, weight: 600, align: Align::Left, color: pal.dim, wrap: false });
-                    y += 24.0;
+                    let ts_pct = (t.text_scale * 100.0).round() as u32;
+                    paint_section(p, &mut y, &format!("UI Scale  •  Windows Text Size: {ts_pct}%"));
                     let scales = [0.85f32, 1.0, 1.15, 1.25];
                     let uw = (inner_w - 18.0) / 4.0;
                     for (i, sc) in scales.iter().enumerate() {
                         let on = (board.settings.ui_scale - *sc).abs() < 0.03;
-                        let sr = rect(pad + i as f32 * (uw + 6.0), y, uw, 28.0);
+                        let sr = rect(pad + i as f32 * (uw + 6.0), y, uw, dm.chip_h);
                         p.fill(sr, 8.0, if on { pal.accent.alpha(0.38) } else { pal.card });
-                        p.text(&format!("{}%", (sc * 100.0).round() as u32), sr, TextStyle { size: 11.5, weight: 600, align: Align::Center, color: pal.text, wrap: false });
+                        p.text(
+                            &format!("{}%", (sc * 100.0).round() as u32),
+                            sr,
+                            TextStyle {
+                                size: t.drawer_btn_size,
+                                weight: 600,
+                                align: Align::Center,
+                                color: pal.text,
+                                wrap: false,
+                            },
+                        );
                         push_hit(&mut local_hits, sr, HitAction::SetUiScale(*sc));
                     }
-                    y += 38.0;
+                    y += dm.chip_h + 10.0;
 
-                    p.text("Animation Style & Speed", rect(pad, y, inner_w, 20.0), TextStyle { size: 11.5, weight: 600, align: Align::Left, color: pal.dim, wrap: false });
-                    y += 24.0;
+                    paint_section(p, &mut y, "Animation Style & Speed");
                     let sw = (inner_w - 6.0) * 0.5;
-                    for (i, (st, lbl)) in [(MotionStylePref::Springy, "Springy"), (MotionStylePref::Calm, "Calm")].iter().enumerate() {
+                    for (i, (st, lbl)) in [
+                        (MotionStylePref::Springy, "Springy"),
+                        (MotionStylePref::Calm, "Calm"),
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
                         let on = board.settings.motion_style == *st;
-                        let r = rect(pad + i as f32 * (sw + 6.0), y, sw, 28.0);
+                        let r = rect(pad + i as f32 * (sw + 6.0), y, sw, dm.chip_h);
                         p.fill(r, 8.0, if on { pal.accent.alpha(0.38) } else { pal.card });
-                        p.text(lbl, r, TextStyle { size: 12.0, weight: 600, align: Align::Center, color: pal.text, wrap: false });
+                        p.text(
+                            lbl,
+                            r,
+                            TextStyle {
+                                size: t.drawer_btn_size,
+                                weight: 600,
+                                align: Align::Center,
+                                color: pal.text,
+                                wrap: false,
+                            },
+                        );
                         push_hit(&mut local_hits, r, HitAction::SetMotionStyle(*st));
                     }
-                    y += 36.0;
+                    y += dm.chip_h + 6.0;
+
                     let spw = (inner_w - 12.0) / 3.0;
-                    for (i, (sp, lbl)) in [(MotionSpeedPref::Relaxed, "Relaxed"), (MotionSpeedPref::Normal, "Normal"), (MotionSpeedPref::Snappy, "Snappy")].iter().enumerate() {
+                    for (i, (sp, lbl)) in [
+                        (MotionSpeedPref::Relaxed, "Relaxed"),
+                        (MotionSpeedPref::Normal, "Normal"),
+                        (MotionSpeedPref::Snappy, "Snappy"),
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
                         let on = board.settings.motion_speed == *sp;
-                        let r = rect(pad + i as f32 * (spw + 6.0), y, spw, 28.0);
+                        let r = rect(pad + i as f32 * (spw + 6.0), y, spw, dm.chip_h);
                         p.fill(r, 8.0, if on { pal.accent.alpha(0.38) } else { pal.card });
-                        p.text(lbl, r, TextStyle { size: 11.5, weight: 600, align: Align::Center, color: pal.text, wrap: false });
+                        p.text(
+                            lbl,
+                            r,
+                            TextStyle {
+                                size: t.drawer_btn_size,
+                                weight: 600,
+                                align: Align::Center,
+                                color: pal.text,
+                                wrap: false,
+                            },
+                        );
                         push_hit(&mut local_hits, r, HitAction::SetMotionSpeed(*sp));
                     }
-                    y += 38.0;
+                    y += dm.chip_h + 10.0;
 
-                    p.text("Theme", rect(pad, y, inner_w, 20.0), TextStyle { size: 11.5, weight: 600, align: Align::Left, color: pal.dim, wrap: false });
-                    y += 24.0;
-                    for (i, (tm, lbl)) in [(ThemeMode::System, "System"), (ThemeMode::Dark, "Dark"), (ThemeMode::Light, "Light")].iter().enumerate() {
+                    paint_section(p, &mut y, "Theme");
+                    for (i, (tm, lbl)) in [
+                        (ThemeMode::System, "System"),
+                        (ThemeMode::Dark, "Dark"),
+                        (ThemeMode::Light, "Light"),
+                    ]
+                    .iter()
+                    .enumerate()
+                    {
                         let on = board.settings.theme == *tm;
-                        let r = rect(pad + i as f32 * (spw + 6.0), y, spw, 28.0);
+                        let r = rect(pad + i as f32 * (spw + 6.0), y, spw, dm.chip_h);
                         p.fill(r, 8.0, if on { pal.accent.alpha(0.38) } else { pal.card });
-                        p.text(lbl, r, TextStyle { size: 11.5, weight: 600, align: Align::Center, color: pal.text, wrap: false });
+                        p.text(
+                            lbl,
+                            r,
+                            TextStyle {
+                                size: t.drawer_btn_size,
+                                weight: 600,
+                                align: Align::Center,
+                                color: pal.text,
+                                wrap: false,
+                            },
+                        );
                         push_hit(&mut local_hits, r, HitAction::SetTheme(*tm));
                     }
-                    y += 40.0;
+                    y += dm.chip_h + 10.0;
 
-                    let t1 = rect(pad, y, inner_w, 40.0);
-                    paint_option_row(p, t1, "Close on App Launch", "Auto-hide after starting an app", board.settings.close_on_launch, &pal);
+                    paint_section(p, &mut y, "Desktop & Glass Taskbar");
+                    let tb1 = rect(pad, y, inner_w, dm.option_row_h);
+                    paint_option_row(
+                        p,
+                        tb1,
+                        "Glass Taskbar",
+                        "Floating frosted taskbar replacing native bar",
+                        board.settings.taskbar_enabled,
+                        &pal,
+                        &t,
+                        &dm,
+                    );
+                    push_hit(&mut local_hits, tb1, HitAction::ToggleTaskbar);
+                    y += dm.option_row_h + 6.0;
+
+                    let tb2 = rect(pad, y, inner_w, dm.option_row_h);
+                    paint_option_row(
+                        p,
+                        tb2,
+                        "Taskbar Magnification",
+                        "Smooth hover lens zoom on taskbar icons",
+                        board.settings.taskbar_magnify,
+                        &pal,
+                        &t,
+                        &dm,
+                    );
+                    push_hit(&mut local_hits, tb2, HitAction::ToggleTaskbarMagnify);
+                    y += dm.option_row_h + 6.0;
+
+                    let t1 = rect(pad, y, inner_w, dm.option_row_h);
+                    paint_option_row(
+                        p,
+                        t1,
+                        "Close Overlay on Launch",
+                        "Return to Desktop after starting an app",
+                        board.settings.close_on_launch,
+                        &pal,
+                        &t,
+                        &dm,
+                    );
                     push_hit(&mut local_hits, t1, HitAction::ToggleCloseOnLaunch);
-                    y += 46.0;
+                    y += dm.option_row_h + 6.0;
 
-                    let t2 = rect(pad, y, inner_w, 40.0);
-                    paint_option_row(p, t2, "Launch at Windows Startup", "Run silently in system tray", startup, &pal);
+                    let t2 = rect(pad, y, inner_w, dm.option_row_h);
+                    paint_option_row(
+                        p,
+                        t2,
+                        "Launch at Windows Startup",
+                        "Start SmoothDeck automatically at sign-in",
+                        startup,
+                        &pal,
+                        &t,
+                        &dm,
+                    );
                     push_hit(&mut local_hits, t2, HitAction::ToggleStartup);
-                    y += 46.0;
+                    y += dm.option_row_h + 12.0;
+
+                    let restore_r = rect(pad, y, inner_w, dm.btn_h);
+                    p.fill(restore_r, 10.0, pal.warn.alpha(0.20));
+                    p.stroke(restore_r, 10.0, 1.0, pal.warn.alpha(0.50));
+                    p.text(
+                        "Restore Native Desktop & Taskbar",
+                        restore_r,
+                        TextStyle {
+                            size: t.drawer_btn_size,
+                            weight: 600,
+                            align: Align::Center,
+                            color: pal.text,
+                            wrap: false,
+                        },
+                    );
+                    push_hit(&mut local_hits, restore_r, HitAction::RestoreNativeShell);
+                    y += dm.btn_h + 10.0;
                 }
 
-                DrawerMode::EditItem { name, target_summary, .. } => {
-                    p.text("Display Name", rect(pad, y, inner_w, 20.0), TextStyle { size: 11.5, weight: 600, align: Align::Left, color: pal.dim, wrap: false });
-                    y += 24.0;
-                    let field = rect(pad, y, inner_w, 40.0);
+                DrawerMode::EditItem {
+                    name,
+                    target_summary,
+                    ..
+                } => {
+                    paint_section(p, &mut y, "Display Name");
+                    let field = rect(pad, y, inner_w, dm.input_h);
                     p.fill(field, 10.0, pal.well);
                     p.stroke(field, 10.0, 1.2, pal.accent.alpha(0.8));
-                    p.text(name, field.inset(12.0, 0.0), TextStyle { size: 14.0, weight: 500, align: Align::Left, color: pal.text, wrap: false });
+                    p.text(
+                        name,
+                        field.inset(12.0, 0.0),
+                        TextStyle {
+                            size: t.drawer_input_size,
+                            weight: 500,
+                            align: Align::Left,
+                            color: pal.text,
+                            wrap: false,
+                        },
+                    );
                     push_hit(&mut local_hits, field, HitAction::FocusItemName);
-                    let tw = p.measure(name, 14.0, 500);
-                    caret_pos = Some(rect(dr.x + field.x + 12.0 + tw + 1.0, dr.y + field.y + 10.0, 2.0, 20.0));
-                    y += 54.0;
+                    let tw = p.measure(name, t.drawer_input_size, 500);
+                    let ch = (t.drawer_input_size * 1.40).min(dm.input_h - 14.0).max(16.0);
+                    caret_pos = Some(rect(
+                        (dr.x + field.x + 12.0 + tw + 1.0).min(dr.x + field.right() - 10.0),
+                        dr.y + field.cy() - ch * 0.5,
+                        2.0,
+                        ch,
+                    ));
+                    y += dm.input_h + 12.0;
 
-                    p.text("Target", rect(pad, y, inner_w, 20.0), TextStyle { size: 11.5, weight: 600, align: Align::Left, color: pal.dim, wrap: false });
-                    y += 24.0;
-                    let tr = rect(pad, y, inner_w, 54.0);
+                    paint_section(p, &mut y, "Target");
+                    let th = (p.height(
+                        target_summary,
+                        t.drawer_row_sub_size,
+                        400,
+                        (inner_w - 20.0).max(80.0),
+                    ) + 18.0)
+                        .clamp(48.0, 120.0);
+                    let tr = rect(pad, y, inner_w, th);
                     p.fill(tr, 10.0, pal.card);
-                    p.text(target_summary, tr.inset(10.0, 6.0), TextStyle { size: 11.0, weight: 400, align: Align::Left, color: pal.dim, wrap: true });
-                    y += 68.0;
+                    p.text(
+                        target_summary,
+                        tr.inset(10.0, 8.0),
+                        TextStyle {
+                            size: t.drawer_row_sub_size,
+                            weight: 400,
+                            align: Align::Left,
+                            color: pal.dim,
+                            wrap: true,
+                        },
+                    );
+                    y += th + 12.0;
 
-                    let pick_r = rect(pad, y, inner_w, 36.0);
+                    let pick_r = rect(pad, y, inner_w, dm.btn_h);
                     p.fill(pick_r, 10.0, pal.card);
                     p.stroke(pick_r, 10.0, 1.0, pal.line);
-                    p.text("Choose Custom Icon (.png / .ico)", pick_r, TextStyle { size: 12.5, weight: 600, align: Align::Center, color: pal.text, wrap: false });
+                    p.text(
+                        "Choose Custom Icon (.png / .ico)",
+                        pick_r,
+                        TextStyle {
+                            size: t.drawer_btn_size,
+                            weight: 600,
+                            align: Align::Center,
+                            color: pal.text,
+                            wrap: false,
+                        },
+                    );
                     push_hit(&mut local_hits, pick_r, HitAction::PickCustomIcon);
-                    y += 50.0;
+                    y += dm.btn_h + 12.0;
 
                     let bw = (inner_w - 10.0) * 0.5;
-                    let save_r = rect(pad, y, bw, 38.0);
+                    let save_r = rect(pad, y, bw, dm.btn_h);
                     p.fill(save_r, 10.0, pal.accent);
-                    p.text("Save Changes", save_r, TextStyle { size: 13.0, weight: 600, align: Align::Center, color: pal.on_accent, wrap: false });
+                    p.text(
+                        "Save Changes",
+                        save_r,
+                        TextStyle {
+                            size: t.drawer_btn_size,
+                            weight: 600,
+                            align: Align::Center,
+                            color: pal.on_accent,
+                            wrap: false,
+                        },
+                    );
                     push_hit(&mut local_hits, save_r, HitAction::SaveItemEdit);
 
-                    let del_r = rect(save_r.right() + 10.0, y, bw, 38.0);
+                    let del_r = rect(save_r.right() + 10.0, y, bw, dm.btn_h);
                     p.fill(del_r, 10.0, pal.bad.alpha(0.28));
-                    p.text("Remove Entry", del_r, TextStyle { size: 13.0, weight: 600, align: Align::Center, color: pal.bad, wrap: false });
+                    p.text(
+                        "Remove Entry",
+                        del_r,
+                        TextStyle {
+                            size: t.drawer_btn_size,
+                            weight: 600,
+                            align: Align::Center,
+                            color: pal.bad,
+                            wrap: false,
+                        },
+                    );
                     push_hit(&mut local_hits, del_r, HitAction::DeleteEditingItem);
-                    y += 46.0;
+                    y += dm.btn_h + 10.0;
                 }
             }
 
@@ -2469,7 +3852,7 @@ impl Scene {
                 let thumb_h = ((body_h / content_h) * body_h).clamp(28.0, body_h);
                 let frac = (drawer_scroll / max_scroll).clamp(0.0, 1.0);
                 let ty = body_top + frac * (body_h - thumb_h);
-                p.fill(rect(dr.w - 6.0, ty, 3.5, thumb_h), 2.0, pal.faint);
+                p.fill(rect(dr_w - 6.0, ty, 3.5, thumb_h), 2.0, pal.faint);
             }
         });
 
@@ -2493,17 +3876,43 @@ impl Scene {
         };
         let k = self.scale;
         let pal = self.pal;
-        let w = 224.0f32;
-        let row_h = 32.0f32;
-        let h = m.items.len() as f32 * row_h + 12.0;
-        let x = m.origin_dip.0.min(self.layout.screen_w - w - 12.0).max(12.0);
-        let y = m.origin_dip.1.min(self.layout.screen_h - h - 12.0).max(12.0);
+        let dm = self.layout.drawer_metrics();
+        let t = self.layout.typo;
+
+        let mut max_lbl_w = 0.0f32;
+        for (lbl, _, _) in &m.items {
+            let lw = self.gfx.shared.measure(lbl, t.menu_text_size, 500, None).0;
+            if lw > max_lbl_w {
+                max_lbl_w = lw;
+            }
+        }
+        let w = snap_dip(
+            (max_lbl_w + 42.0)
+                .ceil()
+                .clamp(224.0, (self.layout.screen_w - 24.0).min(420.0)),
+            k,
+        );
+        let row_h = dm.menu_row_h;
+        let h = snap_dip(m.items.len() as f32 * row_h + 12.0, k);
+        let max_bottom = (self.layout.screen_h - self.layout.bottom_inset - 12.0).max(h + 12.0);
+        let x = m
+            .origin_dip
+            .0
+            .min(self.layout.screen_w - w - 12.0)
+            .max(12.0);
+        let y = m.origin_dip.1.min(max_bottom - h).max(12.0);
         let mr = rect(x, y, w, h);
 
         let mut mh = Hasher64::new();
         mh.mix_f32(x);
         mh.mix_f32(y);
+        mh.mix_f32(w);
+        mh.mix_f32(h);
         mh.mix_f32(k);
+        mh.mix_f32(t.text_scale);
+        mh.mix_bool(pal.dark);
+        mh.mix_color(pal.text);
+        mh.mix_f32(self.layout.bottom_inset);
         for (lbl, _, d) in &m.items {
             mh.mix_str(lbl);
             mh.mix_bool(*d);
@@ -2516,9 +3925,15 @@ impl Scene {
         self.menu_sig = msig;
 
         self.menu_glass.jump(mr, 14.0, k);
-        let _ = self.menu_glass.glass.pop_in((m.origin_dip.0 * k, m.origin_dip.1 * k), motion.popover());
+        let _ = self
+            .menu_glass
+            .glass
+            .pop_in((m.origin_dip.0 * k, m.origin_dip.1 * k), motion.popover());
         let mp = px(mr, k);
-        let _ = self.menu_layer.visual.SetOffset(Vector3 { X: mp.x, Y: mp.y, Z: 0.0 });
+        let _ = self
+            .menu_layer
+            .visual
+            .SetOffset(Vector3 { X: mp.x, Y: mp.y, Z: 0.0 });
 
         let mut local_hits = Vec::new();
         let _ = self.menu_layer.paint(w, h, k, |p| {
@@ -2528,7 +3943,13 @@ impl Scene {
                 p.text(
                     label,
                     row.inset(12.0, 0.0),
-                    TextStyle { size: 12.5, weight: 500, align: Align::Left, color: col, wrap: false },
+                    TextStyle {
+                        size: t.menu_text_size,
+                        weight: 500,
+                        align: Align::Left,
+                        color: col,
+                        wrap: false,
+                    },
                 );
                 local_hits.push(HitZone {
                     rect: row.offset(x, y),
@@ -2601,7 +4022,13 @@ fn overlay_palette(p: &Palette) -> Palette {
     out
 }
 
-fn paint_slot_icon_only(p: &mut Painter, slot: &Slot, r: Rect, icons: &mut IconStore, pal: &Palette) {
+fn paint_slot_icon_only(
+    p: &mut Painter,
+    slot: &Slot,
+    r: Rect,
+    icons: &mut IconStore,
+    pal: &Palette,
+) {
     let radius = r.w * 0.225;
     match slot {
         Slot::App(app) => {
@@ -2615,12 +4042,26 @@ fn paint_slot_icon_only(p: &mut Painter, slot: &Slot, r: Rect, icons: &mut IconS
                 p.text(
                     &letter,
                     r,
-                    TextStyle { size: r.h * 0.44, weight: 700, align: Align::Center, color: Color::WHITE, wrap: false },
+                    TextStyle {
+                        size: r.h * 0.44,
+                        weight: 700,
+                        align: Align::Center,
+                        color: Color::WHITE,
+                        wrap: false,
+                    },
                 );
             }
         }
         Slot::Folder(folder) => {
-            p.fill(r, radius, if pal.dark { Color::WHITE.alpha(0.18) } else { Color::BLACK.alpha(0.12) });
+            p.fill(
+                r,
+                radius,
+                if pal.dark {
+                    Color::WHITE.alpha(0.18)
+                } else {
+                    Color::BLACK.alpha(0.12)
+                },
+            );
             p.stroke(r, radius, 1.0, Color::WHITE.alpha(0.26));
             let pad = r.w * 0.13;
             let gap = r.w * 0.06;
@@ -2628,7 +4069,12 @@ fn paint_slot_icon_only(p: &mut Painter, slot: &Slot, r: Rect, icons: &mut IconS
             for (i, item) in folder.items.iter().take(9).enumerate() {
                 let col = (i % 3) as f32;
                 let row = (i / 3) as f32;
-                let mr = rect(r.x + pad + col * (mini + gap), r.y + pad + row * (mini + gap), mini, mini);
+                let mr = rect(
+                    r.x + pad + col * (mini + gap),
+                    r.y + pad + row * (mini + gap),
+                    mini,
+                    mini,
+                );
                 if let Some(bmp) = icons.get(item) {
                     p.image_fit(&bmp, mr, 1.0);
                 } else {
@@ -2638,19 +4084,6 @@ fn paint_slot_icon_only(p: &mut Painter, slot: &Slot, r: Rect, icons: &mut IconS
             }
         }
     }
-}
-
-fn paint_label_with_shadow(p: &mut Painter, text: &str, r: Rect, size: f32, color: Color) {
-    p.text(
-        text,
-        r.offset(0.0, 1.0),
-        TextStyle { size, weight: 500, align: Align::Center, color: Color::BLACK.alpha(0.55), wrap: false },
-    );
-    p.text(
-        text,
-        r,
-        TextStyle { size, weight: 500, align: Align::Center, color, wrap: false },
-    );
 }
 
 fn paint_delete_badge(p: &mut Painter, cx: f32, cy: f32, bad: Color) {
@@ -2663,23 +4096,65 @@ fn paint_delete_badge_small(p: &mut Painter, cx: f32, cy: f32, bad: Color) {
     p.fill(rect(cx + 1.5, cy + 4.1, 7.0, 1.8), 0.9, Color::WHITE);
 }
 
-fn paint_option_row(p: &mut Painter, r: Rect, title: &str, subtitle: &str, active: bool, pal: &Palette) {
-    p.fill(r, 11.0, if active { pal.accent.alpha(0.28) } else { pal.card });
-    p.stroke(r, 11.0, 1.0, if active { pal.accent.alpha(0.75) } else { pal.line });
+#[allow(clippy::too_many_arguments)]
+fn paint_option_row(
+    p: &mut Painter,
+    r: Rect,
+    title: &str,
+    subtitle: &str,
+    active: bool,
+    pal: &Palette,
+    typo: &Typography,
+    dm: &DrawerMetrics,
+) {
+    p.fill(
+        r,
+        11.0,
+        if active {
+            pal.accent.alpha(0.28)
+        } else {
+            pal.card
+        },
+    );
+    p.stroke(
+        r,
+        11.0,
+        1.0,
+        if active {
+            pal.accent.alpha(0.75)
+        } else {
+            pal.line
+        },
+    );
+    let top_pad = ((r.h - (dm.option_title_h + dm.option_sub_h + 1.0)) * 0.5).max(4.0);
     p.text(
         title,
-        rect(r.x + 12.0, r.y + 4.0, r.w - 44.0, 18.0),
-        TextStyle { size: 12.5, weight: 600, align: Align::Left, color: pal.text, wrap: false },
+        rect(r.x + 12.0, r.y + top_pad, (r.w - 44.0).max(20.0), dm.option_title_h),
+        TextStyle {
+            size: typo.drawer_row_title_size,
+            weight: 600,
+            align: Align::Left,
+            color: pal.text,
+            wrap: false,
+        },
     );
     p.text(
         subtitle,
-        rect(r.x + 12.0, r.y + 22.0, r.w - 44.0, 15.0),
-        TextStyle { size: 10.5, weight: 400, align: Align::Left, color: pal.dim, wrap: false },
+        rect(
+            r.x + 12.0,
+            r.y + top_pad + dm.option_title_h + 1.0,
+            (r.w - 44.0).max(20.0),
+            dm.option_sub_h,
+        ),
+        TextStyle {
+            size: typo.drawer_row_sub_size,
+            weight: 400,
+            align: Align::Left,
+            color: pal.dim,
+            wrap: false,
+        },
     );
     if active {
-        p.icon('\u{E73E}', rect(r.right() - 30.0, r.y, 24.0, r.h), 12.5, pal.accent);
+        p.icon('\u{E73E}', rect(r.right() - 30.0, r.y, 24.0, r.h), 13.0, pal.accent);
     }
 }
-
-#[allow(dead_code)]
-fn _unused_types(_: &FolderItem) {}

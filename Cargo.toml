@@ -4,7 +4,7 @@ members = ["crates/deck-core", "crates/deck-win"]
 default-members = ["crates/deck-core"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.90"
 license = "MIT OR Apache-2.0"
@@ -50,16 +50,20 @@ features = [
   "Win32_Graphics_Imaging",
   "Win32_Storage_EnhancedStorage",
   "Win32_Storage_FileSystem",
+  "Win32_Storage_Packaging_Appx",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
+  "Win32_System_Console",
   "Win32_System_LibraryLoader",
   "Win32_System_Ole",
   "Win32_System_Registry",
+  "Win32_System_RemoteDesktop",
   "Win32_System_Threading",
   "Win32_System_Variant",
   "Win32_System_WinRT",
   "Win32_System_WinRT_Composition",
   "Win32_System_WinRT_Graphics_Direct2D",
+  "Win32_UI_Accessibility",
   "Win32_UI_Controls_Dialogs",
   "Win32_UI_HiDpi",
   "Win32_UI_Input_KeyboardAndMouse",

@@ -1,6 +1,123 @@
 use crate::model::{Board, FolderSize, ItemLocation, Slot};
 use smooth_shapes::{rect, Rect};
 
+/// Role-based typography scale derived from Windows 11's Accessibility "Text size"
+/// (`TextScaleFactor`, `1.0..=2.25`). All sizes are in DIPs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Typography {
+    pub text_scale: f32,
+    pub tile_label_size: f32,
+    pub tile_label_line_h: f32,
+    pub card_label_size: f32,
+    pub card_label_line_h: f32,
+    pub card_title_size: f32,
+    pub card_strip_title_size: f32,
+    pub card_badge_size: f32,
+    pub bar_text_size: f32,
+    pub bar_btn_text_size: f32,
+    pub sub_label_size: f32,
+    pub modal_title_size: f32,
+    pub drawer_title_size: f32,
+    pub drawer_section_size: f32,
+    pub drawer_row_title_size: f32,
+    pub drawer_row_sub_size: f32,
+    pub drawer_btn_size: f32,
+    pub drawer_input_size: f32,
+    pub menu_text_size: f32,
+    pub taskbar_clock_size: f32,
+    pub taskbar_date_size: f32,
+    pub taskbar_tooltip_size: f32,
+}
+
+fn scale_t(base: f32, ts: f32, slope: f32, max: f32) -> f32 {
+    (base * (1.0 + (ts - 1.0) * slope)).clamp(base, max)
+}
+
+impl Typography {
+    pub fn from_text_scale(text_scale: f32) -> Self {
+        let ts = text_scale.clamp(1.0, 2.25);
+        let tile_label_size = scale_t(12.5, ts, 0.78, 21.0);
+        let card_label_size = scale_t(11.5, ts, 0.68, 17.5);
+        Self {
+            text_scale: ts,
+            tile_label_size,
+            tile_label_line_h: (tile_label_size * 1.24).ceil(),
+            card_label_size,
+            card_label_line_h: (card_label_size * 1.24).ceil(),
+            card_title_size: scale_t(13.0, ts, 0.65, 20.0),
+            card_strip_title_size: scale_t(12.0, ts, 0.65, 18.0),
+            card_badge_size: scale_t(11.0, ts, 0.55, 16.0),
+            bar_text_size: scale_t(13.5, ts, 0.55, 20.0),
+            bar_btn_text_size: scale_t(13.0, ts, 0.55, 19.0),
+            sub_label_size: scale_t(10.5, ts, 0.65, 16.5),
+            modal_title_size: scale_t(20.0, ts, 0.50, 30.0),
+            drawer_title_size: scale_t(18.0, ts, 0.60, 28.0),
+            drawer_section_size: scale_t(12.0, ts, 0.80, 21.0),
+            drawer_row_title_size: scale_t(13.0, ts, 0.85, 23.0),
+            drawer_row_sub_size: scale_t(11.5, ts, 0.80, 20.0),
+            drawer_btn_size: scale_t(12.5, ts, 0.75, 21.0),
+            drawer_input_size: scale_t(14.0, ts, 0.80, 24.0),
+            menu_text_size: scale_t(13.0, ts, 0.80, 22.5),
+            taskbar_clock_size: scale_t(13.0, ts, 0.60, 20.0),
+            taskbar_date_size: scale_t(11.0, ts, 0.60, 17.0),
+            taskbar_tooltip_size: scale_t(12.5, ts, 0.75, 21.0),
+        }
+    }
+}
+
+impl Default for Typography {
+    fn default() -> Self {
+        Self::from_text_scale(1.0)
+    }
+}
+
+/// Dynamic row & spacing metrics for scrollable side drawers and context menus.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct DrawerMetrics {
+    pub pad: f32,
+    pub body_top: f32,
+    pub section_h: f32,
+    pub option_row_h: f32,
+    pub option_title_h: f32,
+    pub option_sub_h: f32,
+    pub btn_h: f32,
+    pub chip_h: f32,
+    pub input_h: f32,
+    pub catalog_row_h: f32,
+    pub wrap_grid_presets: bool,
+    pub menu_row_h: f32,
+}
+
+/// Parameters controlling how the Desktop/Overlay layout adapts to taskbar mode, text scale, and chrome.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScreenLayoutOptions {
+    pub cols: usize,
+    pub rows: usize,
+    pub icon_size: f32,
+    pub dock_len: usize,
+    pub page_count: usize,
+    pub text_scale: f32,
+    pub bottom_inset: f32,
+    pub show_dock: bool,
+    pub show_close_btn: bool,
+}
+
+impl Default for ScreenLayoutOptions {
+    fn default() -> Self {
+        Self {
+            cols: 8,
+            rows: 4,
+            icon_size: 56.0,
+            dock_len: 0,
+            page_count: 1,
+            text_scale: 1.0,
+            bottom_inset: 0.0,
+            show_dock: true,
+            show_close_btn: true,
+        }
+    }
+}
+
 /// Placement of a `Slot` (1×1 app or multi-cell folder card) inside a page's Bento grid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PlacedSlot {
@@ -72,6 +189,14 @@ pub struct ScreenLayout {
     pub page_count: usize,
     pub dock_len: usize,
 
+    pub typo: Typography,
+    pub tile_max_lines: u8,
+    pub tile_label_h: f32,
+    pub card_label_h: f32,
+    pub show_dock: bool,
+    pub bottom_inset: f32,
+    pub show_close_btn: bool,
+
     pub top_bar: Rect,
     pub search_pill: Rect,
     pub edit_btn: Rect,
@@ -104,61 +229,106 @@ impl ScreenLayout {
         dock_len: usize,
         page_count: usize,
     ) -> Self {
-        let cols = cols.clamp(4, 12);
-        let rows = rows.clamp(3, 8);
-        let page_count = page_count.max(1);
+        Self::compute_with_options(
+            screen_w,
+            screen_h,
+            ScreenLayoutOptions {
+                cols,
+                rows,
+                icon_size,
+                dock_len,
+                page_count,
+                text_scale: 1.0,
+                bottom_inset: 0.0,
+                show_dock: true,
+                show_close_btn: true,
+            },
+        )
+    }
+
+    pub fn compute_with_options(screen_w: f32, screen_h: f32, opts: ScreenLayoutOptions) -> Self {
+        let cols = opts.cols.clamp(4, 12);
+        let rows = opts.rows.clamp(3, 8);
+        let page_count = opts.page_count.max(1);
         let screen_w = screen_w.max(640.0);
         let screen_h = screen_h.max(460.0);
+        let typo = Typography::from_text_scale(opts.text_scale);
+        let bottom_inset = opts.bottom_inset.clamp(0.0, (screen_h * 0.25).max(0.0));
 
         let side_pad = (screen_w * 0.036).clamp(16.0, 56.0);
         let top_y = (screen_h * 0.024).clamp(12.0, 26.0);
-        let bar_h = if screen_h < 600.0 { 38.0 } else { 42.0 };
+        let base_bar_h = if screen_h < 600.0 { 38.0 } else { 42.0 };
+        let bar_h = (base_bar_h + (typo.bar_text_size - 13.5).max(0.0) * 1.4)
+            .round()
+            .clamp(38.0, 56.0);
         let top_bar = rect(side_pad, top_y, screen_w - side_pad * 2.0, bar_h);
 
         let btn_gap = 8.0;
         let icon_btn_w = bar_h;
-        let close_w = icon_btn_w;
-        let settings_w = icon_btn_w;
-        let bg_w = icon_btn_w;
-        let add_w = if screen_w < 980.0 { 66.0 } else { 76.0 };
-        let edit_w = if screen_w < 980.0 { 64.0 } else { 74.0 };
+        let btn_scale = (typo.bar_btn_text_size / 13.0).clamp(1.0, 1.55);
+        let add_w = ((if screen_w < 980.0 { 68.0 } else { 78.0 }) * btn_scale)
+            .round()
+            .clamp(68.0, 114.0);
+        let edit_w = ((if screen_w < 980.0 { 66.0 } else { 76.0 }) * btn_scale)
+            .round()
+            .clamp(66.0, 112.0);
 
         let right = screen_w - side_pad;
-        let close_btn = rect(right - close_w, top_y, close_w, bar_h);
-        let settings_btn = rect(close_btn.x - btn_gap - settings_w, top_y, settings_w, bar_h);
-        let bg_btn = rect(settings_btn.x - btn_gap - bg_w, top_y, bg_w, bar_h);
+        let (close_btn, settings_right) = if opts.show_close_btn {
+            let cb = rect(right - icon_btn_w, top_y, icon_btn_w, bar_h);
+            (cb, cb.x - btn_gap)
+        } else {
+            (Rect::default(), right)
+        };
+        let settings_btn = rect(settings_right - icon_btn_w, top_y, icon_btn_w, bar_h);
+        let bg_btn = rect(settings_btn.x - btn_gap - icon_btn_w, top_y, icon_btn_w, bar_h);
         let add_btn = rect(bg_btn.x - btn_gap - add_w, top_y, add_w, bar_h);
         let edit_btn = rect(add_btn.x - btn_gap - edit_w, top_y, edit_w, bar_h);
 
-        let max_search_w = (edit_btn.x - side_pad - 20.0).max(160.0);
-        let search_w = (screen_w * 0.28).clamp(200.0, 400.0).min(max_search_w);
+        let max_search_w = (edit_btn.x - side_pad - 16.0).max(150.0);
+        let search_w = (screen_w * 0.28).clamp(200.0, 420.0).min(max_search_w);
         let search_x = ((screen_w - search_w) * 0.5)
             .min(edit_btn.x - 14.0 - search_w)
             .max(side_pad);
         let search_pill = rect(search_x, top_y, search_w, bar_h);
 
-        // Dock at bottom (scales gracefully for compact DIP heights such as 1080p @ 200%).
-        let compact_h = screen_h < 620.0;
-        let dock_icon_size = (icon_size * if compact_h { 0.80 } else { 0.90 }).clamp(38.0, 62.0);
-        let dock_pad_x = if compact_h { 14.0 } else { 18.0 };
-        let dock_pad_y = if compact_h { 8.0 } else { 11.0 };
-        let dock_gap = if compact_h { 10.0 } else { 14.0 };
-        let dock_step = dock_icon_size + dock_gap;
-        let shown_dock = dock_len.max(1);
-        let dock_w = (shown_dock as f32 * dock_icon_size
-            + (shown_dock.saturating_sub(1)) as f32 * dock_gap
-            + dock_pad_x * 2.0)
-            .min(screen_w - side_pad * 2.0);
-        let dock_h = dock_icon_size + dock_pad_y * 2.0;
-        let dock_bottom_margin = (screen_h * 0.020).clamp(10.0, 24.0);
-        let dock_pill = rect(
-            (screen_w - dock_w) * 0.5,
-            screen_h - dock_bottom_margin - dock_h,
-            dock_w,
-            dock_h,
-        );
+        let bottom_floor = (screen_h - bottom_inset).max(top_bar.bottom() + 200.0);
+        let compact_h = bottom_floor < 620.0;
 
-        // Dots capsule above dock
+        // Dock at bottom (hidden when the floating Glass Taskbar is active).
+        let (dock_pill, dock_icon_size, dock_step) = if opts.show_dock {
+            let dock_icon_size =
+                (opts.icon_size * if compact_h { 0.80 } else { 0.90 }).clamp(38.0, 62.0);
+            let dock_pad_x = if compact_h { 14.0 } else { 18.0 };
+            let dock_pad_y = if compact_h { 8.0 } else { 11.0 };
+            let dock_gap = if compact_h { 10.0 } else { 14.0 };
+            let dock_step = dock_icon_size + dock_gap;
+            let shown_dock = opts.dock_len.max(1);
+            let dock_w = (shown_dock as f32 * dock_icon_size
+                + (shown_dock.saturating_sub(1)) as f32 * dock_gap
+                + dock_pad_x * 2.0)
+                .min(screen_w - side_pad * 2.0);
+            let dock_h = dock_icon_size + dock_pad_y * 2.0;
+            let dock_bottom_margin = if bottom_inset > 0.0 {
+                8.0
+            } else {
+                (screen_h * 0.020).clamp(10.0, 24.0)
+            };
+            let dp = rect(
+                (screen_w - dock_w) * 0.5,
+                bottom_floor - dock_bottom_margin - dock_h,
+                dock_w,
+                dock_h,
+            );
+            (dp, dock_icon_size, dock_step)
+        } else {
+            let dock_icon_size = (opts.icon_size * 0.80).clamp(32.0, 56.0);
+            let dock_step = dock_icon_size + 10.0;
+            let dp = rect(screen_w * 0.5, bottom_floor, 0.0, 0.0);
+            (dp, dock_icon_size, dock_step)
+        };
+
+        // Dots capsule cleanly above dock (or above taskbar horizon when dock is hidden).
         let dot_pitch = 16.0;
         let dots_w = (page_count as f32 * dot_pitch + 24.0).max(52.0);
         let dots_h = if compact_h { 20.0 } else { 24.0 };
@@ -170,11 +340,15 @@ impl ScreenLayout {
             dots_h,
         );
 
-        // Grid bounds strictly bounded between top bar and dots capsule.
-        let grid_top = top_bar.bottom() + (screen_h * 0.022).clamp(10.0, 26.0);
-        let grid_bottom = dots_pill.y - (screen_h * 0.014).clamp(8.0, 18.0);
+        // Grid bounds strictly bounded between top bar and dots capsule (or bottom_floor on single-page taskbar mode).
+        let grid_top = top_bar.bottom() + (screen_h * 0.020).clamp(10.0, 24.0);
+        let grid_bottom = if !opts.show_dock && page_count <= 1 {
+            bottom_floor - (screen_h * 0.014).clamp(8.0, 16.0)
+        } else {
+            dots_pill.y - (screen_h * 0.014).clamp(8.0, 18.0)
+        };
         let avail_w = (screen_w - side_pad * 2.0).max(cols as f32 * 64.0);
-        let avail_h = (grid_bottom - grid_top).max(rows as f32 * 64.0);
+        let avail_h = (grid_bottom - grid_top).max(1.0);
 
         let grid_w = avail_w.min(cols as f32 * 190.0);
         let grid_h = avail_h.min(rows as f32 * 172.0);
@@ -187,25 +361,37 @@ impl ScreenLayout {
         let cell_w = grid_bounds.w / cols as f32;
         let cell_h = grid_bounds.h / rows as f32;
 
-        // Adapt effective icon size down slightly on compact DIP heights so tiles never clip.
-        let eff_icon = icon_size
-            .min((cell_w - 28.0).max(32.0))
-            .min((cell_h - 36.0).max(32.0))
+        // Choose 2-line or 1-line desktop labels so icons and labels never clip at 100%..=225% text scale.
+        let two_line_h = typo.tile_label_line_h * 2.0 + 4.0;
+        let one_line_h = typo.tile_label_line_h + 4.0;
+        let tile_max_lines: u8 = if cell_h >= 40.0 + two_line_h + 16.0 { 2 } else { 1 };
+        let tile_label_h = if tile_max_lines == 2 { two_line_h } else { one_line_h };
+        let card_label_h = typo.card_label_line_h + 4.0;
+
+        let eff_icon = opts
+            .icon_size
+            .min((cell_w - 24.0).max(32.0))
+            .min((cell_h - tile_label_h - 14.0).max(32.0))
             .clamp(32.0, 88.0);
 
         let search_w_grid = (screen_w * 0.72).clamp(480.0, 1020.0).min(screen_w - 40.0);
+        let search_bottom = dock_pill.y - 16.0;
         let search_grid_bounds = rect(
             (screen_w - search_w_grid) * 0.5,
-            top_bar.bottom() + 20.0,
+            top_bar.bottom() + 18.0,
             search_w_grid,
-            (dock_pill.y - top_bar.bottom() - 40.0).max(160.0),
+            (search_bottom - (top_bar.bottom() + 18.0)).max(140.0),
         );
 
-        let drawer_w = 388.0f32.min(screen_w - 28.0);
-        let drawer_h = (screen_h - top_bar.bottom() - 28.0).max(300.0);
+        let drawer_w = (388.0 * (1.0 + (typo.text_scale - 1.0) * 0.45))
+            .round()
+            .clamp(388.0, 560.0)
+            .min(screen_w - 28.0);
+        let drawer_top = top_bar.bottom() + 10.0;
+        let drawer_h = (bottom_floor - drawer_top - 12.0).max(240.0);
         let drawer_rect = rect(
             screen_w - drawer_w - 16.0,
-            top_bar.bottom() + 10.0,
+            drawer_top,
             drawer_w,
             drawer_h,
         );
@@ -217,7 +403,14 @@ impl ScreenLayout {
             rows,
             icon_size: eff_icon,
             page_count,
-            dock_len,
+            dock_len: opts.dock_len,
+            typo,
+            tile_max_lines,
+            tile_label_h,
+            card_label_h,
+            show_dock: opts.show_dock,
+            bottom_inset,
+            show_close_btn: opts.show_close_btn,
             top_bar,
             search_pill,
             edit_btn,
@@ -237,6 +430,27 @@ impl ScreenLayout {
         }
     }
 
+    /// Dynamic row/padding metrics for side drawers and context menus adapted to `text_scale`.
+    pub fn drawer_metrics(&self) -> DrawerMetrics {
+        let t = &self.typo;
+        let option_title_h = (t.drawer_row_title_size * 1.38).ceil();
+        let option_sub_h = (t.drawer_row_sub_size * 1.35).ceil();
+        DrawerMetrics {
+            pad: 18.0,
+            body_top: (t.drawer_title_size * 1.55 + 28.0).ceil().clamp(56.0, 76.0),
+            section_h: (t.drawer_section_size * 1.45 + 4.0).ceil().clamp(22.0, 36.0),
+            option_row_h: (option_title_h + option_sub_h + 12.0).ceil().clamp(44.0, 74.0),
+            option_title_h,
+            option_sub_h,
+            btn_h: (t.drawer_btn_size * 1.65 + 12.0).ceil().clamp(34.0, 50.0),
+            chip_h: (t.drawer_btn_size * 1.55 + 10.0).ceil().clamp(30.0, 46.0),
+            input_h: (t.drawer_input_size * 1.65 + 16.0).ceil().clamp(40.0, 58.0),
+            catalog_row_h: (t.drawer_row_title_size * 1.7 + 20.0).ceil().clamp(42.0, 62.0),
+            wrap_grid_presets: t.text_scale >= 1.6,
+            menu_row_h: (t.menu_text_size * 1.65 + 10.0).ceil().clamp(32.0, 54.0),
+        }
+    }
+
     /// Bounding rectangle covering `p.span_w × p.span_h` cells in page-local DIPs.
     pub fn placed_rect(&self, p: &PlacedSlot) -> Rect {
         rect(
@@ -252,10 +466,22 @@ impl ScreenLayout {
         self.placed_rect(p).inset(7.0, 7.0)
     }
 
+    /// Header bar height adapted to `text_scale` for an expanded folder card.
+    pub fn card_header_height(&self, size: FolderSize) -> f32 {
+        if size == FolderSize::Strip {
+            (self.typo.card_strip_title_size * 1.45 + 6.0)
+                .ceil()
+                .clamp(24.0, 38.0)
+        } else {
+            (self.typo.card_title_size * 1.55 + 10.0)
+                .ceil()
+                .clamp(32.0, 48.0)
+        }
+    }
+
     /// Header bar rectangle (in card-local or page-local coordinates when passed `card`).
     pub fn card_header_rect(&self, card: Rect, size: FolderSize) -> Rect {
-        let h = if size == FolderSize::Strip { 22.0 } else { 30.0 };
-        rect(card.x, card.y, card.w, h)
+        rect(card.x, card.y, card.w, self.card_header_height(size))
     }
 
     /// Direct icon tile rect inside an expanded folder card (coordinates match `card`'s frame).
@@ -263,7 +489,7 @@ impl ScreenLayout {
         let (ic, ir) = size.inner_grid();
         let ic = ic.max(1);
         let ir = ir.max(1);
-        let header_h = if size == FolderSize::Strip { 22.0 } else { 30.0 };
+        let header_h = self.card_header_height(size);
         let pad_x = 10.0;
         let pad_b = 8.0;
         let body = rect(
@@ -284,12 +510,21 @@ impl ScreenLayout {
         )
     }
 
+    /// Whether an inner folder-card tile has enough vertical room to display a crisp 1-line label.
+    pub fn card_inner_show_label(&self, tile: Rect) -> bool {
+        tile.h >= 26.0 + 3.0 + self.typo.card_label_line_h + 7.0
+    }
+
     /// Crisp icon square size inside a folder card's inner tile.
     pub fn card_inner_icon_size(&self, card: Rect, size: FolderSize) -> f32 {
         let tile = self.card_inner_tile_rect(card, size, 0);
-        let label_reserve = if tile.h < 56.0 { 12.0 } else { 18.0 };
+        let label_reserve = if self.card_inner_show_label(tile) {
+            self.typo.card_label_line_h + 7.0
+        } else {
+            4.0
+        };
         tile.w
-            .min(tile.h - label_reserve)
+            .min((tile.h - label_reserve).max(20.0))
             .mul_add(0.86, 0.0)
             .clamp(22.0, 58.0)
     }
@@ -314,8 +549,10 @@ impl ScreenLayout {
 
     /// Visual tile rect (icon + label) centered inside an arbitrary 1×1 cell rect.
     pub fn tile_rect_in(&self, cell: Rect) -> Rect {
-        let w = (self.icon_size + 40.0).min(cell.w - 4.0);
-        let h = (self.icon_size + 32.0).min(cell.h - 2.0);
+        let w = (self.icon_size + 56.0 * self.typo.text_scale.sqrt())
+            .max(118.0)
+            .min((cell.w - 6.0).max(32.0));
+        let h = (self.icon_size + self.tile_label_h + 14.0).min((cell.h - 2.0).max(32.0));
         rect(cell.cx() - w * 0.5, cell.cy() - h * 0.5, w, h)
     }
 
@@ -373,18 +610,28 @@ impl ScreenLayout {
         )
     }
 
-    /// Expanded folder modal rectangle centered on screen.
+    /// Expanded folder modal rectangle centered within the usable area above the taskbar.
     pub fn folder_modal_rect(&self, item_count: usize) -> Rect {
         let fcols = self.folder_cols(item_count);
         let frows = (item_count.max(1).div_ceil(fcols)).clamp(2, 4);
-        let cell_w = self.icon_size + 48.0;
-        let cell_h = self.icon_size + 42.0;
+        let cell_w = (self.icon_size + 52.0 * self.typo.text_scale.sqrt()).max(114.0);
+        let cell_h = (self.icon_size + self.tile_label_h + 20.0).ceil();
         let pad_x = 30.0;
-        let top_header = 74.0;
+        let top_header = (self.typo.modal_title_size * 1.6 + 34.0)
+            .ceil()
+            .clamp(74.0, 96.0);
         let pad_bottom = 24.0;
+        let usable_top = self.top_bar.bottom() + 12.0;
+        let usable_bottom = (self.screen_h - self.bottom_inset - 16.0).max(usable_top + 220.0);
+        let usable_h = usable_bottom - usable_top;
         let w = (fcols as f32 * cell_w + pad_x * 2.0).min(self.screen_w - 48.0);
-        let h = (top_header + frows as f32 * cell_h + pad_bottom).min(self.screen_h - 80.0);
-        rect((self.screen_w - w) * 0.5, (self.screen_h - h) * 0.46, w, h)
+        let h = (top_header + frows as f32 * cell_h + pad_bottom).min(usable_h);
+        rect(
+            (self.screen_w - w) * 0.5,
+            usable_top + (usable_h - h) * 0.48,
+            w,
+            h,
+        )
     }
 
     pub fn folder_cols(&self, item_count: usize) -> usize {
@@ -398,29 +645,53 @@ impl ScreenLayout {
     }
 
     pub fn folder_title_rect(&self, modal: Rect) -> Rect {
-        rect(modal.x + 28.0, modal.y + 18.0, modal.w - 56.0, 42.0)
+        let title_h = (self.typo.modal_title_size * 1.45 + 10.0)
+            .ceil()
+            .clamp(40.0, 56.0);
+        rect(modal.x + 28.0, modal.y + 18.0, modal.w - 56.0, title_h)
     }
 
     pub fn folder_item_rect(&self, modal: Rect, index: usize, item_count: usize) -> Rect {
         let fcols = self.folder_cols(item_count);
         let frows = item_count.max(1).div_ceil(fcols).clamp(2, 4);
-        let area = rect(modal.x + 28.0, modal.y + 74.0, modal.w - 56.0, modal.h - 98.0);
+        let top_header = (self.typo.modal_title_size * 1.6 + 34.0)
+            .ceil()
+            .clamp(74.0, 96.0);
+        let area = rect(
+            modal.x + 28.0,
+            modal.y + top_header,
+            modal.w - 56.0,
+            (modal.h - top_header - 24.0).max(60.0),
+        );
         let cw = area.w / fcols as f32;
         let ch = area.h / frows as f32;
         let col = index % fcols;
         let row = index / fcols;
-        let w = (self.icon_size + 38.0).min(cw - 4.0);
-        let h = (self.icon_size + 32.0).min(ch - 2.0);
+        let w = (self.icon_size + 48.0 * self.typo.text_scale.sqrt())
+            .max(110.0)
+            .min((cw - 4.0).max(32.0));
+        let h = (self.icon_size + self.tile_label_h + 14.0).min((ch - 2.0).max(32.0));
         let cell = rect(area.x + col as f32 * cw, area.y + row as f32 * ch, cw, ch);
         rect(cell.cx() - w * 0.5, cell.cy() - h * 0.5, w, h)
     }
 
-    /// Computes tile rect inside the search results grid.
+    /// Computes tile rect inside the search results grid with full room for icon + app name + folder subtitle.
     pub fn search_tile_rect(&self, index: usize) -> Rect {
-        let cols = (self.search_grid_bounds.w / (self.icon_size + 52.0)).floor() as usize;
-        let cols = cols.clamp(4, 9);
+        let sub_h = (self.typo.sub_label_size * 1.35 + 2.0).ceil();
+        let tile_h = (6.0
+            + self.icon_size
+            + 5.0
+            + self.typo.tile_label_line_h
+            + 3.0
+            + sub_h
+            + 4.0)
+            .ceil();
+        let tile_w = (self.icon_size + 54.0 * self.typo.text_scale.sqrt()).max(114.0);
+        let cols = (self.search_grid_bounds.w / (tile_w + 10.0))
+            .floor()
+            .clamp(3.0, 9.0) as usize;
         let cw = self.search_grid_bounds.w / cols as f32;
-        let ch = self.icon_size + 46.0;
+        let ch = tile_h + 8.0;
         let col = index % cols;
         let row = index / cols;
         let cell = rect(
@@ -429,8 +700,8 @@ impl ScreenLayout {
             cw,
             ch,
         );
-        let w = (self.icon_size + 40.0).min(cw - 4.0);
-        let h = (self.icon_size + 34.0).min(ch - 2.0);
+        let w = tile_w.min((cw - 6.0).max(32.0));
+        let h = tile_h.min(ch - 2.0);
         rect(cell.cx() - w * 0.5, cell.cy() - h * 0.5, w, h)
     }
 
@@ -494,7 +765,7 @@ pub fn resolve_drag_intent(
         };
     }
 
-    // Edge flip check (above dock)
+    // Edge flip check (above dock / taskbar zone)
     if cy < layout.dock_pill.y - 10.0 {
         if let Some(dir) = layout.edge_flip_dir(cx) {
             if dir < 0 && current_page > 0 {
@@ -506,19 +777,27 @@ pub fn resolve_drag_intent(
         }
     }
 
-    // Dock drop (folders cannot enter the dock)
-    let dock_zone = layout.dock_pill.inset(-28.0, -18.0);
-    if !dragging_is_folder && dock_zone.contains(cx, cy) {
-        let n = board.dock.len();
-        let mut insert_at = n;
-        for i in 0..n {
-            let r = layout.dock_slot_rect(i);
-            if cx < r.cx() {
-                insert_at = i;
-                break;
+    // Dock / Taskbar drop (folders cannot enter the dock/taskbar)
+    if !dragging_is_folder {
+        if layout.show_dock {
+            let dock_zone = layout.dock_pill.inset(-28.0, -18.0);
+            if dock_zone.contains(cx, cy) {
+                let n = board.dock.len();
+                let mut insert_at = n;
+                for i in 0..n {
+                    let r = layout.dock_slot_rect(i);
+                    if cx < r.cx() {
+                        insert_at = i;
+                        break;
+                    }
+                }
+                return DragIntent::DropToDock { index: insert_at };
             }
+        } else if layout.bottom_inset > 0.0 && cy >= layout.screen_h - layout.bottom_inset - 14.0 {
+            return DragIntent::DropToDock {
+                index: board.dock.len(),
+            };
         }
-        return DragIntent::DropToDock { index: insert_at };
     }
 
     let source_folder = match dragging_from {

@@ -4,6 +4,7 @@ pub mod model;
 pub mod obj;
 pub mod search;
 pub mod store;
+pub mod taskbar;
 
 pub use model::*;
 pub use smooth_motion as motion;

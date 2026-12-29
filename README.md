@@ -1,63 +1,78 @@
 # SmoothDeck
 
-A **Windows 11** fullscreen app entry manager built in Rust directly on top of the MIT/Apache-2.0 rendering, animation, and color crates from [`fursonek/smooth`](https://github.com/fursonek/smooth) (`smooth-compose`, `smooth-motion`, `smooth-shapes`, pinned to rev `f8599a83c7216d11eca02cb884f4af203839281f`).
+A **Windows 11** native Bento Desktop and floating Glass Taskbar replacement built in Rust directly on top of the MIT/Apache-2.0 rendering, animation, and color crates from [`fursonek/smooth`](https://github.com/fursonek/smooth) (`smooth-compose`, `smooth-motion`, `smooth-shapes`, pinned to rev `f8599a83c7216d11eca02cb884f4af203839281f`).
 
 ## Features
 
+### Native Windows 11 Desktop & Z-Order Layering
+- **Persistent Bento Desktop**: SmoothDeck launches directly as your live Windows 11 Desktop surface, anchored immediately above Explorer's desktop host (`Progman` on default & Windows 11 24H2/26H2, or the owning `WorkerW` on 22H2/23H2 raised desktops) via `WM_WINDOWPOSCHANGING` — so every normal application window floats naturally above it.
+- **`Win + D` (Show Desktop) Safe**: Automatically detects when Explorer raises the desktop host during `Win + D` and keeps SmoothDeck directly above it (and below the Glass Taskbar), never vanishing behind `Progman`.
+- **Keyboard Focus Without Covering Apps**: Clicking Search, inline folder rename, or drag-and-drop activates keyboard input while preserving Desktop Z-order beneath open application windows.
+- **Desktop ↔ Overlay Hotkey Mode**: Press `Alt + Space` (or left-click the tray icon / middle-click or `Ctrl`-click the taskbar Home button) from inside any app to temporarily promote SmoothDeck above open windows as an instant Spotlight/Bento overlay; press `Esc`, hit the hotkey again, or launch an app to drop smoothly back to the Desktop layer without ever hiding your desktop.
+- **Non-Destructive Native Icon Hiding**: Hides Explorer's desktop `SysListView32` (`FolderView`) via `ShowWindowAsync` without mutating Windows registry settings, preserving your native icon positions and wallpaper for live frosted glass.
+
+### Floating Transparent-Glass Taskbar
+- **Two-Window Click-Through Architecture**: Renders frosted glass islands (`Backdrop::Live` via `HostBackdropBrush` + saturation, luminous 1px rim, soft elevation shadow) on a full-monitor click-through DirectComposition window, paired with a tightly bounded, `SetWindowRgn`-shaped non-activating (`MA_NOACTIVATE`) hit window so empty space around the floating pills passes 100% of clicks through and clicking taskbar buttons never steals focus unexpectedly.
+- **Work-Area Reservation**: Registers an RAII Windows AppBar (`SHAppBarMessage`) so maximized windows stop cleanly above the floating taskbar, while SmoothDeck's Desktop Bento grid reserves matching bottom clearance and hides the redundant in-desktop dock automatically.
+- **Main App Island (Center)**:
+  - **SmoothDeck Home Button**: Left-click toggles Show Desktop / returns to Desktop; middle-click or `Ctrl`-click opens Overlay Spotlight Search; right-click opens taskbar menu.
+  - **Unified Pinned + Running Apps**: Merges up to 16 pinned apps with live running Windows applications (`EnumWindows` + `DWMWA_CLOAKED` + UWP `ApplicationFrameWindow` unwrapping + `SetWinEventHook` + `SHELLHOOK`) using 3-tier deduplication (AUMID → normalized path → safe exe stem & shell aliases, isolating `ApplicationFrameHost.exe`).
+  - **Smooth `Lens` Hover Magnification & Tactile Feedback**: Supersampled icons (`1.35×`) magnify upward smoothly on hover with `hop`/`dip`/`bloom` click feedback, running/active/multi-window/flashing indicators, drag-to-reorder pinned apps, hover tooltips (`220ms` dwell, instant slide between items), `+N` overflow popover, and rich right-click item & chrome context menus.
+- **Right System & Control Island**: Quick buttons for **Edit Desktop**, **Background Studio**, **Settings**, tabular-numeral live **Clock & Date** (minute-aligned timer, 12h/24h system format), and far-right **Show Desktop** button with Fitts's Law corner hit area.
+- **Fullscreen Game & Video Auto-Hide**: Detects exclusive Direct3D fullscreen (`SHQueryUserNotificationState`) and borderless fullscreen video/games, smoothly sliding the taskbar off-screen (`Carrier::leave`), clearing input hit regions, and pausing background GPU shaders until fullscreen or session lock ends.
+
+### Crash-Safe Shell Restoration & Watchdog
+- **Atomic Restore Journal**: Before hiding the native Windows taskbar (`Shell_TrayWnd` / `Shell_SecondaryTrayWnd` + `ABS_AUTOHIDE`) or desktop icons (`SysListView32`), SmoothDeck atomically writes the original Explorer state to `%LOCALAPPDATA%\SmoothDeck\native_shell_state.json`. The journal is removed only after restoration succeeds.
+- **Two-Stage Detached Watchdog (`--guard` → `--watch`)**: Launches a detached trampoline that immediately exits after spawning a low-memory (`SetProcessWorkingSetSize`) watcher outside SmoothDeck's process tree — surviving even Task Manager's **"End process tree"** and guaranteeing native taskbar and desktop icon restoration on crash, kill, or Explorer downtime (retrying automatically until Explorer returns).
+- **Multi-Layer Safety**: Also restores cleanly on normal exit, `--quit`, Rust panics (`catch_unwind` + panic hook writing `crash.txt`), Windows logoff/shutdown (`WM_QUERYENDSESSION` / `WM_ENDSESSION`), tray/settings/taskbar **"Restore Native Desktop & Taskbar"**, and handles `TaskbarCreated` Explorer restarts seamlessly (re-hiding native chrome, recreating AppBar reservation, and re-registering the tray icon).
+
+### CLI Flags
+
+| Command | Behavior |
+|---|---|
+| `smoothdeck.exe` | Launch persistent Bento Desktop + Glass Taskbar (or toggle Overlay on existing instance) |
+| `smoothdeck.exe --try` | **Safe Trial Mode**: does **not** hide native taskbar or desktop icons, skips AppBar reservation and watchdog, and floats the Glass Taskbar cleanly above Windows' native taskbar |
+| `smoothdeck.exe --restore` | Immediately restore the native Windows taskbar and desktop icons (works standalone at any time) |
+| `smoothdeck.exe --quit` | Gracefully shut down the running SmoothDeck instance and wait for exit |
+| `smoothdeck.exe --version` | Print version information |
+| `smoothdeck.exe --help` | Show CLI usage |
+
+### Upgraded DirectWrite Text Rendering & Windows 11 Text Size (`100%–225%`)
+- **Dedicated `TextEngine` / `TextSurface` (`crates/deck-win/src/text.rs`)**:
+  - Native DPI rendering (`SetDpi(96.0 * scale)` + integer pixel-snapped DIP coordinates) with `IDWriteFactory3` custom rendering parameters (`grayscaleEnhancedContrast = 1.0`, `DWRITE_RENDERING_MODE1_NATURAL_SYMMETRIC`, `DWRITE_GRID_FIT_MODE_ENABLED`) and `IDWriteTextLayout2` optical alignment.
+  - **3-Tier Windows 11 Optical Font Stack**: Uses `Segoe UI Variable Small` (`<= 13.5` DIP), `Segoe UI Variable Text`, and `Segoe UI Variable Display` with automatic `Segoe UI` fallback on Windows 10.
+  - **Wallpaper-Proof Optical Halo**: GPU `CLSID_D2D1Shadow` dual-pass Gaussian halo (ambient + tight contact shadow) with adaptive `LabelTone` contrast for dark shaders, bright wallpapers, light/dark glass cards, and hover-illuminated tight label pills.
+  - **Hover-Isolated Crisp Labels**: Hover (`1.07×`) and press (`0.91×`) animations scale only the icon container while keeping icon labels at 1:1 native physical pixels (zero bilinear text blur), with true 2-line wrapping and UTF-16 surrogate-safe ellipsis.
+- **Live Windows 11 Text Size + `PerMonitorV2` Scaling**:
+  - Reads `HKCU\Software\Microsoft\Accessibility\TextScaleFactor` (`100%–225%`) and listens to `WM_SETTINGCHANGE` to dynamically scale typography, tile label heights, folder card headers, top bar pills, scrollable drawers, context menus, Glass Taskbar clock/tooltips, and AppBar height in real time without clipping.
+  - Layers cleanly on top of embedded `PerMonitorV2` DPI awareness ([`smoothdeck.manifest`](crates/deck-win/res/smoothdeck.manifest)), `WM_DPICHANGED`, and optional **UI Scale** (`85%`–`125%`) in Settings (with live `Windows Text Size: NNN%` readout).
+
 ### Same-Screen Multi-Folder Bento Grid
-- **Higher Information Density**: Apps are automatically organized into frosted glass **Bento folder cards** directly on Page 1 — launch apps inside folders with a single click without opening a modal first.
-- **5 Resizable Folder Sizes** (cycle via the resize pill in Edit Mode or pick directly from the right-click menu):
-  - `1×1 Compact` — classic icon folder
-  - `2×1 Strip` — horizontal 3-app strip
-  - `2×2 Card` — default 6-app card (3×2)
-  - `3×2 Wide` — 8-app card (4×2)
-  - `4×2 Large` — 12-app card (6×2)
-  - Overflow apps show a compact `+N more` 2×2 cluster tile that opens the morphing full folder modal.
-- **Cross-Folder Drag & Drop**:
-  - Drag apps straight from one folder card into another, onto empty grid space to extract as a loose app (folders auto-dissolve at 1 remaining item), onto another loose app to merge into a new `2×2` card, or into the bottom Dock (up to 8 pinned apps).
-  - Drag near left/right screen edges to flip pages (or append a new page on the right).
-- **One-Click Smart Group & New Folder**: Available in **Add & Organize** drawer and right-click context menu.
-- **Safe Background Clicks**: Clicking empty space never accidentally closes SmoothDeck — it only dismisses open popups/drawers. Close cleanly via the top-right `×` button, `Esc`, global hotkey (`Alt + Space`), or tray icon.
+- **Higher Information Density**: Apps are organized into frosted glass **Bento folder cards** directly on Page 1 — launch apps inside folders with a single click without opening a modal first.
+- **5 Resizable Folder Sizes** (`1×1 Compact`, `2×1 Strip`, `2×2 Card`, `3×2 Wide`, `4×2 Large`) with `+N more` overflow modal.
+- **Cross-Folder Drag & Drop**: Drag apps across folders, extract to loose icons (folders auto-dissolve at 1 item), merge two icons into a `2×2` card, drag to the bottom zone or right-click **"Pin to Taskbar"** to copy-pin without removing from Bento folders, or drag to left/right screen edges to flip pages.
 
-### Windows 11 Screen Scaling (PerMonitorV2)
-- Embedded `PerMonitorV2` DPI-awareness manifest ([`smoothdeck.manifest`](crates/deck-win/res/smoothdeck.manifest)) + `WM_DPICHANGED` handling + `GetDpiForWindow`.
-- Pixel-snapped layout coordinates and responsive spacing for 100% / 125% / 150% / 175% / 200% monitors.
-- Optional **UI Scale** multiplier (`85%`, `100%`, `115%`, `125%`) on top of Windows DPI in Settings.
-- Icons extracted and cached at `160px` for crisp HiDPI rendering.
-
-### Background Studio (Mini Wallpaper Engine)
-- **Transparent Glass** (`FrostedGlass`): Luminous airy frosted glass over the live Windows 11 blurred desktop (`HostBackdropBrush` + saturation + diagonal sheen gradient).
-- **Deep Desktop Blur** (`LiveDesktopBlur`): Richer Windows 11 Acrylic veil.
-- **4 Built-in Animated HLSL / 3D Scenes** (`Aurora Silk`, `Liquid Nebula`, `Cyber Grid 3D`, `Crystal Warp 3D`) — stationary across page flips with subtle mouse parallax and **Render Quality** selector (`Eco` / `Balanced` / `High`).
-- **Custom Uploads** (copied into `%LOCALAPPDATA%\SmoothDeck\backgrounds\`):
-  - Images (`.png`, `.jpg`, `.jpeg`, `.webp`, `.bmp`, `.gif`)
-  - Videos (`.mp4`, `.webm`, `.mov`, `.m4v`, `.wmv`, `.mkv` via looping WinRT `MediaPlayerSurface`, paused when hidden)
-  - 3D Models (`.obj` via pure-Rust parser + three-point Blinn-Phong lighting)
-  - Custom HLSL Pixel Shaders (`.hlsl`, `.ps`)
-
-### Performance Architecture
-- **Off-Thread VSync-Paced D3D11 Renderer**: Shaders/3D scenes render on a dedicated `"smoothdeck-gpu"` thread paced by `DwmFlush()` (sleeping on a `Condvar` at 0% CPU/GPU while hidden), using `DXGI_SWAP_EFFECT_FLIP_DISCARD` and adaptive render resolution scaled by DWM.
-- **Shader Optimizations**: Analytic bounding-sphere early exit in `Crystal Warp 3D` and 4-octave FBM in `Liquid Nebula`.
-- **Single-Pass Translucent Chrome**: Top bar pills, dots, dock, and folder cards use cheap single-pass glass tints (0 redundant `HostBackdropBrush` passes); only hidden-by-default modals (`folder`, `drawer`, `menu`) enable in-window backdrop blur.
-- **Per-Visual Dirty Caching**: `TrackedGlass` + 64-bit `paint_sig` hashing ensures unchanged layers, chrome pills, and tiles are never re-rasterized.
-- **Coalesced Async Icon Store**: Bursts of loaded icons coalesce into a single `WM_ICON_READY` message, with monotonic per-icon versions so only updated tiles repaint.
-- **Lock-Free Mouse Parallax**: Mouse moves update shader parallax atomically without triggering D2D repaints.
-- **Lazy Adjacent Pages**: Only `current_page ± 1` stay materialized in the compositor tree.
+### Background Studio & Performance Architecture
+- **Live Glass & Animated Scenes**: **Transparent Glass** (`FrostedGlass`), **Deep Desktop Blur** (`LiveDesktopBlur`), 4 built-in HLSL/3D scenes (`Aurora Silk`, `Liquid Nebula`, `Cyber Grid 3D`, `Crystal Warp 3D`) with `Eco` / `Balanced` / `High` quality presets, plus custom image, video (`MediaPlayerSurface`), `.obj` 3D model, and `.hlsl` shader uploads copied to `%LOCALAPPDATA%\SmoothDeck\backgrounds\`.
+- **Off-Thread VSync GPU Renderer**: Shaders render on a dedicated `"smoothdeck-gpu"` thread paced by `DwmFlush()`, automatically pausing at 0% GPU when occluded by a fullscreen game/video or when the Windows session is locked.
+- **Shared Compositor & Zero-Thrash Caching**: Desktop `Scene` and `TaskbarUi` share a single `Rc<Gfx>` (`Compositor` + D2D/WARP device), per-visual `Hasher64` dirty caching, coalesced `WM_ICON_READY` / `WM_TRACKER_EVENT` wakes, and lazy `current_page ± 1` materialization.
 
 ## Controls & Shortcuts
 
 | Input | Action |
 |---|---|
-| `Alt + Space` (default) | Toggle SmoothDeck overlay |
-| Left-click Tray Icon | Toggle SmoothDeck overlay |
-| Right-click Tray Icon | Quick menu (backgrounds incl. Transparent Glass, edit, rescan, startup, settings, quit) |
-| Top-right `×` / `Esc` | Close SmoothDeck (after dismissing menu/search/drawer/folder/edit mode) |
-| Type anywhere | Instant Spotlight fuzzy search (`Enter` launches top result) |
-| `Left` / `Right` or Mouse Wheel | Slide between pages (scrolls right drawer when hovering over it) |
+| `Alt + Space` (default) / Tray Left-Click | Toggle SmoothDeck Overlay ↔ persistent Desktop |
+| `Win + D` / Taskbar Home or Show Desktop | Show Desktop (reveals SmoothDeck Bento Desktop above `Progman`) |
+| Middle-Click or `Ctrl` + Click Taskbar Home | Summon Overlay and focus Spotlight Search |
+| Right-Click Taskbar Icon / Bar Chrome | Window actions (Focus, Minimize, New Instance, Pin/Unpin, Close) or SmoothDeck menu |
+| Middle-Click Taskbar App | Launch a new instance |
+| Drag Pinned Taskbar Icon | Reorder pinned apps on the Glass Taskbar |
+| Right-Click Tray Icon | Switch background, edit layout, rescan apps, startup, settings, **Restore Native Desktop & Taskbar**, quit |
+| `Esc` | Dismiss menu / rename / search / drawer / folder / edit mode, or drop Overlay back to Desktop |
+| Type on Desktop / Overlay | Instant Spotlight fuzzy search (`Enter` launches top result) |
+| `Left` / `Right` or Mouse Wheel | Slide between Desktop pages (scrolls drawer when hovering over it) |
 | `F2` / Long-press / **Edit** | Toggle Jiggle Edit Mode |
-| Click app inside folder card | Launch app immediately |
-| Drag App → Folder card / App / Dock | Move across folders, merge into new `2×2` card, or pin to Dock |
-| Right-click Folder Card | Open full view, rename, resize (`1×1`–`4×2`), remove |
+| Drag App → Folder / App / Bottom Taskbar | Move across folders, merge into `2×2` card, or copy-pin to Taskbar |
 
 ## Building & Testing
 
@@ -72,10 +87,11 @@ cargo build --release -p deck-win
 # Output: target\release\smoothdeck.exe
 ```
 
-### Cross-compile from Linux (`mingw-w64`)
+### Cross-compile & clippy from Linux (`mingw-w64`)
 ```bash
 rustup target add x86_64-pc-windows-gnu
 sudo apt-get install -y mingw-w64
+cargo clippy --workspace --target x86_64-pc-windows-gnu -- -D warnings
 cargo build --release --target x86_64-pc-windows-gnu -p deck-win
 # Output: target/x86_64-pc-windows-gnu/release/smoothdeck.exe
 ```
