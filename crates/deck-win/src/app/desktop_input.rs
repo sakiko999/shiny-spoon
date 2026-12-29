@@ -1,7 +1,7 @@
 //! Desktop hit testing, drag-and-drop and pointer gestures.
 
 use super::{App, DragState, PendingPress, PressKind};
-use crate::scene::{ContextCmd, ContextMenuState, DrawerMode, HitAction};
+use crate::scene::{ContextCmd, DrawerMode, HitAction};
 use crate::window::{kill_timer, set_timer, MouseBtn, TIMER_EDGE_FLIP, TIMER_LONG_PRESS};
 use deck_core::edit::{
     drop_into_page, get_app, get_folder, insert_into_folder, merge_into_folder, move_to_dock,
@@ -109,6 +109,10 @@ impl App {
         let my = (dy / dh).clamp(0.0, 1.0);
         // Lock-free atomic parallax update — zero D2D repaint on mouse move!
         self.scene.bg.set_mouse_norm(mx, my);
+        if let Some(menu) = &mut self.context_menu {
+            self.dirty |= menu.hover(&self.scene.layout, (dx, dy));
+            return;
+        }
 
         if self.dim_drag_origin.is_some() {
             if let Some(sr) = self.scene.dim_slider_rect {
@@ -230,24 +234,22 @@ impl App {
         self.last_cursor_dip = (dx, dy);
         let motion = self.motion();
 
-        // Context menu takes priority
-        if self.context_menu.is_some() {
-            if let Some(action) = self.hit_ui_action((dx, dy)) {
-                if matches!(action, HitAction::ContextAction(_)) {
-                    self.execute_action(action);
-                    return;
-                }
+        // Keep non-left presses, padding and disabled controls from
+        // activating a command or falling through to a tile underneath.
+        if let Some(menu) = &mut self.context_menu {
+            if !menu.press(&self.scene.layout, btn, (dx, dy)) {
+                self.dismiss_context();
             }
-            self.context_menu = None;
-            self.context_target = None;
             self.dirty = true;
-            if btn == MouseBtn::Left {
-                return;
-            }
+            return;
         }
 
         if btn == MouseBtn::Right {
-            if !self.search_query.trim().is_empty() {
+            if !self.search_query.trim().is_empty()
+                || self.drawer.is_some()
+                || self.folder_editing_title
+                || self.editing_folder_card.is_some()
+            {
                 return;
             }
             match self.hit_test_board((dx, dy)) {
@@ -257,11 +259,12 @@ impl App {
                 | Some(HitTarget::FolderOverflow { page, slot }) => {
                     self.open_item_context_menu(ItemLocation::PageSlot { page, slot }, (dx, dy));
                 }
+                None if self.open_folder.is_some() => return,
                 None => {
                     self.context_target = None;
-                    self.context_menu = Some(ContextMenuState {
-                        origin_dip: (dx, dy),
-                        items: vec![
+                    self.context_menu = Some(self.scene.context_menu(
+                        (dx, dy),
+                        vec![
                             ("New Folder Card".into(), ContextCmd::NewFolderCard, false),
                             (
                                 "Smart Group into Folders".into(),
@@ -290,7 +293,7 @@ impl App {
                             ),
                             ("Settings...".into(), ContextCmd::OpenSettings, false),
                         ],
-                    });
+                    ));
                     self.dirty = true;
                 }
             }
@@ -414,6 +417,13 @@ impl App {
 
         let (dx, dy) = self.dip(x, y);
         let motion = self.motion();
+        if let Some(menu) = &mut self.context_menu {
+            if let Some(cmd) = menu.release(&self.scene.layout, (dx, dy)) {
+                self.execute_context_cmd(cmd);
+            }
+            self.dirty = true;
+            return;
+        }
 
         if let Some(drag) = self.dragging.take() {
             self.scene.stop_drag_visual(motion);
@@ -592,6 +602,9 @@ impl App {
         kill_timer(self.host, TIMER_LONG_PRESS);
         kill_timer(self.host, TIMER_EDGE_FLIP);
         crate::window::release_desktop_capture();
+        if let Some(menu) = &mut self.context_menu {
+            menu.cancel();
+        }
         self.clear_press();
         if self.dragging.take().is_some() {
             let m = self.motion();
@@ -667,6 +680,16 @@ impl App {
     }
 
     pub(super) fn on_wheel(&mut self, delta: i32, _horizontal: bool) {
+        if let Some(menu) = &mut self.context_menu {
+            if delta != 0 {
+                menu.navigate(
+                    &self.scene.layout,
+                    SearchMove::Page(if delta > 0 { -1 } else { 1 }),
+                );
+                self.dirty = true;
+            }
+            return;
+        }
         self.cancel_search_press();
         if self.dragging.is_some() || self.pending_press.is_some() || self.dim_drag_origin.is_some()
         {

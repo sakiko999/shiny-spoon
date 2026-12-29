@@ -23,7 +23,7 @@ fn first_background(paths: &[PathBuf]) -> Option<(&Path, CustomBgType)> {
     })
 }
 
-fn search_key(vk: u16) -> Option<SearchMove> {
+fn list_key(vk: u16) -> Option<SearchMove> {
     Some(match vk {
         0x21 => SearchMove::Page(-1),
         0x22 => SearchMove::Page(1),
@@ -75,6 +75,7 @@ impl App {
             WinEvent::SessionLocked(locked) => {
                 self.session_locked = locked;
                 if locked {
+                    self.dismiss_context();
                     self.cancel_drag();
                     self.on_taskbar_capture_lost();
                 } else {
@@ -142,6 +143,23 @@ impl App {
         if self.pending_press.is_some() {
             self.cancel_drag();
         }
+        if let Some(menu) = &mut self.context_menu {
+            match vk {
+                0x1B => self.dismiss_context(),
+                0x0D => {
+                    if let Some(cmd) = menu.command() {
+                        self.execute_context_cmd(cmd);
+                    }
+                }
+                _ => {
+                    if let Some(step) = list_key(vk) {
+                        menu.navigate(&self.scene.layout, step);
+                        self.dirty = true;
+                    }
+                }
+            }
+            return;
+        }
         if self.open_folder.is_some() && matches!(vk, 0x21 | 0x22 | 0x25 | 0x27) {
             if self.drawer.is_none() && self.context_menu.is_none() {
                 self.step_folder(if matches!(vk, 0x21 | 0x25) { -1 } else { 1 });
@@ -149,7 +167,7 @@ impl App {
             return;
         }
         if self.search_active() {
-            if let Some(step) = search_key(vk) {
+            if let Some(step) = list_key(vk) {
                 self.move_search(step);
                 return;
             }
@@ -164,8 +182,6 @@ impl App {
                 {
                     self.close_taskbar_popovers();
                     return;
-                } else if self.context_menu.is_some() {
-                    self.context_menu = None;
                 } else if self.folder_editing_title || self.editing_folder_card.is_some() {
                     self.folder_editing_title = false;
                     self.editing_folder_card = None;
@@ -273,6 +289,7 @@ impl App {
     }
 
     fn on_drop_files(&mut self, paths: Vec<PathBuf>) {
+        self.dismiss_context();
         self.cancel_drag();
         if matches!(self.drawer, Some(DrawerMode::BackgroundStudio)) {
             if let Some((path, kind)) = first_background(&paths) {
@@ -422,10 +439,10 @@ mod tests {
             (0x27, Right),
             (0x28, Down),
         ] {
-            assert_eq!(search_key(vk), Some(step));
+            assert_eq!(list_key(vk), Some(step));
         }
         for vk in [0x08, 0x0d, 0x1b, 0x20, 0x41, 0x71] {
-            assert_eq!(search_key(vk), None);
+            assert_eq!(list_key(vk), None);
         }
     }
 }

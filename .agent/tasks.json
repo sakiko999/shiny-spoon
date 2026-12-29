@@ -567,6 +567,27 @@
     "evidence": "先复现九行文件夹菜单高 444 DIP、可用高度仅 350 DIP。新模型在 720 组屏幕、字号、占位、指针和行数组合中覆盖所有可见行、末页位置与键盘越界。3 项专用测试和 Windows GNU Clippy 通过。"
   },
   {
+    "id": "MENU-002",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/scene.rs",
+      "crates/deck-win/src/scene/menu.rs",
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app/desktop_input.rs",
+      "crates/deck-win/src/app/input.rs",
+      "tests/windows/README.md",
+      "README.md"
+    ],
+    "depends": [
+      "MENU-001"
+    ],
+    "accept": "桌面上下文菜单用同一几何绘制和命中，支持高亮、翻页按钮、滚轮和键盘。仅左键同项松手或回车执行，切页、失去捕获、右中键或 Esc 均不能误执行或穿透抽屉。",
+    "evidence": "新菜单支持滚轮、方向键、首尾键、回车和分页按钮，独立处理按下和松手。Wine 下 35 项 Windows 测试和全目标 Clippy 通过，含失去捕获、翻页后松手、右中键和空白区。待 Windows 11 图形验收。"
+  },
+  {
     "id": "LAYOUT-001",
     "milestone": "0.4",
     "priority": 0,

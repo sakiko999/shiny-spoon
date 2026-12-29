@@ -1,5 +1,7 @@
 mod keys;
+mod menu;
 use keys::TileKeys;
+pub(crate) use menu::ContextMenuState;
 mod pager;
 mod pages;
 pub(crate) use pager::Pager;
@@ -100,7 +102,6 @@ pub enum HitAction {
     ScrollAddList(i32),
     FolderTitleEdit,
     StepFolder(isize),
-    ContextAction(ContextCmd),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -125,11 +126,6 @@ pub enum ContextCmd {
 pub struct HitZone {
     pub rect: Rect,
     pub action: HitAction,
-}
-
-pub struct ContextMenuState {
-    pub origin_dip: (f32, f32),
-    pub items: Vec<(String, ContextCmd, bool)>,
 }
 
 /// Pixel-snap a DIP rectangle to exact physical pixels (matches `fursonek/smooth` surface.rs).
@@ -751,7 +747,6 @@ pub struct Scene {
     menu_glass: TrackedGlass,
     menu_layer: Layer,
     menu_sig: u64,
-    menu_hits_cache: Vec<HitZone>,
     drawer_hits_cache: Vec<HitZone>,
     drawer_slider_cache: Option<Rect>,
 
@@ -1084,7 +1079,6 @@ impl Scene {
             menu_glass,
             menu_layer,
             menu_sig: 0,
-            menu_hits_cache: Vec::new(),
             drawer_hits_cache: Vec::new(),
             drawer_slider_cache: None,
             drag_layer,
@@ -3469,101 +3463,6 @@ impl Scene {
             let _ = self.drawer_caret.visual.SetIsVisible(true);
             let _ = self.drawer_caret.place(cr.scale(k));
         }
-    }
-
-    fn sync_menu(&mut self, menu: Option<&ContextMenuState>, motion: Motion) {
-        let Some(m) = menu else {
-            self.menu_glass.pop_out(Duration::from_millis(90));
-            self.menu_hits_cache.clear();
-            self.menu_sig = 0;
-            return;
-        };
-        let k = self.scale;
-        let pal = self.pal;
-        let dm = self.layout.drawer_metrics();
-        let t = self.layout.typo;
-
-        let mut max_lbl_w = 0.0f32;
-        for (lbl, _, _) in &m.items {
-            let lw = self.gfx.shared.measure(lbl, t.menu_text_size, 500, None).0;
-            if lw > max_lbl_w {
-                max_lbl_w = lw;
-            }
-        }
-        let w = snap_dip(
-            (max_lbl_w + 42.0)
-                .ceil()
-                .clamp(224.0, (self.layout.screen_w - 24.0).min(420.0)),
-            k,
-        );
-        let row_h = dm.menu_row_h;
-        let h = snap_dip(m.items.len() as f32 * row_h + 12.0, k);
-        let max_bottom = (self.layout.screen_h - self.layout.bottom_inset - 12.0).max(h + 12.0);
-        let x = m
-            .origin_dip
-            .0
-            .min(self.layout.screen_w - w - 12.0)
-            .max(12.0);
-        let y = m.origin_dip.1.min(max_bottom - h).max(12.0);
-        let mr = rect(x, y, w, h);
-
-        let mut mh = Hasher64::new();
-        mh.mix_f32(x);
-        mh.mix_f32(y);
-        mh.mix_f32(w);
-        mh.mix_f32(h);
-        mh.mix_f32(k);
-        mh.mix_f32(t.text_scale);
-        mh.mix_bool(pal.dark);
-        mh.mix_color(pal.text);
-        mh.mix_f32(self.layout.bottom_inset);
-        for (lbl, _, d) in &m.items {
-            mh.mix_str(lbl);
-            mh.mix_bool(*d);
-        }
-        let msig = mh.finish();
-        if self.menu_sig == msig && !self.menu_layer.stale() {
-            self.hits.extend(self.menu_hits_cache.iter().cloned());
-            return;
-        }
-        self.menu_sig = msig;
-
-        self.menu_glass.jump(mr, 14.0, k);
-        let _ = self
-            .menu_glass
-            .glass
-            .pop_in((m.origin_dip.0 * k, m.origin_dip.1 * k), motion.popover());
-        let mp = px(mr, k);
-        let _ = self.menu_layer.visual.SetOffset(Vector3 {
-            X: mp.x,
-            Y: mp.y,
-            Z: 0.0,
-        });
-
-        let mut local_hits = Vec::new();
-        let _ = self.menu_layer.paint(w, h, k, |p| {
-            for (i, (label, cmd, destructive)) in m.items.iter().enumerate() {
-                let row = rect(6.0, 6.0 + i as f32 * row_h, w - 12.0, row_h);
-                let col = if *destructive { pal.bad } else { pal.text };
-                p.text(
-                    label,
-                    row.inset(12.0, 0.0),
-                    TextStyle {
-                        size: t.menu_text_size,
-                        weight: 500,
-                        align: Align::Left,
-                        color: col,
-                        wrap: false,
-                    },
-                );
-                local_hits.push(HitZone {
-                    rect: row.offset(x, y),
-                    action: HitAction::ContextAction(*cmd),
-                });
-            }
-        });
-        self.menu_hits_cache = local_hits.clone();
-        self.hits.extend(local_hits);
     }
 }
 

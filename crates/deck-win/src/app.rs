@@ -651,6 +651,7 @@ impl App {
     }
 
     fn enter_overlay(&mut self, focus_search: bool) {
+        self.dismiss_context();
         if self.desktop_mode == DesktopMode::Overlay {
             if focus_search && !self.search_focused {
                 self.search_focused = true;
@@ -687,7 +688,7 @@ impl App {
             return;
         }
         self.cancel_drag();
-        self.context_menu = None;
+        self.dismiss_context();
         self.commit_active_title_edit();
         self.desktop_mode = DesktopMode::Desktop;
         self.scene.set_shell_state(
@@ -888,8 +889,7 @@ impl App {
         self.cancel_drag();
         self.on_taskbar_capture_lost();
         self.on_taskbar_leave();
-        self.context_menu = None;
-        self.context_target = None;
+        self.dismiss_context();
         unsafe {
             let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
         }
@@ -962,6 +962,7 @@ impl App {
         }
 
         if ts_changed || theme_changed {
+            self.dismiss_context();
             self.cancel_drag();
             self.close_taskbar_popovers();
         }
@@ -1225,6 +1226,7 @@ impl App {
     }
 
     fn open_drawer(&mut self, mode: DrawerMode) {
+        self.dismiss_context();
         self.drawer = Some(mode);
         self.drawer_scroll = 0.0;
         self.dirty = true;
@@ -1552,7 +1554,13 @@ impl App {
                     }
                 }
             }
-            HitAction::ContextAction(cmd) => self.execute_context_cmd(cmd),
+        }
+    }
+
+    fn dismiss_context(&mut self) {
+        self.context_target = None;
+        if self.context_menu.take().is_some() {
+            self.dirty = true;
         }
     }
 
@@ -1730,10 +1738,7 @@ impl App {
             items.push(("Remove".into(), ContextCmd::RemoveItem, true));
         }
 
-        self.context_menu = Some(ContextMenuState {
-            origin_dip: at_dip,
-            items,
-        });
+        self.context_menu = Some(self.scene.context_menu(at_dip, items));
         self.dirty = true;
     }
 

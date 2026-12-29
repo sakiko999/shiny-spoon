@@ -156,6 +156,7 @@ in saved layouts in mind when moving a profile between computers.
 | Folder arrows, mouse wheel, `Page Up` / `Page Down` or `←` / `→` | Navigate large folders without turning the desktop page |
 | `Win + D` / Taskbar Home or Show Desktop | Show Desktop (reveals SmoothDeck Bento Desktop above `Progman`) |
 | Middle-Click or `Ctrl` + Click Taskbar Home | Summon Overlay and focus Spotlight Search |
+| Right-click a desktop item, folder header or empty area | Open the context menu. Use Up/Down, Home/End or page with PgUp/PgDn, the wheel or footer buttons. Enter selects, Esc dismisses. |
 | Right-Click Taskbar Icon / Bar Chrome | Window actions (Focus, Minimize, New Instance, Pin/Unpin, Close) or SmoothDeck menu |
 | Wheel or page buttons in the taskbar `+N` list and right-click menus | Browse all hidden apps or windows, including large groups |
 | Middle-Click Taskbar App | Launch a new instance |
