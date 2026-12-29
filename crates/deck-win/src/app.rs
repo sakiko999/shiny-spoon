@@ -20,8 +20,8 @@ use crate::tray::{
 };
 use crate::win_tracker::{self, TrackerEvent, WindowTracker};
 use crate::win_util::{
-    board_path, copy_to_backgrounds, monitor_primary, open_file_dialog, reduced_motion,
-    set_startup, startup_enabled, system_accent_color, system_dark_theme, text_scale_factor,
+    backgrounds_dir, board_path, monitor_primary, open_file_dialog, reduced_motion, set_startup,
+    startup_enabled, system_accent_color, system_dark_theme, text_scale_factor,
     transparency_enabled, MonitorInfo,
 };
 use crate::window::{
@@ -31,6 +31,7 @@ use crate::window::{
     TIMER_REHIDE_FOLLOWUP, TIMER_SHELL_CHECK, TIMER_TASKBAR_CLOCK, TIMER_TASKBAR_TOOLTIP,
     TIMER_ZORDER_GUARD, WM_APPBAR,
 };
+use deck_core::assets::{change_background, BackgroundChange};
 use deck_core::edit::{
     add_app, add_empty_page, change_grid, create_empty_folder, get_app, get_folder,
     pin_app_to_dock, populate_initial_board, reflow_pages, regroup_board_into_folders, remove_item,
@@ -38,8 +39,8 @@ use deck_core::edit::{
 };
 use deck_core::layout::SearchMove;
 use deck_core::model::{
-    make_id, AppItem, BackgroundKind, Board, BuiltinPreset, CustomBackground, CustomBgType,
-    FolderSize, ItemLocation, Settings, Slot, ThemeMode,
+    AppItem, BackgroundKind, Board, BuiltinPreset, CustomBgType, FolderSize, ItemLocation,
+    Settings, Slot, ThemeMode,
 };
 use deck_core::search::{search_apps, SearchResult};
 use deck_core::store::{format_hotkey, load_existing_board, save_board_with_backups};
@@ -1212,36 +1213,32 @@ impl App {
         self.taskbar_dirty = true;
     }
 
-    fn set_background(&mut self, kind: BackgroundKind) {
-        self.board.background.active = kind;
-        self.save();
-        self.scene.apply_background(
-            &self.board.background,
-            self.board.settings.bg_quality,
-            self.dark,
+    fn change_background(&mut self, change: BackgroundChange<'_>) {
+        let result = change_background(
+            &mut self.board,
+            &backgrounds_dir(),
+            change,
+            |cfg, quality| {
+                self.scene.apply_background(cfg, quality, self.dark);
+                self.scene.bg.last_error.clone().map_or(Ok(()), Err)
+            },
+            |next| {
+                save_board_with_backups(&board_path(), next)
+                    .map_err(|e| layout_error(e).message().to_string())
+            },
         );
         self.dirty = true;
+        if let Err(reason) = result {
+            crate::report_error(&format!("The background change was not saved.\n\n{reason}"));
+        }
     }
 
-    fn import_custom_bg(&mut self, src: &std::path::Path, kind: CustomBgType) -> bool {
-        let copied = copy_to_backgrounds(src).unwrap_or_else(|_| src.to_path_buf());
-        let path_str = copied.to_string_lossy().to_string();
-        let name = src
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("Custom")
-            .to_string();
-        let id = make_id("bg", &path_str);
-        let entry = CustomBackground {
-            id,
-            name,
-            kind,
-            path: path_str,
-        };
-        let bg_kind = entry.to_background_kind();
-        self.board.custom_backgrounds.push(entry);
-        self.set_background(bg_kind);
-        true
+    fn set_background(&mut self, kind: BackgroundKind) {
+        self.change_background(BackgroundChange::Activate(kind));
+    }
+
+    fn import_custom_bg(&mut self, source: &std::path::Path, kind: CustomBgType) {
+        self.change_background(BackgroundChange::Import { source, kind });
     }
 
     fn execute_action(&mut self, action: HitAction) {
@@ -1306,11 +1303,7 @@ impl App {
             HitAction::SelectBg(kind) => self.set_background(kind),
             HitAction::SetBgQuality(q) => {
                 if self.board.settings.bg_quality != q {
-                    self.board.settings.bg_quality = q;
-                    self.save();
-                    self.scene
-                        .apply_background(&self.board.background, q, self.dark);
-                    self.dirty = true;
+                    self.change_background(BackgroundChange::Quality(q));
                 }
             }
             HitAction::UploadBg(kind) => {
@@ -1325,25 +1318,8 @@ impl App {
                     self.import_custom_bg(&src, kind);
                 }
             }
-            HitAction::DeleteCustomBg(id) => {
-                self.board.custom_backgrounds.retain(|b| b.id != id);
-                if self.board.background.active.custom_id() == Some(id.as_str()) {
-                    self.set_background(BackgroundKind::BuiltinShader(BuiltinPreset::AuroraSilk));
-                } else {
-                    self.save();
-                    self.dirty = true;
-                }
-            }
-            HitAction::ToggleParallax => {
-                self.board.background.parallax = !self.board.background.parallax;
-                self.save();
-                self.scene.apply_background(
-                    &self.board.background,
-                    self.board.settings.bg_quality,
-                    self.dark,
-                );
-                self.dirty = true;
-            }
+            HitAction::DeleteCustomBg(id) => self.change_background(BackgroundChange::Remove(id)),
+            HitAction::ToggleParallax => self.change_background(BackgroundChange::ToggleParallax),
             HitAction::AddCatalogApp(idx) => {
                 if let Some(app) = self.catalog.get(idx).cloned() {
                     add_app(&mut self.board, self.current_page, app);

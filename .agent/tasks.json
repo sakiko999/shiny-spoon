@@ -929,6 +929,26 @@
     "evidence": "新增 7 项背景变更测试和 1 项复制中断单元测试。模拟同名文件、无效类型、预览失败、磁盘写入失败、旧背景无法重载、备份恢复引用。Linux 核心 99 项与 Windows GNU 全目标 Clippy 通过，待 Windows 文件锁验证。"
   },
   {
+    "id": "ASSET-003",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app/input.rs",
+      "crates/deck-win/src/win_util.rs",
+      "README.md",
+      "tests/windows/README.md"
+    ],
+    "depends": [
+      "ASSET-001",
+      "ASSET-002"
+    ],
+    "accept": "文件选择器、拖入、删除、画质和视差设置接入背景变更事务；失败显示原因，背景面板不把无效素材插入桌面。记录同步错误与异步解码边界。",
+    "evidence": "文件选择、拖入、画质、视差和移除均接入变更流程，复制或应用失败会提示，背景面板只处理首个支持的素材。Windows GNU 全目标 Clippy 和 Wine 下 29 项 deck-win 测试通过。待 Windows 图形、文件锁及异步视频验收。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

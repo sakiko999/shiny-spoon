@@ -13,8 +13,15 @@ use crate::window::{
 use deck_core::edit::{add_app, rename_folder};
 use deck_core::layout::SearchMove;
 use deck_core::model::CustomBgType;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::Instant;
+
+fn first_background(paths: &[PathBuf]) -> Option<(&Path, CustomBgType)> {
+    paths.iter().find_map(|path| {
+        let kind = CustomBgType::from_extension(path.extension()?.to_str()?)?;
+        Some((path.as_path(), kind))
+    })
+}
 
 fn search_key(vk: u16) -> Option<SearchMove> {
     Some(match vk {
@@ -268,14 +275,12 @@ impl App {
     fn on_drop_files(&mut self, paths: Vec<PathBuf>) {
         self.cancel_drag();
         if matches!(self.drawer, Some(DrawerMode::BackgroundStudio)) {
-            for p in &paths {
-                let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
-                if let Some(kind) = CustomBgType::from_extension(ext) {
-                    if self.import_custom_bg(p, kind) {
-                        return;
-                    }
-                }
+            if let Some((path, kind)) = first_background(&paths) {
+                self.import_custom_bg(path, kind);
+            } else {
+                crate::report_error("Choose a supported image, video, OBJ model or HLSL shader for Background Studio.");
             }
+            return;
         }
         let mut added = false;
         for p in paths {
@@ -389,6 +394,20 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn studio_drop_picks_one_supported_source_and_never_falls_back_to_app_import() {
+        let paths: Vec<_> = ["notes.txt", "tool.exe", "海面.OBJ", "other.png"]
+            .into_iter()
+            .map(PathBuf::from)
+            .collect();
+        assert_eq!(
+            first_background(&paths),
+            Some((paths[2].as_path(), CustomBgType::Model3D))
+        );
+        assert_eq!(first_background(&paths[..2]), None);
+        assert_eq!(first_background(&[]), None);
+    }
 
     #[test]
     fn virtual_keys_map_to_search_movement_only() {

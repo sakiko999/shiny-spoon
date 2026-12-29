@@ -97,6 +97,19 @@ visibility and taskbar recovery.
 - **Off-Thread VSync GPU Renderer**: Shaders render on a dedicated `"smoothdeck-gpu"` thread paced by `DwmFlush()`. Animated backgrounds and video pause on battery power, in remote or disconnected sessions, while locked, and when covered by a fullscreen application. Playback resumes only when every pause condition clears.
 - **Shared Compositor & Zero-Thrash Caching**: Desktop `Scene` and `TaskbarUi` share a single `Rc<Gfx>` (`Compositor` + D2D/WARP device), per-visual `Hasher64` dirty caching, coalesced `WM_ICON_READY` / `WM_TRACKER_EVENT` wakes, and lazy `current_page ± 1` materialization.
 
+### Background files and recovery
+
+Background Studio imports the first supported file in a drop. It creates a private
+copy under the profile's `backgrounds` directory, tries to initialize the scene,
+then saves the selection. A copy, initialization or save error leaves the previous
+selection in the layout and prompts SmoothDeck to reload it. A missing original
+can still require a fallback. Some video codecs report errors only after playback
+starts, outside this initial check.
+
+Removing a library entry keeps its file so earlier layout backups can still use
+it. Include the `backgrounds` directory when backing up a profile. Keep the paths
+in saved layouts in mind when moving a profile between computers.
+
 ## Controls & Shortcuts
 
 | Input | Action |

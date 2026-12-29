@@ -1,7 +1,6 @@
 use smooth_shapes::color::{rgb, Color};
 use std::fs;
-use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::path::PathBuf;
 use windows::core::{w, HSTRING, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
@@ -154,22 +153,6 @@ pub fn icons_dir() -> PathBuf {
 
 pub fn backgrounds_dir() -> PathBuf {
     data_dir().join("backgrounds")
-}
-
-pub fn copy_to_backgrounds(src: &Path) -> std::io::Result<PathBuf> {
-    let dir = backgrounds_dir();
-    fs::create_dir_all(&dir)?;
-    let ts = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis();
-    let name = src
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or("background");
-    let dst = dir.join(format!("{ts}-{name}"));
-    fs::copy(src, &dst)?;
-    Ok(dst)
 }
 
 fn reg_read_u32(root: HKEY, subkey: &str, value: &str) -> Option<u32> {
