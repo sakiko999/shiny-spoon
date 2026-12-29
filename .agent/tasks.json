@@ -233,13 +233,14 @@
     "id": "QA-001",
     "milestone": "0.4",
     "priority": 1,
-    "status": "ready",
+    "status": "done",
     "risk": "L1",
     "scope": [
       "crates/deck-core/tests/layout_sequences.rs"
     ],
     "depends": [],
-    "accept": "新增确定性生成的编辑序列测试，覆盖跨文件夹移动与保存重读，断言应用守恒并输出失败种子"
+    "accept": "新增确定性生成的编辑序列测试，覆盖跨文件夹移动与保存重读，断言应用守恒并输出失败种子",
+    "evidence": "crates/deck-core/tests/layout_sequences.rs"
   },
   {
     "id": "QA-003",
