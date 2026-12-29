@@ -175,6 +175,59 @@ fn take_app_item(board: &mut Board, loc: ItemLocation) -> Option<AppItem> {
     }
 }
 
+/// Drop into a gap measured on the pre-drag board. The one-past-last page
+/// is a preview until we have a valid source. Return the final coordinates
+/// after any cascading overflow and elimination of empty pages.
+pub fn drop_into_page(
+    board: &mut Board,
+    from: ItemLocation,
+    page: usize,
+    gap: usize,
+) -> Option<(usize, usize)> {
+    if page > board.pages.len() {
+        return None;
+    }
+    let len = board.pages.get(page).map_or(0, |p| p.slots.len());
+    let mut index = gap.min(len);
+    let moving = match from {
+        ItemLocation::PageSlot { page: source, slot } => {
+            let p = board.pages.get_mut(source)?;
+            if slot >= p.slots.len() {
+                return None;
+            }
+            if source == page {
+                index -= usize::from(slot < index);
+                if index == slot {
+                    return None;
+                }
+            }
+            p.slots.remove(slot)
+        }
+        ItemLocation::FolderItem {
+            page: source,
+            folder,
+            ..
+        } => {
+            let child = take_app_item(board, from)?;
+            // Extracting the last item deletes its card. A two-item card
+            // instead turns into a loose slot and keeps its place.
+            if source == page && folder < index && board.pages[page].slots.len() < len {
+                index -= 1;
+            }
+            Slot::App(child)
+        }
+        ItemLocation::Dock { .. } => Slot::App(take_app_item(board, from)?),
+    };
+    let rank = board.pages[..page]
+        .iter()
+        .map(|p| p.slots.len())
+        .sum::<usize>()
+        + index;
+    push_slot_with_overflow(board, page, index, moving);
+    prune_empty_pages(board);
+    position(board, rank)
+}
+
 pub fn move_slot(
     board: &mut Board,
     from_page: usize,
@@ -182,28 +235,16 @@ pub fn move_slot(
     to_page: usize,
     to_idx: usize,
 ) -> bool {
-    let Some(p) = board.pages.get_mut(from_page) else {
-        return false;
-    };
-    if from_idx >= p.slots.len() {
-        return false;
-    }
-    // Positions denote gaps before removal. Both gaps alongside the
-    // source, including append on the final slot, are a no-op.
-    let adjusted = if from_page == to_page {
-        let gap = to_idx.min(p.slots.len());
-        let dest = gap - usize::from(from_idx < gap);
-        if dest == from_idx {
-            return false;
-        }
-        dest
-    } else {
-        to_idx
-    };
-    let slot = p.slots.remove(from_idx);
-    push_slot_with_overflow(board, to_page, adjusted, slot);
-    prune_empty_pages(board);
-    true
+    drop_into_page(
+        board,
+        ItemLocation::PageSlot {
+            page: from_page,
+            slot: from_idx,
+        },
+        to_page,
+        to_idx,
+    )
+    .is_some()
 }
 
 /// Both drop operations validate the target kind first. Removing a source
@@ -310,13 +351,13 @@ pub fn extract_from_folder(
     dest_page: usize,
     dest_slot: usize,
 ) -> bool {
-    let taken = take_app_item(board, ItemLocation::FolderItem { page, folder, item });
-    let Some(app) = taken else {
-        return false;
-    };
-    push_slot_with_overflow(board, dest_page, dest_slot, Slot::App(app));
-    prune_empty_pages(board);
-    true
+    drop_into_page(
+        board,
+        ItemLocation::FolderItem { page, folder, item },
+        dest_page,
+        dest_slot,
+    )
+    .is_some()
 }
 
 pub fn set_folder_size(board: &mut Board, page: usize, slot: usize, size: FolderSize) -> bool {
@@ -419,13 +460,13 @@ pub fn move_from_dock(
     dest_page: usize,
     dest_slot: usize,
 ) -> bool {
-    if dock_index >= board.dock.len() {
-        return false;
-    }
-    let app = board.dock.remove(dock_index);
-    push_slot_with_overflow(board, dest_page, dest_slot, Slot::App(app));
-    prune_empty_pages(board);
-    true
+    drop_into_page(
+        board,
+        ItemLocation::Dock { index: dock_index },
+        dest_page,
+        dest_slot,
+    )
+    .is_some()
 }
 
 /// Pin an app to the Taskbar/Dock without removing it from its Desktop page or Bento folder.

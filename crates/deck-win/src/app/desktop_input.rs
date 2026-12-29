@@ -4,8 +4,8 @@ use super::{App, DragState, PendingPress, PressKind};
 use crate::scene::{ContextCmd, ContextMenuState, DrawerMode, HitAction};
 use crate::window::{kill_timer, set_timer, MouseBtn, TIMER_EDGE_FLIP, TIMER_LONG_PRESS};
 use deck_core::edit::{
-    extract_from_folder, get_app, get_folder, insert_into_folder, merge_into_folder,
-    move_from_dock, move_slot, move_to_dock, pin_app_to_dock, remove_item, reorder_in_folder,
+    drop_into_page, get_app, get_folder, insert_into_folder, merge_into_folder, move_to_dock,
+    pin_app_to_dock, remove_item, reorder_in_folder,
 };
 use deck_core::layout::{pack_page_slots, resolve_drag_intent, DragIntent, SearchMove};
 use deck_core::model::{ItemLocation, Slot};
@@ -607,51 +607,24 @@ impl App {
                     dock_changed = changed;
                 }
             }
-            DragIntent::ReorderInPage { page, index } => match drag.from {
-                ItemLocation::PageSlot { page: fp, slot: fs } => {
-                    changed = move_slot(&mut self.board, fp, fs, page, index);
-                }
-                ItemLocation::Dock { index: di } => {
-                    changed = move_from_dock(&mut self.board, di, page, index);
-                    dock_changed = changed;
-                }
-                ItemLocation::FolderItem {
-                    page: fp,
-                    folder,
-                    item,
-                } => {
-                    changed = extract_from_folder(&mut self.board, fp, folder, item, page, index);
+            DragIntent::ReorderInPage { page, index }
+            | DragIntent::ExtractFromFolder { page, index } => {
+                if let Some((dest, _)) = drop_into_page(&mut self.board, drag.from, page, index) {
+                    self.current_page = dest;
                     self.open_folder = None;
+                    dock_changed = matches!(drag.from, ItemLocation::Dock { .. });
+                    changed = true;
                 }
-            },
+            }
             DragIntent::ReorderInFolder { index } => {
                 if let ItemLocation::FolderItem { page, folder, item } = drag.from {
                     changed = reorder_in_folder(&mut self.board, page, folder, item, index);
-                }
-            }
-            DragIntent::ExtractFromFolder { page, index } => {
-                if let ItemLocation::FolderItem {
-                    page: fp,
-                    folder,
-                    item,
-                } = drag.from
-                {
-                    changed = extract_from_folder(&mut self.board, fp, folder, item, page, index);
-                    self.open_folder = None;
                 }
             }
             DragIntent::EdgePageFlip { .. } => {}
         }
 
         if changed {
-            if matches!(
-                intent,
-                DragIntent::ReorderInPage { .. } | DragIntent::ExtractFromFolder { .. }
-            ) {
-                self.current_page = drag
-                    .preview_page
-                    .min(self.board.pages.len().saturating_sub(1));
-            }
             self.save();
             self.scene.trigger_bounce(&drag.item_id, motion);
             if dock_changed {

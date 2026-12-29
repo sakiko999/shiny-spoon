@@ -1,4 +1,4 @@
-use deck_core::edit::{add_empty_page, move_slot, move_to_dock};
+use deck_core::edit::{add_empty_page, drop_into_page, move_slot, move_to_dock};
 use deck_core::{
     AppItem, AppTarget, Board, FolderItem, FolderSize, ItemLocation, Slot, MAX_DOCK_ITEMS,
 };
@@ -82,4 +82,80 @@ fn dropping_in_the_existing_gap_never_prunes_a_user_page() {
     }
     assert!(move_slot(&mut b, 0, 0, 0, 2));
     assert_eq!(b.pages[0].slots[0].id(), "C");
+}
+
+#[test]
+fn stale_destinations_cannot_create_intervening_blank_pages() {
+    let mut b = folder_board();
+    let before = b.clone();
+    assert!(!move_slot(&mut b, 0, 0, 3, 0));
+    assert_eq!(b, before);
+}
+
+#[test]
+fn moved_slot_follows_pruning_even_if_a_later_page_survives() {
+    let mut b = Board::default();
+    b.pages[0].slots.push(Slot::App(app("moving")));
+    for id in ["same", "trailing"] {
+        let page = add_empty_page(&mut b);
+        b.pages[page].slots.push(Slot::App(app(id)));
+    }
+    let source = ItemLocation::PageSlot { page: 0, slot: 0 };
+    assert_eq!(drop_into_page(&mut b, source, 1, 1), Some((0, 1)));
+    assert_eq!(b.pages[0].slots[1].id(), "moving");
+    assert_eq!(b.pages[1].slots[0].id(), "trailing");
+}
+
+#[test]
+fn duplicate_id_from_dock_follows_overflow_instead_of_the_first_alias() {
+    let mut b = Board::default();
+    b.settings.cols = 4;
+    b.settings.rows = 3;
+    b.pages[0].slots = (0..12).map(|i| Slot::App(app(&i.to_string()))).collect();
+    let mut moved = app("0");
+    moved.name = "different copy".into();
+    b.dock.push(moved.clone());
+    let source = ItemLocation::Dock { index: 0 };
+    assert_eq!(drop_into_page(&mut b, source, 0, 12), Some((1, 0)));
+    assert_eq!(b.pages[1].slots[0], Slot::App(moved));
+    assert!(b.dock.is_empty());
+}
+
+#[test]
+fn extracting_a_single_child_keeps_the_original_gap() {
+    let mut b = folder_board();
+    let Slot::Folder(f) = &mut b.pages[0].slots[0] else {
+        panic!()
+    };
+    f.items.truncate(1);
+    b.pages[0]
+        .slots
+        .extend([Slot::App(app("C")), Slot::App(app("D"))]);
+    assert_eq!(drop_into_page(&mut b, CHILD, 0, 2), Some((0, 1)));
+    assert_eq!(
+        b.pages[0].slots.iter().map(Slot::id).collect::<Vec<_>>(),
+        ["C", "A", "D"]
+    );
+}
+
+#[test]
+fn virtual_page_only_materializes_for_an_existing_source() {
+    let mut b = folder_board();
+    b.pages.truncate(1);
+    let before = b.clone();
+    for from in [
+        ItemLocation::Dock { index: 0 },
+        ItemLocation::PageSlot { page: 1, slot: 0 },
+        ItemLocation::FolderItem {
+            page: 0,
+            folder: 0,
+            item: 99,
+        },
+    ] {
+        assert_eq!(drop_into_page(&mut b, from, 1, 0), None);
+        assert_eq!(b, before);
+    }
+    assert_eq!(drop_into_page(&mut b, CHILD, 1, 0), Some((1, 0)));
+    assert_eq!(b.pages[1].slots[0].id(), "A");
+    assert_eq!(b.pages[0].slots[0].id(), "B");
 }

@@ -555,6 +555,24 @@
     "evidence": "边缘预览仅修改 DragState，保留原页。测试覆盖 50 次重复悬停、过期计时器、区分正常释放与丢失捕获。Windows GNU 全目标 Clippy 与 Wine 下 18 项 deck-win 测试通过。待真机拖放、DPI 和锁屏验证。"
   },
   {
+    "id": "LAYOUT-009",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/edit.rs",
+      "crates/deck-core/tests/drop_safety.rs",
+      "crates/deck-win/src/app/desktop_input.rs"
+    ],
+    "depends": [
+      "LAYOUT-007",
+      "LAYOUT-008"
+    ],
+    "accept": "桌面、Dock 和文件夹拖到页面后按序号跟随重排及空页移除，保持正确页和落点。临时末页仅有效落下时创建，拒绝失效页。",
+    "evidence": "复现失效目的页被接受；drop_safety 共 8 项通过，包括虚拟页提交、末位子项抽出、移除源页、复制项在满页溢出后的焦点。Linux 核心 79 项与 Windows GNU 全目标 Clippy 通过，待真机验证。"
+  },
+  {
     "id": "QA-003",
     "milestone": "0.4",
     "priority": 1,
