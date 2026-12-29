@@ -1909,6 +1909,65 @@
     "evidence": "固定文件清单与 SHA256SUMS，校验候选副本，拒绝已有输出。两次构建一致、源文件变化与失败保留测试通过。解压后 Linux、Windows Python (Wine) 及 PowerShell 摘要和 CLI 复核通过，缺少 5 组实测证据时准确拒绝。待 Windows 11 实际采集。"
   },
   {
+    "id": "AGENT-014",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "done",
+    "risk": "L0",
+    "scope": [
+      ".agent/tasks.json"
+    ],
+    "depends": [
+      "AGENT-013"
+    ],
+    "accept": "为下一轮独立的无人值守提案准备 3 个真实回归任务。按队列验证单文件授权、优先级、前项验收后的接续和未验收里程碑的停止条件。不得更改工作流或越过人工复核。",
+    "evidence": "保留 3 个独立 L1 任务作为后续维护提案，分别覆盖背景素材随历史布局恢复、编辑与搜索串联、隐私字段脱敏。内存模拟按 QA-020 至 QA-022 依次选择，之后在 0.4 审核门槛前停止。未改工作流、远端设置或凭据。"
+  },
+  {
+    "id": "QA-020",
+    "milestone": "0.4",
+    "priority": 2,
+    "status": "ready",
+    "risk": "L1",
+    "scope": [
+      "crates/deck-core/tests/background_restore_chain.rs"
+    ],
+    "depends": [
+      "QA-018"
+    ],
+    "accept": "用临时目录、模拟渲染器和真实 BoardFile 交错导入、移除和恢复自定义背景。验证恢复到的历史布局仍能逐字节读取旧素材，覆盖写入冲突、重名源和删除原来源后恢复。禁止访问系统桌面。"
+  },
+  {
+    "id": "QA-021",
+    "milestone": "0.4",
+    "priority": 2,
+    "status": "ready",
+    "risk": "L1",
+    "scope": [
+      "crates/deck-core/tests/selection_after_layout_edits.rs"
+    ],
+    "depends": [
+      "QA-013",
+      "QA-017"
+    ],
+    "accept": "为同一应用保留不同启动参数的多个入口。交错编辑、删除、重排与重新搜索，用返回的位置反查结果原项，核对已过期的 EditTarget 不会保存或删除新目标，覆盖文件夹、页面和 Dock。"
+  },
+  {
+    "id": "QA-022",
+    "milestone": "0.4",
+    "priority": 2,
+    "status": "ready",
+    "risk": "L1",
+    "scope": [
+      "crates/deck-core/tests/profile_report_redaction.rs"
+    ],
+    "depends": [
+      "QA-014",
+      "QA-015"
+    ],
+    "accept": "构造带中英姓名、敏感标记、路径、启动参数、URL 查询、监视器名称的虚构布局和恢复记录，覆盖有效、损坏、未来版本及未保存副本。核对诊断输出的字段集合和白名单状态，不能含测试标记或改变任一文件。仅用临时目录。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,
