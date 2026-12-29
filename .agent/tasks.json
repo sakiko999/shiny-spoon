@@ -1173,7 +1173,7 @@
     "id": "QA-008",
     "milestone": "0.4",
     "priority": 2,
-    "status": "ready",
+    "status": "done",
     "risk": "L1",
     "scope": [
       "crates/deck-core/tests/search_permutations.rs"
@@ -1181,7 +1181,8 @@
     "depends": [
       "QA-003"
     ],
-    "accept": "穷举同一启动目标四种别名分布在 Dock、页面、文件夹与目录的所有顺序。中英查询均保留最强匹配与来源，多种限制下结果等于完整列表前缀。"
+    "accept": "穷举同一启动目标四种别名分布在 Dock、页面、文件夹与目录的所有顺序。中英查询均保留最强匹配与来源，多种限制下结果等于完整列表前缀。",
+    "evidence": "crates/deck-core/tests/search_permutations.rs"
   },
   {
     "id": "QA-009",
