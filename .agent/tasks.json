@@ -1712,7 +1712,7 @@
     "id": "QA-014",
     "milestone": "0.4",
     "priority": 2,
-    "status": "ready",
+    "status": "done",
     "risk": "L1",
     "scope": [
       "crates/deck-core/tests/recovery_candidates.rs"
@@ -1720,7 +1720,8 @@
     "depends": [
       "QA-001"
     ],
-    "accept": "两种受损或缺失的主布局搭配三代备份，每代分别为缺失、损坏、未来版本、可读、旧版或读失败。逐一核对只读诊断、实际恢复选择、原始字节和损坏归档。仅使用测试临时目录。"
+    "accept": "两种受损或缺失的主布局搭配三代备份，每代分别为缺失、损坏、未来版本、可读、旧版或读失败。逐一核对只读诊断、实际恢复选择、原始字节和损坏归档。仅使用测试临时目录。",
+    "evidence": "crates/deck-core/tests/recovery_candidates.rs"
   },
   {
     "id": "QA-015",
