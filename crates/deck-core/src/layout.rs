@@ -264,6 +264,9 @@ pub struct ScreenLayout {
     pub drawer_rect: Rect,
 }
 
+const MAX_DOTS: usize = 21;
+const DOT_PITCH: f32 = 16.0;
+
 impl ScreenLayout {
     #[allow(clippy::too_many_arguments)]
     pub fn compute(
@@ -353,12 +356,15 @@ impl ScreenLayout {
             let dock_pad_x = if compact_h { 14.0 } else { 18.0 };
             let dock_pad_y = if compact_h { 8.0 } else { 11.0 };
             let dock_gap = if compact_h { 10.0 } else { 14.0 };
-            let dock_step = dock_icon_size + dock_gap;
-            let shown_dock = opts.dock_len.max(1);
-            let dock_w = (shown_dock as f32 * dock_icon_size
-                + (shown_dock.saturating_sub(1)) as f32 * dock_gap
-                + dock_pad_x * 2.0)
-                .min(screen_w - side_pad * 2.0);
+            let shown_dock = opts.dock_len.max(1) as f32;
+            let natural_w = shown_dock * dock_icon_size + (shown_dock - 1.) * dock_gap;
+            let usable_w = screen_w - 2. * (side_pad + dock_pad_x);
+            // Scale the gaps and icons together so the first and last pin
+            // always retain symmetric hit areas inside the glass.
+            let fit = (usable_w / natural_w).min(1.);
+            let dock_icon_size = dock_icon_size * fit;
+            let dock_step = dock_icon_size + dock_gap * fit;
+            let dock_w = natural_w * fit + dock_pad_x * 2.;
             let dock_h = dock_icon_size + dock_pad_y * 2.0;
             let dock_bottom_margin = if bottom_inset > 0.0 {
                 8.0
@@ -380,8 +386,7 @@ impl ScreenLayout {
         };
 
         // Dots capsule cleanly above dock (or above taskbar horizon when dock is hidden).
-        let dot_pitch = 16.0;
-        let dots_w = (page_count as f32 * dot_pitch + 24.0).max(52.0);
+        let dots_w = (page_count.min(MAX_DOTS) as f32 * DOT_PITCH + 24.0).max(52.0);
         let dots_h = if compact_h { 20.0 } else { 24.0 };
         let dots_gap = if compact_h { 8.0 } else { 12.0 };
         let dots_pill = rect(
@@ -398,7 +403,7 @@ impl ScreenLayout {
         } else {
             dots_pill.y - (screen_h * 0.014).clamp(8.0, 18.0)
         };
-        let avail_w = (screen_w - side_pad * 2.0).max(cols as f32 * 64.0);
+        let avail_w = screen_w - side_pad * 2.0;
         let avail_h = (grid_bottom - grid_top).max(1.0);
 
         let grid_w = avail_w.min(cols as f32 * 190.0);
@@ -647,17 +652,34 @@ impl ScreenLayout {
         (col, row)
     }
 
-    /// Rectangle of page dot `page`.
-    pub fn dot_rect(&self, page: usize) -> Rect {
-        let pitch = 16.0;
-        let total = self.page_count as f32 * pitch;
+    /// Absolute page indices and bounds share a sliding window, keeping
+    /// painting and hit testing bounded regardless of the layout's length.
+    pub fn visible_dots(
+        &self,
+        current: usize,
+    ) -> impl ExactSizeIterator<Item = (usize, Rect)> + '_ {
+        let count = self.page_count.min(MAX_DOTS);
+        let start = current
+            .saturating_sub(count / 2)
+            .min(self.page_count - count);
+        (0..count).map(move |offset| (start + offset, self.dot_rect(offset)))
+    }
+
+    /// Local position in the row of visible dots.
+    pub fn dot_rect(&self, offset: usize) -> Rect {
+        let total = self.page_count.min(MAX_DOTS) as f32 * DOT_PITCH;
         let start_x = self.dots_pill.cx() - total * 0.5;
         rect(
-            start_x + page as f32 * pitch,
+            start_x + offset as f32 * DOT_PITCH,
             self.dots_pill.y,
-            pitch,
+            DOT_PITCH,
             self.dots_pill.h,
         )
+    }
+
+    pub fn dock_hit_rect(&self, index: usize) -> Rect {
+        let pad = ((self.dock_step - self.dock_icon_size) * 0.48).min(4.);
+        self.dock_slot_rect(index).inset(-pad, -4.)
     }
 
     /// Icon rect for dock item `index`.

@@ -401,6 +401,24 @@
     "evidence": "新增试用模式双屏断开与重新接入观察脚本，核对真实 DPI、桌面、玻璃任务栏和点击窗口物理范围。Linux 与 Wine 合成测试通过，待混合 DPI VM。"
   },
   {
+    "id": "DISPLAY-003",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-core/src/layout.rs",
+      "crates/deck-core/tests/compact_screen.rs",
+      "crates/deck-win/src/scene.rs",
+      "crates/deck-win/src/app/desktop_input.rs"
+    ],
+    "depends": [
+      "DISPLAY-002"
+    ],
+    "accept": "小屏上 16 个 Dock 图标、12 列网格和长分页器保持屏内可操作；分页绘制与绝对命中一致，图标点击区不重叠。",
+    "evidence": "640 宽度下预先复现外列越界、Dock 逃出胶囊、5000 页指示条宽 80024 DIP。修复后 5 项 compact_screen 覆盖 16 个固定项、点击间隔和绝对页码。Linux 核心与 Windows GNU 全目标 Clippy 通过，待 Windows 11 检查。"
+  },
+  {
     "id": "QA-001",
     "milestone": "0.4",
     "priority": 1,

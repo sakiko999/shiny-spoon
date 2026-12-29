@@ -735,7 +735,7 @@ impl App {
         if self.scene.show_dock {
             for (i, item) in self.board.dock.iter().enumerate() {
                 let r = l.dock_slot_rect(i);
-                if r.inset(-4.0, -4.0).contains(pt.0, pt.1) {
+                if l.dock_hit_rect(i).contains(pt.0, pt.1) {
                     let del_hit = (pt.0 - (r.x + 8.0)).hypot(pt.1 - (r.y + 8.0)) <= 12.0;
                     return Some(HitTarget::Item {
                         loc: ItemLocation::Dock { index: i },

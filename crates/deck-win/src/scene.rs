@@ -1981,25 +1981,31 @@ impl Scene {
         if self.dots_sig != sig || self.dots_layer.stale() {
             self.dots_sig = sig;
             let _ = self.dots_layer.paint(dw, dh, k, |p| {
-                let pitch = 16.0;
-                let start = (dw - count as f32 * pitch) * 0.5;
-                for i in 0..count {
-                    let cx = start + i as f32 * pitch + pitch * 0.5;
-                    let cy = dh * 0.5;
+                let dots = l.visible_dots(current_page);
+                let visible = dots.len();
+                for (offset, (i, bounds)) in dots.enumerate() {
+                    let more = (offset == 0 && i > 0) || (offset + 1 == visible && i + 1 < count);
                     let active = i == current_page;
+                    let radius = if active {
+                        4.
+                    } else if more {
+                        2.
+                    } else {
+                        3.
+                    };
                     p.circle(
-                        cx,
-                        cy,
-                        if active { 4.0 } else { 3.0 },
+                        bounds.cx() - l.dots_pill.x,
+                        dh * 0.5,
+                        radius,
                         if active { pal.text } else { pal.faint },
                     );
                 }
             });
         }
-        for i in 0..count {
+        for (page, rect) in l.visible_dots(current_page) {
             self.hits.push(HitZone {
-                rect: l.dot_rect(i),
-                action: HitAction::SelectPage(i),
+                rect,
+                action: HitAction::SelectPage(page),
             });
         }
     }
