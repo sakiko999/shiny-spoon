@@ -5,8 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use windows::core::{w, HSTRING, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
-    GetMonitorInfoW, MonitorFromPoint, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST,
-    MONITOR_DEFAULTTOPRIMARY,
+    GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HMONITOR, MONITORINFO,
+    MONITOR_DEFAULTTONEAREST, MONITOR_DEFAULTTOPRIMARY,
 };
 use windows::Win32::System::Com::CoTaskMemFree;
 use windows::Win32::System::Registry::{
@@ -17,9 +17,7 @@ use windows::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OPENFILENAMEW,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, GetDpiForWindow, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::WindowsAndMessaging::{
-    GetClientRect, GetCursorPos, SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION,
-};
+use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW, SPI_GETCLIENTAREAANIMATION};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MonitorInfo {
@@ -34,6 +32,36 @@ pub struct MonitorInfo {
 }
 
 impl MonitorInfo {
+    fn measured(id: isize, bounds: RECT, work: RECT, dpi: u32) -> Option<Self> {
+        let w = bounds.right.checked_sub(bounds.left)?;
+        let h = bounds.bottom.checked_sub(bounds.top)?;
+        if id == 0 || w <= 0 || h <= 0 || dpi == 0 {
+            return None;
+        }
+        Some(Self {
+            id,
+            x: bounds.left,
+            y: bounds.top,
+            w,
+            h,
+            work: (work.left, work.top, work.right, work.bottom),
+            scale: dpi as f32 / 96.0,
+        })
+    }
+
+    pub fn taskbar_height(&self, offset_px: i32) -> i32 {
+        self.h.saturating_sub(offset_px.max(0)).max(1)
+    }
+
+    pub fn needs_relayout(&self, next: &Self, trial: bool) -> bool {
+        // Ignore AppBar work-area changes caused by our own reservation.
+        let old = Self {
+            work: next.work,
+            ..*self
+        };
+        old != *next || (trial && self.work.3 != next.work.3)
+    }
+
     pub fn dip_size_with_ui(&self, ui_scale: f32) -> (f32, f32) {
         let eff = (self.scale * ui_scale).clamp(0.75, 4.5);
         (self.w as f32 / eff, self.h as f32 / eff)
@@ -67,105 +95,33 @@ pub fn take_pwstr(p: PWSTR) -> String {
     }
 }
 
-pub fn monitor_primary() -> MonitorInfo {
-    unsafe {
-        let mon = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
-        monitor_info_from_hmonitor(mon, None)
-    }
+pub fn monitor_primary() -> Option<MonitorInfo> {
+    let mon = unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) };
+    monitor_info_from_hmonitor(mon, None)
 }
 
-#[allow(dead_code)]
-pub fn monitor_by_id(id: isize) -> Option<MonitorInfo> {
-    if id == 0 {
-        return None;
-    }
-    unsafe {
-        let mon = HMONITOR(id as *mut _);
-        let mut info = MONITORINFO {
-            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-            rcMonitor: RECT::default(),
-            rcWork: RECT::default(),
-            dwFlags: 0,
-        };
-        if GetMonitorInfoW(mon, &mut info).as_bool() {
-            Some(monitor_info_from_hmonitor(mon, None))
-        } else {
-            None
-        }
-    }
+pub fn monitor_for_window(h: isize) -> Option<MonitorInfo> {
+    let hw = hwnd(h);
+    let mon = unsafe { MonitorFromWindow(hw, MONITOR_DEFAULTTONEAREST) };
+    // The client rect may still have the size of a disconnected display.
+    monitor_info_from_hmonitor(mon, Some(hw))
 }
 
-#[allow(dead_code)]
-pub fn monitor_under_cursor() -> MonitorInfo {
-    unsafe {
-        let mut pt = POINT { x: 0, y: 0 };
-        let _ = GetCursorPos(&mut pt);
-        let mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
-        monitor_info_from_hmonitor(mon, None)
-    }
-}
-
-pub fn monitor_for_window(h: isize) -> MonitorInfo {
-    unsafe {
-        let hw = hwnd(h);
-        let mon = windows::Win32::Graphics::Gdi::MonitorFromWindow(hw, MONITOR_DEFAULTTONEAREST);
-        let dpi = GetDpiForWindow(hw);
-        let mut info = monitor_info_from_hmonitor(mon, (dpi > 0).then_some(dpi));
-        let mut rc = RECT::default();
-        if GetClientRect(hw, &mut rc).is_ok()
-            && rc.right - rc.left >= 640
-            && rc.bottom - rc.top >= 460
-        {
-            info.w = rc.right - rc.left;
-            info.h = rc.bottom - rc.top;
-        }
-        info
-    }
-}
-
-unsafe fn monitor_info_from_hmonitor(mon: HMONITOR, dpi_override: Option<u32>) -> MonitorInfo {
+fn monitor_info_from_hmonitor(mon: HMONITOR, fallback: Option<HWND>) -> Option<MonitorInfo> {
     let mut info = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
-        rcMonitor: RECT::default(),
-        rcWork: RECT::default(),
-        dwFlags: 0,
+        ..Default::default()
     };
-    if GetMonitorInfoW(mon, &mut info).as_bool() {
-        let dpi = match dpi_override {
-            Some(d) => d,
-            None => {
-                let mut dpi_x = 96u32;
-                let mut dpi_y = 96u32;
-                let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y);
-                dpi_x
-            }
-        };
-        let scale = (dpi as f32 / 96.0).clamp(1.0, 3.5);
-        MonitorInfo {
-            id: mon.0 as isize,
-            x: info.rcMonitor.left,
-            y: info.rcMonitor.top,
-            w: (info.rcMonitor.right - info.rcMonitor.left).max(640),
-            h: (info.rcMonitor.bottom - info.rcMonitor.top).max(460),
-            work: (
-                info.rcWork.left,
-                info.rcWork.top,
-                info.rcWork.right,
-                info.rcWork.bottom,
-            ),
-            scale,
+    let (mut dpi, mut dpi_y) = (0, 0);
+    unsafe {
+        if !GetMonitorInfoW(mon, &mut info).as_bool() {
+            return None;
         }
-    } else {
-        MonitorInfo {
-            id: mon.0 as isize,
-            x: 0,
-            y: 0,
-            w: 1920,
-            h: 1080,
-            work: (0, 0, 1920, 1040),
-            scale: 1.0,
+        if GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dpi, &mut dpi_y).is_err() || dpi == 0 {
+            dpi = GetDpiForWindow(fallback?);
         }
     }
+    MonitorInfo::measured(mon.0 as isize, info.rcMonitor, info.rcWork, dpi)
 }
 
 pub fn data_dir() -> PathBuf {
@@ -425,3 +381,67 @@ pub fn file_uri(path: &str) -> String {
 }
 
 pub fn _unused_colorref(_: COLORREF) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bounds() -> RECT {
+        RECT {
+            left: -480,
+            top: -90,
+            right: 0,
+            bottom: 310,
+        }
+    }
+
+    #[test]
+    fn monitor_queries_keep_true_extents_and_reject_transient_invalid_metrics() {
+        let rect = bounds();
+        let screen = MonitorInfo::measured(1, rect, rect, 216).unwrap();
+        assert_eq!(
+            (screen.x, screen.y, screen.w, screen.h),
+            (-480, -90, 480, 400)
+        );
+        assert_eq!(screen.scale, 2.25);
+        assert_eq!(screen.taskbar_height(64), 336);
+        assert_eq!(screen.taskbar_height(-10), 400);
+        assert_eq!(screen.taskbar_height(500), 1);
+        assert!(MonitorInfo::measured(0, rect, rect, 96).is_none());
+        assert!(MonitorInfo::measured(1, RECT::default(), rect, 96).is_none());
+        assert!(MonitorInfo::measured(1, rect, rect, 0).is_none());
+        assert!(MonitorInfo::measured(
+            1,
+            RECT {
+                left: i32::MIN,
+                ..rect
+            },
+            rect,
+            96
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn changing_primary_or_dpi_relayouts_but_our_own_appbar_does_not() {
+        let rect = bounds();
+        let screen = MonitorInfo::measured(1, rect, rect, 144).unwrap();
+        assert!(!screen.needs_relayout(&screen, true));
+        for next in [
+            MonitorInfo { id: 2, ..screen },
+            MonitorInfo {
+                scale: 2.25,
+                ..screen
+            },
+            MonitorInfo { x: 0, ..screen },
+            MonitorInfo { h: 1080, ..screen },
+        ] {
+            assert!(screen.needs_relayout(&next, false));
+            assert!(screen.needs_relayout(&next, true));
+        }
+        let mut changed_work = screen;
+        changed_work.work.3 -= 64;
+        assert!(screen.needs_relayout(&changed_work, true));
+        assert!(!screen.needs_relayout(&changed_work, false));
+    }
+}

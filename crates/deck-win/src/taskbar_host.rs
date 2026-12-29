@@ -130,8 +130,8 @@ impl TaskbarWindowPair {
     /// `y_offset_px` trims height from the bottom edge (e.g. `0` in normal mode, or the native
     /// Windows taskbar height in `--try` trial mode so both bars sit cleanly stacked).
     pub fn new(m: &MonitorInfo, y_offset_px: i32) -> windows::core::Result<Self> {
-        let eff_w = m.w.max(320);
-        let eff_h = (m.h - y_offset_px.max(0)).max(200);
+        let eff_w = m.w;
+        let eff_h = m.taskbar_height(y_offset_px);
         unsafe {
             let hinst = GetModuleHandleW(None)?;
             let common =
@@ -224,8 +224,8 @@ impl TaskbarWindowPair {
 
     /// Repositions the taskbar windows after a DPI or display change.
     pub fn reposition(&mut self, m: &MonitorInfo, y_offset_px: i32) {
-        let eff_w = m.w.max(320);
-        let eff_h = (m.h - y_offset_px.max(0)).max(200);
+        let eff_w = m.w;
+        let eff_h = m.taskbar_height(y_offset_px);
         self.origin = (m.x, m.y);
         self.effective_size = (eff_w, eff_h);
         INPUT_ORIGINS.with_borrow_mut(|map| {
@@ -242,10 +242,11 @@ impl TaskbarWindowPair {
                 SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOOWNERZORDER,
             );
         }
-        // Re-apply cached regions under the new monitor origin/size.
-        let regions = std::mem::take(&mut self.last_regions);
+        // Discard old-DPI hit regions immediately. sync_taskbar supplies new
+        // regions after layout. Even an empty region needs the new origin.
+        self.last_regions.clear();
         self.input_bounds = (0, 0, 0, 0);
-        self.set_hit_regions(&regions);
+        self.apply_input_region(&[]);
     }
 
     /// Convenience wrapper accepting `TaskbarUi::sync`'s `(Rect, radius_dip)` DIP list directly.
@@ -497,5 +498,19 @@ unsafe extern "system" fn taskbar_input_wnd_proc(
         }
         WM_SYSCOMMAND | WM_CLOSE => LRESULT(0),
         _ => DefWindowProcW(h, msg, w, l),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_monitor_hit_regions_stay_inside_physical_extent() {
+        let stale = [(2000, 1100, 2300, 1200, 12)];
+        assert_eq!(compute_input_bounds(&stale, 1280, 720), (0, 0, 1, 1));
+        let fresh = [(-50, 600, 240, 721, 12), (900, 650, 1500, 800, 12)];
+        assert_eq!(compute_input_bounds(&fresh, 1280, 720), (0, 600, 1280, 120));
+        assert_eq!(compute_input_bounds(&[], 1280, 720), (0, 0, 1, 1));
     }
 }

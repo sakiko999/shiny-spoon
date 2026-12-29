@@ -365,6 +365,25 @@
     "evidence": "注册与冲突处理见 SHELL-008。增加物理按键、冲突提示、退出释放的 VM 验收，Linux 和 Wine 测试验证冲突及清理判定。真实按键待验。"
   },
   {
+    "id": "DISPLAY-002",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app/input.rs",
+      "crates/deck-win/src/taskbar_host.rs",
+      "crates/deck-win/src/win_util.rs",
+      "crates/deck-win/src/window.rs"
+    ],
+    "depends": [
+      "QA-002"
+    ],
+    "accept": "显示器切换使用真实物理边界和新 DPI，拒绝虚构屏幕，处理漏报或延迟变更，取消残留拖拽并更新任务栏命中区。",
+    "evidence": "实际物理边界替代假定 1920×1080，按事件和现有计时器复核。Windows GNU 全目标 Clippy 通过，Wine 3 项屏幕、DPI、命中单元测试通过，待混合 DPI 实机。"
+  },
+  {
     "id": "DISPLAY-001",
     "milestone": "0.4",
     "priority": 0,

@@ -30,18 +30,19 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, ChangeWindowMessageFilterEx, CreateWindowExW, DefWindowProcW,
-    DeregisterShellHookWindow, FindWindowW, GetWindowThreadProcessId, IsIconic, KillTimer,
-    LoadCursorW, PostMessageW, PostThreadMessageW, RegisterClassExW, RegisterShellHookWindow,
-    RegisterWindowMessageW, SetForegroundWindow, SetPropW, SetTimer, SetWindowPos, ShowWindow,
-    CS_DBLCLKS, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MSGFLT_ALLOW, SC_MINIMIZE, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SW_SHOW,
-    SW_SHOWNOACTIVATE, WINDOWPOS, WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU,
-    WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES, WM_ENDSESSION,
-    WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN,
-    WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUERYENDSESSION,
-    WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER,
-    WM_WINDOWPOSCHANGING, WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_POPUP, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    DeregisterShellHookWindow, FindWindowW, GetWindowRect, GetWindowThreadProcessId, IsIconic,
+    KillTimer, LoadCursorW, PostMessageW, PostThreadMessageW, RegisterClassExW,
+    RegisterShellHookWindow, RegisterWindowMessageW, SetForegroundWindow, SetPropW, SetTimer,
+    SetWindowPos, ShowWindow, CS_DBLCLKS, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MSGFLT_ALLOW,
+    SC_MINIMIZE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
+    SWP_SHOWWINDOW, SW_SHOW, SW_SHOWNOACTIVATE, WINDOWPOS, WM_APP, WM_CHAR, WM_CLOSE, WM_COMMAND,
+    WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES,
+    WM_ENDSESSION, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL,
+    WM_QUERYENDSESSION, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_SYSCOMMAND,
+    WM_SYSKEYDOWN, WM_TIMER, WM_WINDOWPOSCHANGING, WM_WTSSESSION_CHANGE, WNDCLASSEXW,
+    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_POPUP, WTS_SESSION_LOCK,
+    WTS_SESSION_UNLOCK,
 };
 
 pub const HOST_CLASS: PCWSTR = w!("SmoothDeckHost");
@@ -399,6 +400,12 @@ pub fn sync_desktop_zorder(desktop: isize) {
     }
 }
 
+pub fn desktop_covers(desktop: isize, m: &MonitorInfo) -> bool {
+    let mut r = RECT::default();
+    (unsafe { GetWindowRect(hwnd(desktop), &mut r).is_ok() })
+        && (r.left, r.top, r.right, r.bottom) == (m.x, m.y, m.x + m.w, m.y + m.h)
+}
+
 /// Moves and resizes the Desktop window to monitor `m` while preserving its current Z-order mode.
 pub fn move_desktop(desktop: isize, m: &MonitorInfo) {
     let h = hwnd(desktop);
@@ -670,21 +677,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
             LRESULT(0)
         }
         WM_DPICHANGED => {
-            let suggested = l.0 as *const RECT;
-            if !suggested.is_null() {
-                let r = *suggested;
-                let _guard = ZOrderSyncGuard::enter();
-                let _ = SetWindowPos(
-                    h,
-                    None,
-                    r.left,
-                    r.top,
-                    r.right - r.left,
-                    r.bottom - r.top,
-                    SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-                );
+            // Suggested rectangles preserve the size of a normal window.
+            // This borderless desktop must exactly fill the active monitor.
+            if is_desktop {
+                push_event(WinEvent::DpiChanged);
             }
-            push_event(WinEvent::DpiChanged);
             LRESULT(0)
         }
         WM_DISPLAYCHANGE => {

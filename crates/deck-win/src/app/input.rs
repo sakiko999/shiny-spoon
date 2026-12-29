@@ -4,7 +4,7 @@ use super::{read_local_clock, App, PressKind};
 use crate::apps::resolve_dropped_path;
 use crate::scene::{DrawerMode, HitAction};
 use crate::shell_native;
-use crate::win_util::{monitor_for_window, monitor_primary, startup_enabled};
+use crate::win_util::startup_enabled;
 use crate::window::{
     kill_timer, set_timer, sync_desktop_zorder, DesktopMode, WinEvent, TIMER_EDGE_FLIP,
     TIMER_FRAME, TIMER_LONG_PRESS, TIMER_REHIDE_FOLLOWUP, TIMER_SHELL_CHECK, TIMER_TASKBAR_CLOCK,
@@ -45,6 +45,7 @@ impl App {
             WinEvent::SessionLocked(locked) => {
                 self.session_locked = locked;
                 if !locked {
+                    self.reconcile_monitor();
                     self.refresh_shell_surfaces();
                     self.check_work_area_strip();
                 }
@@ -69,14 +70,7 @@ impl App {
             WinEvent::TaskbarDismissPopovers => self.close_taskbar_popovers(),
             WinEvent::TaskbarCaptureLost => self.on_taskbar_capture_lost(),
             WinEvent::Timer(id) => self.on_timer(id),
-            WinEvent::DpiChanged | WinEvent::DisplayChanged => {
-                let m = monitor_primary();
-                let current = monitor_for_window(self.desktop);
-                let target = if m.id != 0 { m } else { current };
-                if target != self.monitor {
-                    self.rebuild_for_monitor(target);
-                }
-            }
+            WinEvent::DpiChanged | WinEvent::DisplayChanged => self.reconcile_monitor(),
         }
     }
 
@@ -278,6 +272,8 @@ impl App {
             }
             TIMER_SHELL_CHECK => {
                 if !self.session_locked {
+                    // Display notifications can precede a usable primary monitor.
+                    self.reconcile_monitor();
                     self.tray.retry_if_missing();
                     if self.shell_followups_left > 0 && !self.trial {
                         self.shell_followups_left -= 1;

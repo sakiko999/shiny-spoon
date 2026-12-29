@@ -201,7 +201,12 @@ impl App {
         let path = board_path();
         let existing = load_existing_board(&path).map_err(layout_error)?;
         let host = create_host_window(trial)?;
-        let monitor = monitor_primary();
+        let monitor = monitor_primary().ok_or_else(|| {
+            windows::core::Error::new(
+                windows::Win32::Foundation::E_FAIL,
+                "No active primary monitor. Reconnect a display and try again.",
+            )
+        })?;
         let desktop = create_desktop_window(&monitor)?;
 
         let catalog = discover_installed_apps();
@@ -730,7 +735,36 @@ impl App {
         self.taskbar_dirty = true;
     }
 
+    fn reconcile_monitor(&mut self) {
+        let Some(next) =
+            monitor_primary().or_else(|| crate::win_util::monitor_for_window(self.desktop))
+        else {
+            return;
+        };
+        if self.monitor.needs_relayout(&next, self.trial)
+            || !crate::window::desktop_covers(self.desktop, &next)
+        {
+            self.appbar_fullscreen = false;
+            self.rebuild_for_monitor(next);
+            self.refresh_windows();
+            self.refresh_fullscreen_and_power();
+        } else {
+            self.monitor.work = next.work;
+        }
+    }
+
     fn rebuild_for_monitor(&mut self, next_monitor: MonitorInfo) {
+        // In-flight drags and menu hit boxes are in the old monitor's DIP space.
+        kill_timer(self.host, TIMER_LONG_PRESS);
+        kill_timer(self.host, TIMER_EDGE_FLIP);
+        self.cancel_drag();
+        self.on_taskbar_capture_lost();
+        self.on_taskbar_leave();
+        self.context_menu = None;
+        self.context_target = None;
+        unsafe {
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture();
+        }
         self.close_taskbar_popovers();
         self.monitor = next_monitor;
         move_desktop(self.desktop, &self.monitor);
@@ -1613,7 +1647,7 @@ fn native_taskbar_offset_px(trial: bool, monitor: &MonitorInfo) -> i32 {
 
 fn taskbar_monitor_info(monitor: &MonitorInfo, native_bar_px: i32) -> MonitorInfo {
     MonitorInfo {
-        h: (monitor.h - native_bar_px.max(0)).max(200),
+        h: monitor.taskbar_height(native_bar_px),
         ..*monitor
     }
 }
