@@ -99,14 +99,15 @@
     "id": "STORAGE-001",
     "milestone": "0.4",
     "priority": 0,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-core/src/store.rs",
       "crates/deck-core/tests/storage.rs"
     ],
     "depends": [],
-    "accept": "替换失败保留旧文件，覆盖成功可重读，Windows 与 Linux 均通过"
+    "accept": "替换失败保留旧文件，覆盖成功可重读，Windows 与 Linux 均通过",
+    "evidence": "store.rs failed_replace + tests/storage.rs 在 Linux 通过，等待 Windows CI"
   },
   {
     "id": "STORAGE-002",

@@ -1,6 +1,8 @@
 use crate::model::{Board, HotkeySpec, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN};
 use std::fs;
+use std::io::{self, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 pub fn load_board(path: &Path) -> Board {
     let Ok(bytes) = fs::read_to_string(path) else {
@@ -17,20 +19,71 @@ pub fn load_board(path: &Path) -> Board {
     board
 }
 
-/// Atomic save: write to `.tmp` sibling and rename over the target file.
-pub fn save_board(path: &Path, board: &Board) -> std::io::Result<()> {
+/// Create a sibling exclusively, flush it, then replace the destination in one rename.
+/// No remove-then-rename fallback. This does not guarantee power-loss durability
+/// of the parent directory or provide locking between independent writers.
+pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace_with(path, bytes, |from, to| fs::rename(from, to))
+}
+
+fn replace_with(
+    path: &Path,
+    bytes: &[u8],
+    replace: impl FnOnce(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    static SEQUENCE: AtomicU64 = AtomicU64::new(0);
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_extension("json.tmp");
-    let json = serde_json::to_string_pretty(board)
-        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-    fs::write(&tmp, json)?;
-    if path.exists() {
-        // On Windows, rename over an existing file can fail in some cases; remove old only after tmp is written.
-        let _ = fs::remove_file(path);
+    loop {
+        let id = SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), id));
+        if tmp == path {
+            continue;
+        }
+        let mut file = match fs::File::create_new(&tmp) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        let result = file.write_all(bytes).and_then(|()| file.sync_all());
+        drop(file);
+        let result = result.and_then(|()| replace(&tmp, path));
+        if result.is_err() {
+            let _ = fs::remove_file(tmp);
+        }
+        return result;
     }
-    fs::rename(&tmp, path)
+}
+
+pub fn save_board(path: &Path, board: &Board) -> io::Result<()> {
+    let json = serde_json::to_vec_pretty(board)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+    write_atomic(path, &json)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_replace_leaves_previous_file_intact() {
+        let dir = std::env::temp_dir().join(format!("deck-replace-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("board.json");
+        fs::write(&path, b"old").unwrap();
+        let error = replace_with(&path, b"new", |tmp, dest| {
+            assert_eq!(fs::read(tmp).unwrap(), b"new");
+            assert_eq!(fs::read(dest).unwrap(), b"old");
+            Err(io::ErrorKind::PermissionDenied.into())
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
+    }
 }
 
 pub fn format_hotkey(h: HotkeySpec) -> String {
