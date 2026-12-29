@@ -1,6 +1,8 @@
 mod catalog;
+mod drawer_cache;
 mod keys;
 mod menu;
+use drawer_cache::DrawerCache;
 use keys::TileKeys;
 pub(crate) use menu::ContextMenuState;
 mod pager;
@@ -770,17 +772,14 @@ pub struct Scene {
     // Right slide-in scrollable drawer
     drawer_glass: TrackedGlass,
     drawer_layer: Layer,
-    drawer_sig: u64,
+    drawer_cache: DrawerCache,
     drawer_caret: Caret,
     drawer_open: bool,
-    pub drawer_max_scroll: f32,
 
     // Context menu
     menu_glass: TrackedGlass,
     menu_layer: Layer,
     menu_sig: u64,
-    drawer_hits_cache: Vec<HitZone>,
-    drawer_slider_cache: Option<Rect>,
 
     // Drag & FX layers
     drag_layer: ContainerVisual,
@@ -789,7 +788,6 @@ pub struct Scene {
     fx_items: Vec<(ContainerVisual, Instant)>,
 
     pub hits: Vec<HitZone>,
-    pub dim_slider_rect: Option<Rect>,
     pub layout: ScreenLayout,
     current_page_visual: usize,
     pages_strip_x: f32,
@@ -1104,21 +1102,17 @@ impl Scene {
             folder_open: false,
             drawer_glass,
             drawer_layer,
-            drawer_sig: 0,
+            drawer_cache: DrawerCache::default(),
             drawer_caret,
             drawer_open: false,
-            drawer_max_scroll: 0.0,
             menu_glass,
             menu_layer,
             menu_sig: 0,
-            drawer_hits_cache: Vec::new(),
-            drawer_slider_cache: None,
             drag_layer,
             held: None,
             fx_layer,
             fx_items: Vec::new(),
             hits: Vec::new(),
-            dim_slider_rect: None,
             layout,
             current_page_visual: 0,
             pages_strip_x: 0.0,
@@ -1207,7 +1201,7 @@ impl Scene {
         self.close_sig = 0;
         self.dots_sig = 0;
         self.folder_header_sig = 0;
-        self.drawer_sig = 0;
+        self.drawer_cache.clear();
         self.menu_sig = 0;
         self.search_results_sig = 0;
         for t in self.page_tiles.values_mut() {
@@ -1667,7 +1661,6 @@ impl Scene {
         // Dragging past the last real page previews one empty destination.
         self.layout_for_pages(board, board.pages.len().max(current_page + 1));
         self.hits.clear();
-        self.dim_slider_rect = None;
 
         let searching = !search_query.trim().is_empty();
         self.sync_chrome(edit_mode, search_query, search_focused, drawer, motion);
@@ -2553,11 +2546,15 @@ impl Scene {
     }
 
     pub(crate) fn drawer_action(&self, pt: (f32, f32)) -> Option<HitAction> {
-        self.drawer_hits_cache
-            .iter()
-            .rev()
-            .find(|zone| zone.rect.contains(pt.0, pt.1))
-            .map(|zone| zone.action.clone())
+        self.drawer_cache.action(pt)
+    }
+
+    pub(crate) fn drawer_slider(&self) -> Option<Rect> {
+        self.drawer_cache.slider
+    }
+
+    pub(crate) fn drawer_max_scroll(&self) -> f32 {
+        self.drawer_cache.max_scroll
     }
 
     fn sync_drawer(
@@ -2575,9 +2572,7 @@ impl Scene {
                 self.drawer_glass.pop_out(Duration::from_millis(130));
                 let _ = self.drawer_caret.visual.SetIsVisible(false);
             }
-            self.drawer_hits_cache.clear();
-            self.drawer_slider_cache = None;
-            self.drawer_max_scroll = 0.0;
+            self.drawer_cache.clear();
             return;
         };
 
@@ -2679,12 +2674,13 @@ impl Scene {
         }
         let dsig = dh.finish();
 
-        if self.drawer_sig == dsig && !self.drawer_layer.stale() {
-            self.hits.extend(self.drawer_hits_cache.iter().cloned());
-            self.dim_slider_rect = self.drawer_slider_cache;
+        if self
+            .drawer_cache
+            .can_reuse(dsig, dr, self.drawer_layer.stale())
+        {
             return;
         }
-        self.drawer_sig = dsig;
+        self.drawer_cache.clear();
 
         let _ = self.drawer_caret.visual.SetIsVisible(false);
         let mut local_hits: Vec<HitZone> = Vec::new();
@@ -2692,7 +2688,7 @@ impl Scene {
         let mut caret_pos: Option<Rect> = None;
         let mut max_scroll = 0.0f32;
 
-        let _ = self.drawer_layer.paint(dr_w, dr_h, k, |p| {
+        let painted = self.drawer_layer.paint(dr_w, dr_h, k, |p| {
             let pad = dm.pad;
             let inner_w = dr_w - pad * 2.0;
 
@@ -3362,11 +3358,11 @@ impl Scene {
             }
         });
 
-        self.drawer_max_scroll = max_scroll;
-        self.drawer_hits_cache = local_hits.clone();
-        self.drawer_slider_cache = local_slider;
-        self.hits.extend(local_hits);
-        self.dim_slider_rect = local_slider;
+        if painted.is_err() {
+            return;
+        }
+        self.drawer_cache
+            .publish(dsig, dr, local_hits, local_slider, max_scroll);
         if let Some(cr) = caret_pos {
             let _ = self.drawer_caret.visual.SetIsVisible(true);
             let _ = self.drawer_caret.place(cr.scale(k));

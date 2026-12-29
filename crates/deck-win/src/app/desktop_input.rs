@@ -132,7 +132,7 @@ impl App {
         }
 
         if self.dim_drag_origin.is_some() {
-            if let Some(sr) = self.scene.dim_slider_rect {
+            if let Some(sr) = self.scene.drawer_slider() {
                 let frac = ((dx - sr.x) / sr.w.max(1.0)).clamp(0.0, 1.0);
                 let next = frac * 0.78;
                 if (next - self.board.background.dim_opacity).abs() > 0.008 {
@@ -326,7 +326,7 @@ impl App {
         }
 
         // Dim scrim slider
-        if let Some(sr) = self.scene.dim_slider_rect {
+        if let Some(sr) = self.scene.drawer_slider() {
             if sr.inset(-4.0, -6.0).contains(dx, dy) {
                 self.dim_drag_origin = Some(self.board.background.dim_opacity);
                 let frac = ((dx - sr.x) / sr.w.max(1.0)).clamp(0.0, 1.0);
@@ -741,7 +741,7 @@ impl App {
                 return;
             }
             let step = if delta > 0 { -48.0 } else { 48.0 };
-            let next = (self.drawer_scroll + step).clamp(0.0, self.scene.drawer_max_scroll);
+            let next = (self.drawer_scroll + step).clamp(0.0, self.scene.drawer_max_scroll());
             if (next - self.drawer_scroll).abs() > 0.5 {
                 self.drawer_scroll = next;
                 self.dirty = true;

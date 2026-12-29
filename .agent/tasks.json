@@ -1640,6 +1640,24 @@
     "evidence": "旧复核器接受 11 个异常用例，已补布尔状态、数值、工作区、监护进程、任务栏和显示拓扑校验，以及重复字段与非标准常量拒绝。Linux 17 过 2 ABI 跳过，Wine Windows Python 19 过，工程脚本 24 过，待实机录制。"
   },
   {
+    "id": "DRAWER-001",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/scene.rs",
+      "crates/deck-win/src/scene/drawer_cache.rs",
+      "crates/deck-win/src/app/desktop_input.rs",
+      "tests/windows/README.md"
+    ],
+    "depends": [
+      "INPUT-003"
+    ],
+    "accept": "关闭、重开同一抽屉和移动显示器时，按钮、关闭、滑块、滚动上限与当前绘制同时重建。缓存必须有有效绘制、相同坐标和签名，失效或绘制失败不留隐藏点击区域。",
+    "evidence": "旧逻辑关闭时清空点击区域但保留相同画面的签名。现在所有控件随实际绘制共同发布，复用要求坐标、签名和图形设备一致。Wine 55 项 Windows 单测与 Clippy 通过，含连续开关、零签名、设备失效与同尺寸平移。待 Win11 操作验收。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,
