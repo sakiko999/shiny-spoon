@@ -207,6 +207,24 @@ impl ItemPage {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SearchMove {
+    Left,
+    Right,
+    Up,
+    Down,
+    Page(isize),
+    First,
+    Last,
+}
+
+struct SearchGrid {
+    cols: usize,
+    capacity: usize,
+    tile_w: f32,
+    tile_h: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScreenLayout {
     pub screen_w: f32,
@@ -749,8 +767,12 @@ impl ScreenLayout {
         rect(cell.cx() - w * 0.5, cell.cy() - h * 0.5, w, h)
     }
 
-    /// Computes tile rect inside the search results grid with full room for icon + app name + folder subtitle.
-    pub fn search_tile_rect(&self, index: usize) -> Rect {
+    pub fn search_footer_rect(&self) -> Rect {
+        let area = self.search_grid_bounds;
+        rect(area.x, area.bottom() - 40., area.w, 40.)
+    }
+
+    fn search_grid(&self) -> SearchGrid {
         let sub_h = (self.typo.sub_label_size * 1.35 + 2.0).ceil();
         let tile_h =
             (6.0 + self.icon_size + 5.0 + self.typo.tile_label_line_h + 3.0 + sub_h + 4.0).ceil();
@@ -758,19 +780,63 @@ impl ScreenLayout {
         let cols = (self.search_grid_bounds.w / (tile_w + 10.0))
             .floor()
             .clamp(3.0, 9.0) as usize;
-        let cw = self.search_grid_bounds.w / cols as f32;
-        let ch = tile_h + 8.0;
-        let col = index % cols;
-        let row = index / cols;
-        let cell = rect(
-            self.search_grid_bounds.x + col as f32 * cw,
-            self.search_grid_bounds.y + row as f32 * ch,
-            cw,
-            ch,
-        );
-        let w = tile_w.min((cw - 6.0).max(32.0));
-        let h = tile_h.min(ch - 2.0);
-        rect(cell.cx() - w * 0.5, cell.cy() - h * 0.5, w, h)
+        let usable_h = self.search_footer_rect().y - self.search_grid_bounds.y;
+        let rows = (usable_h / (tile_h + 8.)).floor().max(1.) as usize;
+        SearchGrid {
+            cols,
+            capacity: cols * rows,
+            tile_w,
+            tile_h,
+        }
+    }
+
+    /// Selection uses the absolute rank, so resizing preserves the active result.
+    pub fn search_page(&self, len: usize, selected: usize) -> ItemPage {
+        let capacity = self.search_grid().capacity;
+        ItemPage::new(len, capacity, selected / capacity)
+    }
+
+    pub fn search_move(&self, len: usize, selected: usize, direction: SearchMove) -> Option<usize> {
+        let last = len.checked_sub(1)?;
+        let i = selected.min(last);
+        let cols = self.search_grid().cols;
+        Some(match direction {
+            SearchMove::First => 0,
+            SearchMove::Last => last,
+            SearchMove::Left => i.saturating_sub(1),
+            SearchMove::Right => (i + 1).min(last),
+            SearchMove::Up => i.checked_sub(cols).unwrap_or(i),
+            SearchMove::Down if i / cols == last / cols => i,
+            SearchMove::Down => i.saturating_add(cols).min(last),
+            SearchMove::Page(delta) => {
+                let page = self.search_page(len, i);
+                (page.step(delta) * page.capacity)
+                    .saturating_add(i % page.capacity)
+                    .min(last)
+            }
+        })
+    }
+
+    pub fn search_hit(&self, len: usize, selected: usize, x: f32, y: f32) -> Option<usize> {
+        self.search_page(len, selected)
+            .items
+            .find(|i| self.search_tile_rect(*i).contains(x, y))
+    }
+
+    /// Absolute result index on its own page, including the folder subtitle.
+    pub fn search_tile_rect(&self, index: usize) -> Rect {
+        let grid = self.search_grid();
+        let index = index % grid.capacity;
+        let cw = self.search_grid_bounds.w / grid.cols as f32;
+        let col = index % grid.cols;
+        let row = index / grid.cols;
+        let w = grid.tile_w.min(cw - 6.);
+        rect(
+            self.search_grid_bounds.x + col as f32 * cw + (cw - w) * 0.5,
+            self.search_grid_bounds.y + row as f32 * (grid.tile_h + 8.) + 4.,
+            w,
+            grid.tile_h,
+        )
     }
 
     pub fn edge_flip_dir(&self, x: f32) -> Option<i32> {

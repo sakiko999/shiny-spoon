@@ -561,6 +561,23 @@
     "evidence": "search_corpus 中先复现别名遮挡与中英文同等长度分数不一致，修复后 6 项通过。"
   },
   {
+    "id": "SEARCH-002",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-core/src/layout.rs",
+      "crates/deck-core/tests/search_pages.rs"
+    ],
+    "depends": [
+      "SEARCH-001",
+      "LAYOUT-005"
+    ],
+    "accept": "搜索结果按显示区域和文字缩放分页，键盘、鼠标与命中索引一致；首尾与缺项不越界。",
+    "evidence": "640×460、225% 字号时已复现第 24 项 y=851。4 项搜索分页测试覆盖 108 组布局、短末页、绝对索引、方向键与空集。Linux 核心测试通过，依赖验收中。"
+  },
+  {
     "id": "TASKBAR-001",
     "milestone": "0.4",
     "priority": 1,
