@@ -364,14 +364,15 @@
     "id": "ARCH-002",
     "milestone": "0.4",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-win/src/scene.rs",
       "crates/deck-win/src/scene"
     ],
     "depends": [],
-    "accept": "提取卡片渲染，以固定 DPI 对比前后截图"
+    "accept": "提取卡片渲染，以固定 DPI 对比前后截图",
+    "evidence": "提取 scene/pages.rs 管理 Bento 卡片与相邻页，逐一比对 72 个方法体一致，交叉构建通过；固定 DPI 截图待验收。"
   },
   {
     "id": "UX-001",
