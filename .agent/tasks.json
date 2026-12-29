@@ -1203,7 +1203,7 @@
     "id": "QA-010",
     "milestone": "0.4",
     "priority": 2,
-    "status": "ready",
+    "status": "done",
     "risk": "L1",
     "scope": [
       "crates/deck-core/tests/taskbar_tooltips.rs"
@@ -1211,7 +1211,8 @@
     "depends": [
       "QA-004"
     ],
-    "accept": "覆盖小屏、超宽屏、不同文字缩放、全宽长标题和放大状态。工具提示必须留在屏内，避开主岛，指向左、右或应用锚点，不改变命中结果。"
+    "accept": "覆盖小屏、超宽屏、不同文字缩放、全宽长标题和放大状态。工具提示必须留在屏内，避开主岛，指向左、右或应用锚点，不改变命中结果。",
+    "evidence": "crates/deck-core/tests/taskbar_tooltips.rs"
   },
   {
     "id": "QA-011",
