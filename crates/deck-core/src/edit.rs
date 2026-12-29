@@ -6,9 +6,19 @@ use std::collections::HashSet;
 
 pub fn ensure_page(board: &mut Board, page_idx: usize) {
     while board.pages.len() <= page_idx {
-        let id = format!("page-{}", board.pages.len() + 1);
-        board.pages.push(Page::new(id));
+        add_empty_page(board);
     }
+}
+
+fn unique_folder_id(board: &Board, seed: &str) -> String {
+    let base = make_id("folder", seed);
+    let mut id = base.clone();
+    let mut suffix = 2;
+    while find_slot_by_id(board, &id).is_some() {
+        id = format!("{base}-{suffix}");
+        suffix += 1;
+    }
+    id
 }
 
 pub fn prune_empty_pages(board: &mut Board) {
@@ -140,7 +150,31 @@ pub fn move_slot(
     true
 }
 
-/// Merge `from` app item with the app slot at `(target_page, target_slot)` to create a new 2×2 folder card.
+/// Both drop operations validate the target kind first. Removing a source
+/// can shift slots on the same page, but never changes a different target's
+/// type. Imported IDs need not be unique, so do not search by the old ID.
+fn take_for_drop(
+    board: &mut Board,
+    from: ItemLocation,
+    page: usize,
+    slot: usize,
+) -> Option<(AppItem, usize)> {
+    let source = match from {
+        ItemLocation::PageSlot { page, slot } => Some((page, slot)),
+        ItemLocation::FolderItem { page, folder, .. } => Some((page, folder)),
+        ItemLocation::Dock { .. } => None,
+    };
+    if source == Some((page, slot)) {
+        return None;
+    }
+    let old_len = board.pages[page].slots.len();
+    let moving = take_app_item(board, from)?;
+    let shift = source.is_some_and(|(p, s)| p == page && s < slot)
+        && board.pages[page].slots.len() < old_len;
+    Some((moving, slot - usize::from(shift)))
+}
+
+/// Merge an app into a new folder and return its position after reflow and pruning.
 pub fn merge_into_folder(
     board: &mut Board,
     from: ItemLocation,
@@ -148,40 +182,25 @@ pub fn merge_into_folder(
     target_slot: usize,
     default_name: &str,
 ) -> Option<(usize, usize)> {
-    if from
-        == (ItemLocation::PageSlot {
-            page: target_page,
-            slot: target_slot,
-        })
-    {
-        return None;
-    }
-    let target_id = match board.pages.get(target_page)?.slots.get(target_slot)? {
-        Slot::App(a) => a.id.clone(),
-        Slot::Folder(_) => return None,
-    };
-
-    let moving = take_app_item(board, from)?;
-    let (tp, ts) = find_slot_by_id(board, &target_id)?;
-    let Slot::App(target_app) = board.pages[tp].slots[ts].clone() else {
-        push_slot_with_overflow(board, tp, ts, Slot::App(moving));
+    let Slot::App(target) = board.pages.get(target_page)?.slots.get(target_slot)? else {
         return None;
     };
-    let folder_id = make_id("folder", &format!("{}-{}", target_app.id, moving.id));
-    let folder = FolderItem {
-        id: folder_id,
+    let target = target.clone();
+    let (moving, slot) = take_for_drop(board, from, target_page, target_slot)?;
+    let folder_id = unique_folder_id(board, &format!("{}-{}", target.id, moving.id));
+    board.pages[target_page].slots[slot] = Slot::Folder(FolderItem {
+        id: folder_id.clone(),
         name: if default_name.is_empty() {
             "Folder".to_string()
         } else {
             default_name.to_string()
         },
         size: FolderSize::Medium,
-        items: vec![target_app, moving],
-    };
-    board.pages[tp].slots[ts] = Slot::Folder(folder);
+        items: vec![target, moving],
+    });
     // Reflow if upgrading 1×1 -> 2×2 pushes past row count.
     let cap = board.settings.capacity();
-    let mut cur = tp;
+    let mut cur = target_page;
     while page_exceeds_rows(
         &board.pages[cur].slots,
         board.settings.cols,
@@ -195,7 +214,7 @@ pub fn merge_into_folder(
         board.pages[cur].slots.insert(0, overflow);
     }
     prune_empty_pages(board);
-    find_slot_by_id(board, &make_id("folder", &format!("{}-{}", target_id, ""))).or(Some((tp, ts)))
+    find_slot_by_id(board, &folder_id)
 }
 
 /// Insert `from` app item (from a page, dock, OR another folder) into `(target_page, target_slot)`.
@@ -205,23 +224,18 @@ pub fn insert_into_folder(
     target_page: usize,
     target_slot: usize,
 ) -> Option<(usize, usize)> {
-    if let ItemLocation::FolderItem { page, folder, .. } = from {
-        if page == target_page && folder == target_slot {
-            return Some((page, folder));
-        }
-    }
-    let target_id = match board.pages.get(target_page)?.slots.get(target_slot)? {
-        Slot::Folder(f) => f.id.clone(),
-        Slot::App(_) => return None,
+    get_folder(board, target_page, target_slot)?;
+    let (moving, slot) = take_for_drop(board, from, target_page, target_slot)?;
+    let Slot::Folder(folder) = &mut board.pages[target_page].slots[slot] else {
+        unreachable!("validated distinct folder target")
     };
-
-    let moving = take_app_item(board, from)?;
-    let (tp, ts) = find_slot_by_id(board, &target_id)?;
-    if let Slot::Folder(f) = &mut board.pages[tp].slots[ts] {
-        f.items.push(moving);
-    }
+    folder.items.push(moving);
+    let page = board.pages[..target_page]
+        .iter()
+        .filter(|p| !p.slots.is_empty())
+        .count();
     prune_empty_pages(board);
-    Some((tp, ts))
+    Some((page, slot))
 }
 
 pub fn reorder_in_folder(
@@ -308,24 +322,16 @@ pub fn create_empty_folder(
     size: FolderSize,
 ) -> (usize, usize) {
     ensure_page(board, page);
-    let seed = format!(
-        "{name}-{}-{}",
-        board.pages[page].slots.len(),
-        std::time::SystemTime::now()
-            .elapsed()
-            .map_or(0, |d| d.as_nanos())
-    );
+    let idx = board.pages[page].slots.len();
+    let id = unique_folder_id(board, &format!("{name}-{page}-{idx}"));
     let folder = FolderItem {
-        id: make_id("folder", &seed),
+        id: id.clone(),
         name: name.to_string(),
         size,
         items: Vec::new(),
     };
-    let idx = board.pages[page].slots.len();
     push_slot_with_overflow(board, page, idx, Slot::Folder(folder));
-    let final_page = board.pages.len().saturating_sub(1).min(page);
-    let final_slot = board.pages[final_page].slots.len().saturating_sub(1);
-    (final_page, final_slot)
+    find_slot_by_id(board, &id).expect("new folder survives overflow")
 }
 
 pub fn move_to_dock(board: &mut Board, from: ItemLocation, dock_index: usize) -> bool {
@@ -499,7 +505,15 @@ pub fn add_app(board: &mut Board, page: usize, item: AppItem) {
 
 pub fn add_empty_page(board: &mut Board) -> usize {
     let idx = board.pages.len();
-    board.pages.push(Page::new(format!("page-{}", idx + 1)));
+    let mut number = idx + 1;
+    loop {
+        let id = format!("page-{number}");
+        if !board.pages.iter().any(|p| p.id == id) {
+            board.pages.push(Page::new(id));
+            break;
+        }
+        number += 1;
+    }
     idx
 }
 

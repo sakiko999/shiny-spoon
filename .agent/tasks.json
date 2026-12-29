@@ -414,6 +414,22 @@
     "evidence": "crates/deck-core/tests/layout_sequences.rs"
   },
   {
+    "id": "LAYOUT-001",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/edit.rs",
+      "crates/deck-core/tests/folder_positions.rs"
+    ],
+    "depends": [
+      "QA-001"
+    ],
+    "accept": "精确定位拖拽目标。重名 ID 不吞应用，源页裁剪和目标溢出后返回真实文件夹位置，错误拖拽不改变布局，新建页面和文件夹 ID 不冲突。",
+    "evidence": "新增 8 例旧实现 7 例失败。修复后 9 例、既有 14 例与 1024 步移动序列通过，等待桌面交互复核。"
+  },
+  {
     "id": "QA-003",
     "milestone": "0.4",
     "priority": 1,
