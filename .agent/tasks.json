@@ -467,6 +467,22 @@
     "evidence": "缩网格或放大卡片后按原有内容顺序定位，启动修复原文件进入历史。8 项分页测试及 Windows 全目标 Clippy 通过，等待交互复核。"
   },
   {
+    "id": "LAYOUT-004",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/edit.rs",
+      "crates/deck-core/tests/regroup.rs"
+    ],
+    "depends": [
+      "QA-001"
+    ],
+    "accept": "重新分组保持桌面项、固定项和不同别名的数量、目标及个性化信息，空文件夹不丢失；首次导入仍去重。",
+    "evidence": "原有别名与空文件夹案例修复前失败。现 4 项分组测试通过，涵盖独立固定、元数据保留、重名、首次去重和幂等。"
+  },
+  {
     "id": "QA-003",
     "milestone": "0.4",
     "priority": 1,

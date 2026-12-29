@@ -746,15 +746,12 @@ pub fn smart_group_apps(apps: Vec<AppItem>) -> Vec<FolderItem> {
             app.name.to_lowercase(),
             app.target.display_summary().to_lowercase()
         );
-        let mut matched = false;
-        for (idx, (_, keywords)) in CATEGORIES.iter().enumerate() {
-            if keywords.iter().any(|kw| hay.contains(kw)) {
-                buckets[idx].1.push(app.clone());
-                matched = true;
-                break;
-            }
-        }
-        if !matched {
+        if let Some(index) = CATEGORIES
+            .iter()
+            .position(|(_, words)| words.iter().any(|word| hay.contains(word)))
+        {
+            buckets[index].1.push(app);
+        } else {
             other.push(app);
         }
     }
@@ -805,37 +802,34 @@ pub fn smart_group_apps(apps: Vec<AppItem>) -> Vec<FolderItem> {
     folders
 }
 
+fn append_folder(board: &mut Board, folder: FolderItem) {
+    let last = board.pages.len() - 1;
+    let index = board.pages[last].slots.len();
+    push_slot_with_overflow(board, last, index, Slot::Folder(folder));
+}
+
 /// Reorganize all apps currently on pages into smart multi-folder Bento cards (preserving Dock).
 pub fn regroup_board_into_folders(board: &mut Board) {
-    let mut all_apps = Vec::new();
-    let mut seen = HashSet::new();
-    for a in &board.dock {
-        seen.insert(a.dedup_key());
-    }
-    for p in board.pages.drain(..) {
-        for s in p.slots {
-            match s {
-                Slot::App(a) => {
-                    if seen.insert(a.dedup_key()) {
-                        all_apps.push(a);
-                    }
-                }
-                Slot::Folder(f) => {
-                    for a in f.items {
-                        if seen.insert(a.dedup_key()) {
-                            all_apps.push(a);
-                        }
-                    }
-                }
-            }
+    let mut apps = Vec::new();
+    let mut empty_cards = Vec::new();
+    // Existing entries can be distinct shortcuts with user names and icons
+    // even when they launch the same target. Only discovery deduplicates.
+    for slot in board.pages.drain(..).flat_map(|page| page.slots) {
+        match slot {
+            Slot::App(app) => apps.push(app),
+            Slot::Folder(folder) if folder.items.is_empty() => empty_cards.push(folder),
+            Slot::Folder(folder) => apps.extend(folder.items),
         }
     }
-    let folders = smart_group_apps(all_apps);
     board.pages.push(Page::new("page-1"));
-    for folder in folders {
-        let idx = board.pages.last().unwrap().slots.len();
-        let last_p = board.pages.len() - 1;
-        push_slot_with_overflow(board, last_p, idx, Slot::Folder(folder));
+    for folder in empty_cards {
+        append_folder(board, folder);
+    }
+    for mut folder in smart_group_apps(apps) {
+        if find_slot_by_id(board, &folder.id).is_some() {
+            folder.id = unique_folder_id(board, &folder.id);
+        }
+        append_folder(board, folder);
     }
     prune_empty_pages(board);
 }
@@ -902,9 +896,7 @@ pub fn populate_initial_board(board: &mut Board, discovered: Vec<AppItem>) {
     }
     let folders = smart_group_apps(rest);
     for folder in folders {
-        let last_p = board.pages.len() - 1;
-        let idx = board.pages[last_p].slots.len();
-        push_slot_with_overflow(board, last_p, idx, Slot::Folder(folder));
+        append_folder(board, folder);
     }
     prune_empty_pages(board);
 }
