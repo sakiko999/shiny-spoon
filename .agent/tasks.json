@@ -900,6 +900,20 @@
     "evidence": "12 项维护测试在 Linux 和 Wine 下的 Windows Python 3.11 通过，包括替换错误、外部修改、已有文件、无效清单和候选目录。强制终止时仍需核对两个文件，见维护手册。"
   },
   {
+    "id": "ASSET-001",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-core/src/obj.rs",
+      "crates/deck-core/tests/obj_geometry.rs"
+    ],
+    "depends": [],
+    "accept": "自定义 OBJ 拒绝非有限值，极小或极大坐标也能计算有限单位法线与包围球，保留原有三角化和负索引，错误包含行号。",
+    "evidence": "原解析器接受 NaN、极小坐标法线错误、极大值溢出已用 3 个失败样本复现。修复后 4 项 obj_geometry、Linux 核心与 Windows GNU 全目标 Clippy 通过。待实际 GPU 上传验证。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

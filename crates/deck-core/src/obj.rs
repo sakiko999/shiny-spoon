@@ -42,7 +42,7 @@ impl Mesh {
                     let x = parse_f32(parts.next(), line_no, "vn.x")?;
                     let y = parse_f32(parts.next(), line_no, "vn.y")?;
                     let z = parse_f32(parts.next(), line_no, "vn.z")?;
-                    normals.push(normalize([x, y, z]));
+                    normals.push(normalize([x, y, z].map(f64::from)));
                 }
                 "f" => {
                     let face_tokens: Vec<&str> = parts.collect();
@@ -85,13 +85,13 @@ impl Mesh {
         if missing_any_normal {
             for tri in indices.as_chunks::<3>().0 {
                 let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-                let p0 = raw_vertices[i0].pos;
-                let p1 = raw_vertices[i1].pos;
-                let p2 = raw_vertices[i2].pos;
+                let p0 = raw_vertices[i0].pos.map(f64::from);
+                let p1 = raw_vertices[i1].pos.map(f64::from);
+                let p2 = raw_vertices[i2].pos.map(f64::from);
                 let fnrm = normalize(cross(sub(p1, p0), sub(p2, p0)));
                 for idx in [i0, i1, i2] {
                     let n = raw_vertices[idx].normal;
-                    if dot(n, n) < 1e-6 {
+                    if n == [0.; 3] {
                         raw_vertices[idx].normal = fnrm;
                     }
                 }
@@ -107,21 +107,21 @@ impl Mesh {
                 max_p[k] = max_p[k].max(v.pos[k]);
             }
         }
-        let center = [
-            (min_p[0] + max_p[0]) * 0.5,
-            (min_p[1] + max_p[1]) * 0.5,
-            (min_p[2] + max_p[2]) * 0.5,
-        ];
-        let mut radius = 0.0f32;
+        // Even two valid f32 coordinates can overflow on subtraction.
+        // Keep intermediate distances in f64 and narrow only the unit result.
+        let center = std::array::from_fn(|k| (f64::from(min_p[k]) + f64::from(max_p[k])) * 0.5);
+        let centered = |v: &Vertex3D| sub(v.pos.map(f64::from), center);
+        let radius = raw_vertices
+            .iter()
+            .map(|v| {
+                let diff = centered(v);
+                dot(diff, diff)
+            })
+            .fold(0.0, f64::max)
+            .sqrt();
+        let inverse = if radius > 0. { 1. / radius } else { 0. };
         for v in &mut raw_vertices {
-            v.pos = sub(v.pos, center);
-            radius = radius.max(dot(v.pos, v.pos).sqrt());
-        }
-        if radius > 1e-6 {
-            let inv = 1.0 / radius;
-            for v in &mut raw_vertices {
-                v.pos = [v.pos[0] * inv, v.pos[1] * inv, v.pos[2] * inv];
-            }
+            v.pos = centered(v).map(|x| (x * inverse) as f32);
         }
 
         Ok(Mesh {
@@ -132,9 +132,14 @@ impl Mesh {
 }
 
 fn parse_f32(tok: Option<&str>, line_no: usize, label: &str) -> Result<f32, String> {
-    tok.ok_or_else(|| format!("line {}: missing {label}", line_no + 1))?
+    let value = tok
+        .ok_or_else(|| format!("line {}: missing {label}", line_no + 1))?
         .parse::<f32>()
-        .map_err(|_| format!("line {}: invalid float for {label}", line_no + 1))
+        .map_err(|_| format!("line {}: invalid float for {label}", line_no + 1))?;
+    if !value.is_finite() {
+        return Err(format!("line {}: non-finite {label}", line_no + 1));
+    }
+    Ok(value)
 }
 
 fn parse_face_token(
@@ -176,23 +181,23 @@ fn resolve_index(raw: &str, len: usize, line_no: usize) -> Result<usize, String>
     Ok(idx as usize)
 }
 
-fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+fn dot(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
-fn cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+fn cross(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [
         a[1] * b[2] - a[2] * b[1],
         a[2] * b[0] - a[0] * b[2],
         a[0] * b[1] - a[1] * b[0],
     ]
 }
-fn normalize(v: [f32; 3]) -> [f32; 3] {
+fn normalize(v: [f64; 3]) -> [f32; 3] {
     let len = dot(v, v).sqrt();
-    if len > 1e-6 {
-        [v[0] / len, v[1] / len, v[2] / len]
+    if len > 0. {
+        v.map(|x| (x / len) as f32)
     } else {
         [0.0, 1.0, 0.0]
     }
