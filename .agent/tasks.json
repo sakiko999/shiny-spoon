@@ -174,13 +174,14 @@
     "id": "QA-002",
     "milestone": "0.4",
     "priority": 0,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "tests/windows"
     ],
     "depends": [],
-    "accept": "隔离的交互式 Win11 快照下试用与退出，核对任务栏、图标和 AppBar，记录前置条件"
+    "accept": "隔离的交互式 Win11 快照下试用与退出，核对任务栏、图标和 AppBar，记录前置条件",
+    "evidence": "tests/windows/trial.py 已检查非 Windows 拒绝路径，等待单屏 Windows 11 交互式快照验收"
   },
   {
     "id": "SHELL-002",
