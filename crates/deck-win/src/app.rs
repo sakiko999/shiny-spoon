@@ -158,6 +158,7 @@ pub struct App {
     appbar_fullscreen: bool,
     session_locked: bool,
     zorder_followups_left: u8,
+    shell_followups_left: u8,
 
     // Desktop interactive state
     current_page: usize,
@@ -289,6 +290,7 @@ impl App {
             appbar_fullscreen: false,
             session_locked: false,
             zorder_followups_left: 0,
+            shell_followups_left: 0,
             current_page: 0,
             edit_mode: false,
             search_query: String::new(),
@@ -925,12 +927,24 @@ impl App {
         }
     }
 
-    fn handle_explorer_restarted(&mut self) {
-        let tb_active = self.taskbar_ui.is_some();
+    fn refresh_shell_surfaces(&mut self) {
+        self.tray.refresh();
         if !self.trial {
-            shell_native::rehide_after_explorer_restart(tb_active, true);
-            set_timer(self.host, TIMER_REHIDE_FOLLOWUP, 1200);
+            // TaskbarCreated can precede the desktop list view by several seconds.
+            // Retry on the existing shell timer without recapturing native state.
+            self.shell_followups_left = 8;
+            shell_native::rehide_after_explorer_restart(self.taskbar_ui.is_some(), true);
         }
+        if self.desktop_mode == DesktopMode::Desktop {
+            sync_desktop_zorder(self.desktop);
+            self.schedule_zorder_guard();
+        }
+    }
+
+    fn handle_explorer_restarted(&mut self) {
+        self.appbar_fullscreen = false;
+        self.refresh_shell_surfaces();
+        let tb_active = self.taskbar_ui.is_some();
         // Recreate AppBar registration since Explorer dropped all old registrations.
         if tb_active && !self.trial {
             self.work_area_strip = None;
@@ -943,11 +957,7 @@ impl App {
                 self.strip_updated_at = Some(Instant::now());
             }
         }
-        self.tray.re_add();
-        if self.desktop_mode == DesktopMode::Desktop {
-            sync_desktop_zorder(self.desktop);
-            self.schedule_zorder_guard();
-        }
+        self.refresh_fullscreen_and_power();
     }
 
     fn check_work_area_strip(&mut self) {

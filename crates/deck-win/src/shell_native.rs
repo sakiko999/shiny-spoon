@@ -15,7 +15,7 @@ use std::io;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use windows::core::{w, PCWSTR, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, RECT, WPARAM};
@@ -422,8 +422,10 @@ pub fn rehide_after_explorer_restart(hide_taskbar: bool, hide_desktop_icons: boo
         }
         if hide_taskbar && state.taskbar_hidden {
             hide_taskbar_windows_now();
-            set_explorer_appbar_state(ABS_AUTOHIDE);
-            hide_taskbar_windows_now();
+            if query_explorer_appbar_state() & ABS_AUTOHIDE == 0 {
+                set_explorer_appbar_state(ABS_AUTOHIDE);
+                hide_taskbar_windows_now();
+            }
         }
     });
 }
@@ -566,21 +568,17 @@ pub fn toggle_show_desktop() -> bool {
 /// Automatically released when dropped or if the owning process terminates.
 pub struct WorkAreaStrip {
     owner_hwnd: isize,
+    callback_msg: u32,
+    registered: Arc<AtomicBool>,
 }
 
 impl WorkAreaStrip {
     pub fn new(owner_hwnd: isize, callback_msg: u32) -> Self {
-        enqueue_shell_job(move || {
-            if !owns_taskbar() {
-                return;
-            }
-            let mut abd = appbar_data(hwnd(owner_hwnd));
-            abd.uCallbackMessage = callback_msg;
-            unsafe {
-                SHAppBarMessage(ABM_NEW, &mut abd);
-            }
-        });
-        Self { owner_hwnd }
+        Self {
+            owner_hwnd,
+            callback_msg,
+            registered: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     pub fn set(&self, m: &MonitorInfo, bottom_px: i32) {
@@ -592,15 +590,28 @@ impl WorkAreaStrip {
             bottom: m.y + m.h,
         };
         let owner = self.owner_hwnd;
+        let callback = self.callback_msg;
+        let registered = Arc::clone(&self.registered);
         enqueue_shell_job(move || {
-            if !owns_taskbar() {
+            if !owns_taskbar() || !unsafe { IsWindow(Some(hwnd(owner))).as_bool() } {
                 return;
             }
             let mut abd = appbar_data(hwnd(owner));
+            if !registered.load(Ordering::Acquire) {
+                abd.uCallbackMessage = callback;
+                // Explorer may not yet accept new AppBars on TaskbarCreated.
+                if unsafe { SHAppBarMessage(ABM_NEW, &mut abd) } == 0 {
+                    return;
+                }
+                registered.store(true, Ordering::Release);
+            }
             abd.uEdge = ABE_BOTTOM;
             abd.rc = rc;
             unsafe {
-                SHAppBarMessage(ABM_SETPOS, &mut abd);
+                if SHAppBarMessage(ABM_SETPOS, &mut abd) == 0 {
+                    SHAppBarMessage(ABM_REMOVE, &mut abd);
+                    registered.store(false, Ordering::Release);
+                }
             }
         });
     }
@@ -609,6 +620,9 @@ impl WorkAreaStrip {
     pub fn is_uncovered(&self, m: &MonitorInfo, bottom_px: i32) -> bool {
         if bottom_px <= 0 {
             return false;
+        }
+        if !self.registered.load(Ordering::Acquire) {
+            return true;
         }
         let mut info = MONITORINFO {
             cbSize: std::mem::size_of::<MONITORINFO>() as u32,
@@ -622,7 +636,11 @@ impl WorkAreaStrip {
 impl Drop for WorkAreaStrip {
     fn drop(&mut self) {
         let owner = self.owner_hwnd;
+        let registered = Arc::clone(&self.registered);
         enqueue_shell_job(move || {
+            if !registered.swap(false, Ordering::AcqRel) {
+                return;
+            }
             let mut abd = appbar_data(hwnd(owner));
             unsafe {
                 SHAppBarMessage(ABM_REMOVE, &mut abd);

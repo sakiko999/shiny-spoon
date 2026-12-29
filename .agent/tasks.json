@@ -309,6 +309,25 @@
     "evidence": "重启与解锁观察脚本要求真实 PID 变更、会话状态变化、托盘区域、桌面和原日志完整。Linux 判定测试与 Wine ABI 检查通过，未运行 Win11 VM。"
   },
   {
+    "id": "SHELL-007",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "review",
+    "risk": "L4",
+    "scope": [
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app/input.rs",
+      "crates/deck-win/src/tray.rs",
+      "crates/deck-win/src/shell_native.rs"
+    ],
+    "depends": [
+      "SHELL-003",
+      "SHELL-006"
+    ],
+    "accept": "Explorer 重建或解锁后重试失败的托盘和 AppBar 注册。检查恢复日志，保留首次快照，试用不接管。",
+    "evidence": "定时重试失败注册，解锁和 Explorer 重启后重新校验。Windows GNU 全目标 Clippy 与 Wine 通知图标失败、恢复测试通过，实机待验。"
+  },
+  {
     "id": "SHELL-004",
     "milestone": "0.4",
     "priority": 0,

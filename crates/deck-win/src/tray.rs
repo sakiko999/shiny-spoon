@@ -8,7 +8,7 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
-    NOTIFYICONDATAW,
+    NOTIFYICONDATAW, NOTIFY_ICON_MESSAGE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreateIconIndirect, CreatePopupMenu, DestroyIcon, DestroyMenu, GetCursorPos,
@@ -36,6 +36,17 @@ pub const CMD_BG_CYBER: usize = 1103;
 pub const CMD_BG_CRYSTAL: usize = 1104;
 pub const CMD_BG_STUDIO: usize = 1105;
 
+// Explorer may have lost an existing icon or retained one across a lock.
+// Never delete a working notification icon on an ambiguous response.
+fn publish_icon(added: bool, mut send: impl FnMut(NOTIFY_ICON_MESSAGE) -> bool) -> bool {
+    let commands = if added {
+        [NIM_MODIFY, NIM_ADD]
+    } else {
+        [NIM_ADD, NIM_MODIFY]
+    };
+    send(commands[0]) || send(commands[1])
+}
+
 pub struct TrayIcon {
     host: isize,
     icon: HICON,
@@ -52,7 +63,7 @@ impl TrayIcon {
             tooltip: tooltip.to_string(),
             added: false,
         };
-        tray.add(tooltip);
+        tray.refresh();
         tray
     }
 
@@ -73,28 +84,22 @@ impl TrayIcon {
         nid
     }
 
-    fn add(&mut self, tooltip: &str) {
-        let nid = self.data(tooltip);
-        unsafe {
-            self.added = Shell_NotifyIconW(NIM_ADD, &nid).as_bool();
-        }
+    pub fn refresh(&mut self) {
+        let nid = self.data(&self.tooltip);
+        self.added = publish_icon(self.added, |command| unsafe {
+            Shell_NotifyIconW(command, &nid).as_bool()
+        });
     }
 
-    /// Re-registers the notification icon after Windows Explorer restarts (`TaskbarCreated`).
-    pub fn re_add(&mut self) {
-        self.added = false;
-        let tip = self.tooltip.clone();
-        self.add(&tip);
+    pub fn retry_if_missing(&mut self) {
+        if !self.added {
+            self.refresh();
+        }
     }
 
     pub fn set_tooltip(&mut self, tooltip: &str) {
         self.tooltip = tooltip.to_string();
-        if self.added {
-            let nid = self.data(tooltip);
-            unsafe {
-                let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
-            }
-        }
+        self.refresh();
     }
 
     pub fn show_menu(&self, active_bg: &BackgroundKind, startup: bool) {
@@ -294,5 +299,33 @@ fn create_tray_hicon() -> HICON {
         let _ = DeleteObject(color_bmp.into());
         let _ = DeleteObject(mask_bmp.into());
         hicon
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notification_retries_on_a_lost_shell_without_duplicate_adds() {
+        let mut calls = Vec::new();
+        let mut attempt = |present, available, exists| {
+            publish_icon(present, |command| {
+                calls.push(command);
+                available && (command == NIM_MODIFY) == exists
+            })
+        };
+        let first = attempt(false, true, false);
+        assert!(first);
+        let restarting = attempt(first, false, false);
+        assert!(!restarting);
+        let recovered = attempt(restarting, true, false);
+        assert!(recovered);
+        assert!(attempt(recovered, true, true));
+        assert!(attempt(recovered, true, false));
+        assert_eq!(
+            calls,
+            [NIM_ADD, NIM_MODIFY, NIM_ADD, NIM_ADD, NIM_MODIFY, NIM_MODIFY, NIM_ADD]
+        );
     }
 }

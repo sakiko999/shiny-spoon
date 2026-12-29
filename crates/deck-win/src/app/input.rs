@@ -44,9 +44,9 @@ impl App {
             WinEvent::SettingChanged => self.handle_settings_change(),
             WinEvent::SessionLocked(locked) => {
                 self.session_locked = locked;
-                if !locked && self.desktop_mode == DesktopMode::Desktop {
-                    sync_desktop_zorder(self.desktop);
-                    self.schedule_zorder_guard();
+                if !locked {
+                    self.refresh_shell_surfaces();
+                    self.check_work_area_strip();
                 }
                 self.refresh_fullscreen_and_power();
             }
@@ -277,6 +277,16 @@ impl App {
                 }
             }
             TIMER_SHELL_CHECK => {
+                if !self.session_locked {
+                    self.tray.retry_if_missing();
+                    if self.shell_followups_left > 0 && !self.trial {
+                        self.shell_followups_left -= 1;
+                        shell_native::rehide_after_explorer_restart(
+                            self.taskbar_ui.is_some(),
+                            true,
+                        );
+                    }
+                }
                 if self.desktop_mode == DesktopMode::Desktop {
                     sync_desktop_zorder(self.desktop);
                 }
