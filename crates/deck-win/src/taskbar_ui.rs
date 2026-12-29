@@ -1581,30 +1581,13 @@ impl TaskbarUi {
         }
     }
 
-    /// Moves the dragged pinned icon and returns the target pin index inside `board.dock`.
-    pub fn update_pin_drag(
-        &mut self,
-        cursor_dip: (f32, f32),
-        vx_dip: f32,
-        pinned_count: usize,
-        motion: Motion,
-    ) -> Option<usize> {
-        let h = self.held.as_ref()?;
-        let _ = h.at(cursor_dip.0 * self.scale, cursor_dip.1 * self.scale);
-        let lean = (vx_dip * 0.022).clamp(-12.0, 12.0);
-        let _ = h.lean(lean, motion.swing());
-        if pinned_count == 0 {
-            return None;
+    /// Move the held visual. The final destination is hit-tested on release.
+    pub fn update_pin_drag(&mut self, cursor_dip: (f32, f32), vx_dip: f32, motion: Motion) {
+        if let Some(h) = self.held.as_ref() {
+            let _ = h.at(cursor_dip.0 * self.scale, cursor_dip.1 * self.scale);
+            let lean = (vx_dip * 0.022).clamp(-12.0, 12.0);
+            let _ = h.lean(lean, motion.swing());
         }
-        let max_pin = pinned_count.min(self.layout.app_slots.len());
-        let mut target = max_pin.saturating_sub(1);
-        for (i, slot) in self.layout.app_slots.iter().take(max_pin).enumerate() {
-            if cursor_dip.0 < slot.cx() {
-                target = i;
-                break;
-            }
-        }
-        Some(target)
     }
 
     pub fn end_pin_drag(&mut self, motion: Motion) {

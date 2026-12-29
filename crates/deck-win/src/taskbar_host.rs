@@ -35,11 +35,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, SetLayeredWindowAttributes, SetPropW, SetWindowPos, ShowWindow,
     SwitchToThisWindow, CS_DBLCLKS, HWND_TOPMOST, IDC_ARROW, LWA_ALPHA, MA_NOACTIVATE,
     SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOREDRAW, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE,
-    SW_SHOWNOACTIVATE, WA_INACTIVE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CLOSE, WM_KEYDOWN,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEACTIVATE,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSCOMMAND, WNDCLASSEXW,
-    WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP,
+    SW_SHOWNOACTIVATE, WA_INACTIVE, WM_ACTIVATE, WM_CANCELMODE, WM_CAPTURECHANGED, WM_CLOSE,
+    WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
+    WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SYSCOMMAND,
+    WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
 pub const TASKBAR_SHOW_CLASS: PCWSTR = w!("SmoothDeckTaskbarShow");
@@ -425,8 +425,13 @@ unsafe extern "system" fn taskbar_input_wnd_proc(
             }
             DefWindowProcW(h, msg, w, l)
         }
+        WM_CANCELMODE => {
+            push_event(WinEvent::TaskbarCaptureLost);
+            DefWindowProcW(h, msg, w, l)
+        }
         WM_KEYDOWN => {
             if w.0 == 0x1B {
+                push_event(WinEvent::TaskbarCaptureLost);
                 push_event(WinEvent::TaskbarDismissPopovers);
                 return LRESULT(0);
             }

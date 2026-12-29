@@ -79,6 +79,7 @@ struct DragState {
     preview_page: usize,
 }
 
+#[derive(Debug, PartialEq, Eq)]
 enum PressKind {
     Item {
         loc: ItemLocation,
@@ -86,12 +87,14 @@ enum PressKind {
         on_delete_badge: bool,
     },
     FolderHeader {
+        item_id: String,
         page: usize,
         slot: usize,
         on_delete: bool,
         on_resize: bool,
     },
     FolderOverflow {
+        item_id: String,
         page: usize,
         slot: usize,
     },
@@ -114,7 +117,6 @@ struct PendingTaskbarPress {
 
 struct TaskbarPinDrag {
     from_pin_idx: usize,
-    target_pin_idx: usize,
     last_x: f32,
     last_time: Instant,
 }

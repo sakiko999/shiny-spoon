@@ -69,6 +69,7 @@ impl App {
                 self.session_locked = locked;
                 if locked {
                     self.cancel_drag();
+                    self.on_taskbar_capture_lost();
                 } else {
                     self.background_policy.refresh_power();
                     self.reconcile_monitor();
@@ -116,6 +117,10 @@ impl App {
     }
 
     fn on_key(&mut self, vk: u16) {
+        if vk == 0x1B && (self.tb_pin_drag.is_some() || self.pending_tb_press.is_some()) {
+            self.on_taskbar_capture_lost();
+            return;
+        }
         if vk == 0x1B
             && (self.dragging.is_some()
                 || self.pending_press.is_some()
@@ -126,6 +131,9 @@ impl App {
         }
         if self.dragging.is_some() || self.dim_drag_origin.is_some() {
             return;
+        }
+        if self.pending_press.is_some() {
+            self.cancel_drag();
         }
         if self.open_folder.is_some() && matches!(vk, 0x21 | 0x22 | 0x25 | 0x27) {
             if self.drawer.is_none() && self.context_menu.is_none() {
@@ -246,6 +254,9 @@ impl App {
         }
         if self.drawer.is_some() {
             return;
+        }
+        if self.pending_press.is_some() {
+            self.cancel_drag();
         }
         self.open_folder = None;
         self.search_focused = true;

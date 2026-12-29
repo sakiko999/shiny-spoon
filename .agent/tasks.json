@@ -746,6 +746,27 @@
     "evidence": "已接入菜单与溢出列表的滚轮和分页按钮，复用页码控件，刷新命中区域并限制非左键执行命令。Windows GNU 全目标 Clippy 与 Wine 下 22 项 deck-win 测试通过，待原生合成、焦点与真实窗口回归。"
   },
   {
+    "id": "INPUT-001",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app/input.rs",
+      "crates/deck-win/src/app/desktop_input.rs",
+      "crates/deck-win/src/app/taskbar_input.rs",
+      "crates/deck-win/src/taskbar_ui.rs",
+      "crates/deck-win/src/taskbar_host.rs"
+    ],
+    "depends": [
+      "LAYOUT-008",
+      "TASKBAR-003"
+    ],
+    "accept": "失效点击、释放到别处与取消拖拽不得删除或误启动应用。任务栏拖动仅在可见固定项区域内提交，支持 Esc 和丢失捕获。",
+    "evidence": "按下与松开校验位置、身份和按钮类型；任务栏拖放以释放时实际固定项为准，跨屏释放丢弃。新增 4 项，Windows GNU 全目标 Clippy 与 Wine 下 26 项单元测试通过。待真实鼠标捕获和双屏验证。"
+  },
+  {
     "id": "PERF-001",
     "milestone": "0.4",
     "priority": 1,

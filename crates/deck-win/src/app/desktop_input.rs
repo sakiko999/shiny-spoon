@@ -34,6 +34,50 @@ enum HitTarget {
     },
 }
 
+impl HitTarget {
+    /// Resolve the identity on both press and release. A badge and its
+    /// underlying app are distinct actions, even at the same location.
+    fn press(self, board: &deck_core::Board, edit_mode: bool) -> Option<PressKind> {
+        let folder_id = |page, slot| get_folder(board, page, slot).map(|f| f.id.clone());
+        Some(match self {
+            Self::Item {
+                loc,
+                item_id,
+                on_delete_badge,
+            } => PressKind::Item {
+                loc,
+                item_id,
+                on_delete_badge: edit_mode && on_delete_badge,
+            },
+            Self::FolderHeader {
+                page,
+                slot,
+                on_delete,
+                on_resize,
+            } => PressKind::FolderHeader {
+                page,
+                slot,
+                item_id: folder_id(page, slot)?,
+                on_delete,
+                on_resize,
+            },
+            Self::FolderOverflow { page, slot } => PressKind::FolderOverflow {
+                page,
+                slot,
+                item_id: folder_id(page, slot)?,
+            },
+            Self::FolderEmpty { page, slot } if edit_mode => PressKind::FolderHeader {
+                page,
+                slot,
+                item_id: folder_id(page, slot)?,
+                on_delete: false,
+                on_resize: false,
+            },
+            Self::FolderEmpty { .. } => return None,
+        })
+    }
+}
+
 impl DragState {
     pub(super) fn flip_preview(&mut self, pages: usize) -> bool {
         let direction = std::mem::take(&mut self.edge_dir).signum();
@@ -45,6 +89,11 @@ impl DragState {
         self.preview_page = next;
         changed
     }
+}
+
+// Captured coordinates are local physical pixels and may be on another monitor.
+fn on_surface(x: i32, y: i32, width: i32, height: i32) -> bool {
+    (0..width).contains(&x) && (0..height).contains(&y)
 }
 
 impl App {
@@ -91,6 +140,7 @@ impl App {
                         slot,
                         on_delete: false,
                         on_resize: false,
+                        ..
                     } => Some(ItemLocation::PageSlot { page, slot }),
                     _ => None,
                 }
@@ -112,6 +162,12 @@ impl App {
             d.last_time = now;
 
             self.scene.move_drag_visual((dx, dy), vx, m);
+            if !on_surface(x, y, self.monitor.w, self.monitor.h) {
+                d.edge_dir = 0;
+                kill_timer(self.host, TIMER_EDGE_FLIP);
+                self.scene.set_merge_target(None, m);
+                return;
+            }
 
             let intent = resolve_drag_intent(
                 &self.scene.layout,
@@ -161,7 +217,8 @@ impl App {
     }
 
     pub(super) fn on_press(&mut self, btn: MouseBtn, x: i32, y: i32) {
-        if self.dragging.is_some() || self.dim_drag_origin.is_some() {
+        if self.dragging.is_some() || self.pending_press.is_some() || self.dim_drag_origin.is_some()
+        {
             if btn == MouseBtn::Right {
                 self.cancel_drag();
             }
@@ -315,62 +372,18 @@ impl App {
             self.dirty = true;
         }
 
-        // Board / Dock / Folder Card hit testing
         if let Some(target) = self.hit_test_board((dx, dy)) {
-            match target {
-                HitTarget::Item {
-                    loc,
-                    item_id,
-                    on_delete_badge,
-                } => {
-                    self.scene.set_pressed(&item_id, true, motion);
-                    self.pending_press = Some(PendingPress {
-                        kind: PressKind::Item {
-                            loc,
-                            item_id,
-                            on_delete_badge,
-                        },
-                        start_dip: (dx, dy),
-                    });
-                    if !self.edit_mode && !on_delete_badge {
+            if let Some(kind) = target.press(&self.board, self.edit_mode) {
+                if let PressKind::Item { ref item_id, .. } = kind {
+                    self.scene.set_pressed(item_id, true, motion);
+                    if !self.edit_mode {
                         set_timer(self.host, TIMER_LONG_PRESS, 450);
                     }
                 }
-                HitTarget::FolderHeader {
-                    page,
-                    slot,
-                    on_delete,
-                    on_resize,
-                } => {
-                    self.pending_press = Some(PendingPress {
-                        kind: PressKind::FolderHeader {
-                            page,
-                            slot,
-                            on_delete,
-                            on_resize,
-                        },
-                        start_dip: (dx, dy),
-                    });
-                }
-                HitTarget::FolderOverflow { page, slot } => {
-                    self.pending_press = Some(PendingPress {
-                        kind: PressKind::FolderOverflow { page, slot },
-                        start_dip: (dx, dy),
-                    });
-                }
-                HitTarget::FolderEmpty { page, slot } => {
-                    if self.edit_mode {
-                        self.pending_press = Some(PendingPress {
-                            kind: PressKind::FolderHeader {
-                                page,
-                                slot,
-                                on_delete: false,
-                                on_resize: false,
-                            },
-                            start_dip: (dx, dy),
-                        });
-                    }
-                }
+                self.pending_press = Some(PendingPress {
+                    kind,
+                    start_dip: (dx, dy),
+                });
             }
             return;
         }
@@ -390,6 +403,10 @@ impl App {
         kill_timer(self.host, TIMER_LONG_PRESS);
         kill_timer(self.host, TIMER_EDGE_FLIP);
 
+        if !on_surface(x, y, self.monitor.w, self.monitor.h) {
+            self.cancel_drag();
+            return;
+        }
         if self.dim_drag_origin.take().is_some() {
             self.save();
             return;
@@ -419,6 +436,17 @@ impl App {
             return;
         };
 
+        if let PressKind::Item { ref item_id, .. } = p.kind {
+            self.scene.set_pressed(item_id, false, motion);
+        }
+        if !matches!(p.kind, PressKind::SearchItem { .. }) {
+            let released = self
+                .hit_test_board((dx, dy))
+                .and_then(|t| t.press(&self.board, self.edit_mode));
+            if released.as_ref() != Some(&p.kind) {
+                return;
+            }
+        }
         match p.kind {
             PressKind::SearchItem { idx } => {
                 if self.search_active()
@@ -433,7 +461,7 @@ impl App {
                     self.launch_and_maybe_demote(&res.item);
                 }
             }
-            PressKind::FolderOverflow { page, slot } => {
+            PressKind::FolderOverflow { page, slot, .. } => {
                 self.show_folder(page, slot);
             }
             PressKind::FolderHeader {
@@ -441,6 +469,7 @@ impl App {
                 slot,
                 on_delete,
                 on_resize,
+                ..
             } => {
                 if self.edit_mode && on_delete {
                     remove_item(&mut self.board, ItemLocation::PageSlot { page, slot });
@@ -465,7 +494,6 @@ impl App {
                 item_id,
                 on_delete_badge,
             } => {
-                self.scene.set_pressed(&item_id, false, motion);
                 if self.edit_mode && on_delete_badge {
                     self.scene.trigger_dip(&item_id, motion);
                     remove_item(&mut self.board, loc);
@@ -876,5 +904,75 @@ mod tests {
         }
         assert_eq!(drag.preview_page, 0);
         assert_eq!(b, original);
+    }
+
+    #[test]
+    fn captured_pointer_on_a_neighbor_is_not_a_desktop_drop() {
+        for (x, y, inside) in [
+            (0, 0, true),
+            (1919, 1079, true),
+            (-1, 40, false),
+            (1920, 40, false),
+            (300, -1, false),
+            (0, 1080, false),
+        ] {
+            assert_eq!(on_surface(x, y, 1920, 1080), inside);
+        }
+    }
+
+    #[test]
+    fn a_release_must_match_the_original_item_and_action() {
+        let board = Board::default();
+        let target = |slot, id: &str, delete| {
+            HitTarget::Item {
+                loc: ItemLocation::PageSlot { page: 0, slot },
+                item_id: id.into(),
+                on_delete_badge: delete,
+            }
+            .press(&board, true)
+        };
+        let pressed = target(0, "a", true);
+        assert_eq!(pressed, target(0, "a", true));
+        assert_ne!(pressed, target(0, "a", false));
+        assert_ne!(pressed, target(0, "b", true));
+        assert_ne!(pressed, target(1, "a", true));
+        assert_ne!(pressed, None);
+        let normal = HitTarget::Item {
+            loc: ItemLocation::Dock { index: 1 },
+            item_id: "a".into(),
+            on_delete_badge: true,
+        }
+        .press(&board, false);
+        assert!(matches!(
+            normal,
+            Some(PressKind::Item {
+                on_delete_badge: false,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn card_replacement_or_resize_control_cannot_confirm_a_delete() {
+        use deck_core::edit::create_empty_folder;
+        use deck_core::{FolderSize, Slot};
+        let mut board = Board::default();
+        create_empty_folder(&mut board, 0, "first", FolderSize::Medium);
+        let header = |delete, resize| HitTarget::FolderHeader {
+            page: 0,
+            slot: 0,
+            on_delete: delete,
+            on_resize: resize,
+        };
+        let pressed = header(true, false).press(&board, true);
+        assert!(pressed.is_some());
+        assert_ne!(pressed, header(false, true).press(&board, true));
+        let Slot::Folder(f) = &mut board.pages[0].slots[0] else {
+            panic!()
+        };
+        f.id = "second".into();
+        assert_ne!(pressed, header(true, false).press(&board, true));
+        board.pages[0].slots.clear();
+        assert_eq!(header(true, false).press(&board, true), None);
     }
 }

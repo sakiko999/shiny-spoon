@@ -14,10 +14,30 @@ use crate::window::{
 use deck_core::edit::{pin_app_to_dock, reorder_dock_pin, unpin_from_dock_by_key};
 use deck_core::model::{make_id, AppItem};
 use deck_core::taskbar::{
-    build_chrome_context_menu, build_item_context_menu, SystemButton, TaskbarHit, TaskbarMenuCmd,
+    build_chrome_context_menu, build_item_context_menu, hit_test_taskbar, SystemButton,
+    TaskbarEntry, TaskbarHit, TaskbarLayout, TaskbarMenuCmd,
 };
 use std::time::Instant;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+
+/// Accept only visible pins under the release point. Re-check the source
+/// identity in case the row was rebuilt while the pointer was captured.
+fn pin_target(
+    layout: &TaskbarLayout,
+    entries: &[TaskbarEntry],
+    point: (f32, f32),
+    source: usize,
+    key: &str,
+) -> Option<usize> {
+    let moved = entries.iter().find(|e| e.pin_index == Some(source))?;
+    if moved.key != key {
+        return None;
+    }
+    let TaskbarHit::AppSlot { index, .. } = hit_test_taskbar(layout, entries, point)? else {
+        return None;
+    };
+    entries.get(index)?.pin_index
+}
 
 impl App {
     fn taskbar_dip(&self, x: i32, y: i32) -> (f32, f32) {
@@ -50,7 +70,6 @@ impl App {
                     }
                     self.tb_pin_drag = Some(TaskbarPinDrag {
                         from_pin_idx: pin_idx,
-                        target_pin_idx: pin_idx,
                         last_x: dx,
                         last_time: Instant::now(),
                     });
@@ -71,11 +90,7 @@ impl App {
             drag.last_x = dx;
             drag.last_time = now;
             if let Some(ref mut ui) = self.taskbar_ui {
-                if let Some(slot_idx) =
-                    ui.update_pin_drag((dx, dy), vx, self.board.dock.len(), motion)
-                {
-                    drag.target_pin_idx = slot_idx;
-                }
+                ui.update_pin_drag((dx, dy), vx, motion);
             }
             return;
         }
@@ -152,6 +167,10 @@ impl App {
     }
 
     pub(super) fn on_taskbar_press(&mut self, btn: MouseBtn, x: i32, y: i32) {
+        if self.pending_tb_press.is_some() || self.tb_pin_drag.is_some() {
+            self.on_taskbar_capture_lost();
+            return;
+        }
         let (dx, dy) = self.taskbar_dip(x, y);
         self.last_tb_cursor_dip = (dx, dy);
         let motion = self.motion();
@@ -335,7 +354,8 @@ impl App {
         self.update_frame_timer();
     }
 
-    pub(super) fn on_taskbar_release(&mut self, btn: MouseBtn, _x: i32, _y: i32) {
+    pub(super) fn on_taskbar_release(&mut self, btn: MouseBtn, x: i32, y: i32) {
+        let point = self.taskbar_dip(x, y);
         if btn != MouseBtn::Left {
             return;
         }
@@ -348,10 +368,22 @@ impl App {
             if let Some(ref mut ui) = self.taskbar_ui {
                 ui.end_pin_drag(motion);
             }
-            self.pending_tb_press = None;
+            let destination = self.pending_tb_press.take().and_then(|press| {
+                let key = press.entry_key?;
+                if self.board.dock.get(drag.from_pin_idx)?.id != key {
+                    return None;
+                }
+                pin_target(
+                    self.taskbar_ui.as_ref()?.layout(),
+                    &self.taskbar_entries,
+                    point,
+                    drag.from_pin_idx,
+                    &key,
+                )
+            });
             self.taskbar_dirty = true;
-            if drag.from_pin_idx != drag.target_pin_idx
-                && reorder_dock_pin(&mut self.board, drag.from_pin_idx, drag.target_pin_idx)
+            if destination
+                .is_some_and(|index| reorder_dock_pin(&mut self.board, drag.from_pin_idx, index))
             {
                 self.save();
                 self.refresh_windows();
@@ -365,6 +397,14 @@ impl App {
             return;
         };
 
+        let released = self
+            .taskbar_ui
+            .as_ref()
+            .and_then(|ui| hit_test_taskbar(ui.layout(), &self.taskbar_entries, point));
+        if released.as_ref() != Some(&press.hit) {
+            self.update_frame_timer();
+            return;
+        }
         match press.hit {
             TaskbarHit::HomeButton => {
                 if let Some(ref ui) = self.taskbar_ui {
@@ -597,5 +637,61 @@ impl App {
             TaskbarMenuCmd::RestoreNativeShell => self.restore_and_quit(),
             TaskbarMenuCmd::ExitSmoothDeck => self.should_quit = true,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use deck_core::{
+        taskbar::{compute_taskbar_layout, merge_taskbar_entries, ClockMetrics, RunningWindow},
+        AppTarget,
+    };
+
+    #[test]
+    fn pin_release_uses_current_visible_neighbors_and_rejects_stale_sources() {
+        let pins: Vec<_> = (0..3)
+            .map(|id| AppItem {
+                id: id.to_string(),
+                name: id.to_string(),
+                target: AppTarget::ShellApp {
+                    aumid: id.to_string(),
+                },
+                icon_path: None,
+                accent_hex: None,
+            })
+            .collect();
+        let running = RunningWindow {
+            hwnd: 1,
+            title: "note".into(),
+            exe_path: "notepad.exe".into(),
+            aumid: None,
+            is_active: true,
+            is_minimized: false,
+            is_flashing: false,
+            monitor_idx: 0,
+        };
+        let entries = merge_taskbar_entries(&pins, &[running], &[]);
+        let layout = compute_taskbar_layout(
+            1920.,
+            1080.,
+            1.,
+            &entries,
+            ClockMetrics::estimated(1., 10, 8),
+        );
+        let target = |x, y, source| pin_target(&layout, &entries, (x, y), 0, source);
+        let destination = layout.app_slots[2];
+        assert_eq!(target(destination.cx(), destination.cy(), "0"), Some(2));
+        assert_eq!(
+            target(destination.right() - 1., destination.cy(), "0"),
+            Some(2)
+        );
+        assert_eq!(target(destination.cx(), 0., "0"), None);
+        assert_eq!(target(layout.home_btn.cx(), destination.cy(), "0"), None);
+        assert_eq!(
+            target(layout.app_slots[3].cx(), destination.cy(), "0"),
+            None
+        );
+        assert_eq!(target(destination.cx(), destination.cy(), "stale"), None);
     }
 }
