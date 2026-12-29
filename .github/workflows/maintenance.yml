@@ -70,6 +70,8 @@ jobs:
             Do not modify files. Use existing dependencies only. No network,
             external commands or unsafe Rust in tests. CI runs verification separately.
             Approved assignment from main: ${{ needs.plan.outputs.task }}
+      - name: Format the standalone test before verification
+        run: rustfmt --edition 2021 --config skip_children=true proposal.rs
       - uses: actions/upload-artifact@v4
         with:
           name: proposal
@@ -96,6 +98,10 @@ jobs:
         run: |
           python3 scripts/queue_tasks.py install "$TASK" "$RUNNER_TEMP/proposal/proposal.rs"
           cargo fmt --all -- --check
+          test_name=$(python3 -c 'import json,os,pathlib; print(next(pathlib.Path(t["scope"][0]).stem for t in json.load(open(".agent/tasks.json")) if t["id"] == os.environ["TASK"]))')
+          set -o pipefail
+          cargo test --locked -p deck-core --test "$test_name" | tee "$RUNNER_TEMP/test-results"
+          grep -Eq '^test result: ok[.] [1-9][0-9]* passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/test-results"
           cargo test --locked -p deck-core
 
   publish:
