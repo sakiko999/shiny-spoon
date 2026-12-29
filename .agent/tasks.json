@@ -264,6 +264,19 @@
     "evidence": "新增回滚 VM 专用 6 场景验证，记录清理前各屏工作区与进程等证据。Linux 3 项判定与 Wine Windows Python 4 项通过，Linux 拒绝接管。Windows 11 VM 实测未执行。"
   },
   {
+    "id": "QA-006",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "done",
+    "risk": "L1",
+    "scope": [
+      "crates/deck-core/src/store.rs"
+    ],
+    "depends": [],
+    "accept": "保留原子写失败用例断言，修正 Clippy 全目标对测试模块顺序的报错。",
+    "evidence": "只移动测试模块；cargo test -p deck-core --lib 与 Windows GNU Clippy --all-targets 通过。"
+  },
+  {
     "id": "SHELL-003",
     "milestone": "0.4",
     "priority": 0,

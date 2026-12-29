@@ -220,30 +220,6 @@ fn archive_damaged(path: &Path, bytes: &[u8]) -> io::Result<()> {
     unreachable!()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn failed_replace_leaves_previous_file_intact() {
-        let dir = std::env::temp_dir().join(format!("deck-replace-{}", std::process::id()));
-        fs::create_dir(&dir).unwrap();
-        let path = dir.join("board.json");
-        fs::write(&path, b"old").unwrap();
-        let error = replace_with(&path, b"new", |tmp, dest| {
-            assert_eq!(fs::read(tmp).unwrap(), b"new");
-            assert_eq!(fs::read(dest).unwrap(), b"old");
-            Err(io::ErrorKind::PermissionDenied.into())
-        })
-        .unwrap_err();
-        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
-        assert_eq!(fs::read(&path).unwrap(), b"old");
-        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
-        fs::remove_file(path).unwrap();
-        fs::remove_dir(dir).unwrap();
-    }
-}
-
 pub fn format_hotkey(h: HotkeySpec) -> String {
     let mut parts = Vec::new();
     if h.modifiers & MOD_WIN != 0 {
@@ -272,5 +248,29 @@ fn vk_label(vk: u32) -> String {
         0x30..=0x39 | 0x41..=0x5A => ((vk as u8) as char).to_string(),
         0xC0 => "`".into(),
         _ => format!("VK_{vk:02X}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn failed_replace_leaves_previous_file_intact() {
+        let dir = std::env::temp_dir().join(format!("deck-replace-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("board.json");
+        fs::write(&path, b"old").unwrap();
+        let error = replace_with(&path, b"new", |tmp, dest| {
+            assert_eq!(fs::read(tmp).unwrap(), b"new");
+            assert_eq!(fs::read(dest).unwrap(), b"old");
+            Err(io::ErrorKind::PermissionDenied.into())
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(fs::read(&path).unwrap(), b"old");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_file(path).unwrap();
+        fs::remove_dir(dir).unwrap();
     }
 }
