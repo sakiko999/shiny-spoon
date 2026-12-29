@@ -499,6 +499,26 @@
     "evidence": "修复前第 67 项越界且第二页拖拽命中第一页。4 项分页测试与原 14 项通过，覆盖 12 组屏幕和文字缩放、503 项及末页空位。"
   },
   {
+    "id": "LAYOUT-006",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app/input.rs",
+      "crates/deck-win/src/app/desktop_input.rs",
+      "crates/deck-win/src/scene.rs",
+      "crates/deck-win/src/scene/pager.rs",
+      "README.md"
+    ],
+    "depends": [
+      "LAYOUT-005"
+    ],
+    "accept": "打开大文件夹能用页码按钮、滚轮、键盘翻页。仅绘制和命中当前页，末页删除、关闭和标题编辑状态正确。",
+    "evidence": "分页和命中统一，增加鼠标、键盘翻页及模态事件隔离。Wine 下 14 项单测通过，含首页/末页按钮、删除末项和缩放后页码收敛。实机视觉待验。"
+  },
+  {
     "id": "QA-003",
     "milestone": "0.4",
     "priority": 1,

@@ -98,6 +98,12 @@ impl App {
     }
 
     fn on_key(&mut self, vk: u16) {
+        if self.open_folder.is_some() && matches!(vk, 0x21 | 0x22 | 0x25 | 0x27) {
+            if self.drawer.is_none() && self.context_menu.is_none() {
+                self.step_folder(if matches!(vk, 0x21 | 0x25) { -1 } else { 1 });
+            }
+            return;
+        }
         match vk {
             // VK_ESCAPE
             0x1B => {
@@ -201,6 +207,7 @@ impl App {
         if self.drawer.is_some() {
             return;
         }
+        self.open_folder = None;
         self.search_focused = true;
         self.search_query.push(ch);
         self.update_search();

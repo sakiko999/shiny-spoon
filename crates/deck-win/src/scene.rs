@@ -1,4 +1,6 @@
+mod pager;
 mod pages;
+use pager::Pager;
 
 use crate::background::BackgroundEngine;
 use crate::icons::{monogram_colors, IconStore};
@@ -94,6 +96,7 @@ pub enum HitAction {
     FocusItemName,
     ScrollAddList(i32),
     FolderTitleEdit,
+    StepFolder(isize),
     ContextAction(ContextCmd),
 }
 
@@ -1605,6 +1608,7 @@ impl Scene {
         search_focused: bool,
         search_results: &[SearchResult],
         open_folder: Option<(usize, usize)>,
+        folder_page: usize,
         editing_folder_card: Option<(usize, usize)>,
         folder_editing_title: bool,
         folder_title_draft: &str,
@@ -1636,10 +1640,14 @@ impl Scene {
         self.sync_dots(board, current_page, searching);
         self.sync_dock(board, icons, edit_mode, dragging_id, motion);
         self.sync_search(searching, search_results, &board.background.active, icons);
+        if open_folder.is_some() {
+            self.hits.clear(); // No click-through to the desktop while a modal is open.
+        }
         self.sync_folder(
             board,
             icons,
             open_folder,
+            folder_page,
             edit_mode,
             folder_editing_title,
             folder_title_draft,
@@ -2169,6 +2177,7 @@ impl Scene {
         board: &Board,
         icons: &mut IconStore,
         open_folder: Option<(usize, usize)>,
+        folder_page: usize,
         edit_mode: bool,
         editing_title: bool,
         title_draft: &str,
@@ -2231,6 +2240,14 @@ impl Scene {
         }
 
         let title_r = l.folder_title_rect(modal);
+        let page = l.folder_page(folder.items.len(), folder_page);
+        let pager =
+            (page.count > 1 && !editing_title).then(|| Pager::at_right(title_r, page.count));
+        let mut title_hit = title_r;
+        if let Some(nav) = pager {
+            title_hit.w = (nav.previous.x - title_r.x - 12.).max(1.);
+            nav.add_hits(&mut self.hits, &page, HitAction::StepFolder);
+        }
         let tw_dip = snap_dip(title_r.w, k);
         let th_dip = snap_dip(title_r.h, k);
         let tp = px(title_r, k);
@@ -2246,6 +2263,8 @@ impl Scene {
         };
         let mut hh = Hasher64::new();
         hh.mix_str(shown_title);
+        hh.mix_u64(page.index as u64);
+        hh.mix_u64(page.count as u64);
         hh.mix_bool(editing_title);
         hh.mix_f32(tw_dip);
         hh.mix_f32(th_dip);
@@ -2261,9 +2280,12 @@ impl Scene {
                     p.fill(p.area().inset(24.0, 2.0), 12.0, pal.well);
                     p.stroke(p.area().inset(24.0, 2.0), 12.0, 1.2, pal.accent.alpha(0.75));
                 }
+                if let Some(nav) = pager {
+                    nav.paint(p, title_r, &page, &pal);
+                }
                 p.text(
                     shown_title,
-                    p.area(),
+                    rect(0., 0., title_hit.w, th_dip),
                     TextStyle {
                         size: t.modal_title_size,
                         weight: 600,
@@ -2275,7 +2297,7 @@ impl Scene {
             });
         }
         self.hits.push(HitZone {
-            rect: title_r,
+            rect: title_hit,
             action: HitAction::FolderTitleEdit,
         });
         if editing_title {
@@ -2298,9 +2320,12 @@ impl Scene {
         let mut alive = HashSet::new();
         let count = folder.items.len();
         let icon_sz = snap_dip(l.icon_size, k);
-        for (i, item) in folder.items.iter().enumerate() {
-            let id = item.id.clone();
-            alive.insert(id.clone());
+        for i in page.items {
+            let item = &folder.items[i];
+            let mut id = item.id.clone();
+            while !alive.insert(id.clone()) {
+                id.push('#');
+            }
             let r = l.folder_item_rect(modal, i, count);
             let ir = rect(
                 snap_dip((r.w - icon_sz) * 0.5, k),

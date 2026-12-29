@@ -102,6 +102,7 @@ visibility and taskbar recovery.
 |---|---|
 | `Alt + Space` (default) / Tray Left-Click | Toggle SmoothDeck Overlay ↔ persistent Desktop |
 | `Ctrl + Alt + Shift + Q` | Exit normal mode and restore Explorer |
+| Folder arrows, mouse wheel, `Page Up` / `Page Down` or `←` / `→` | Navigate large folders without turning the desktop page |
 | `Win + D` / Taskbar Home or Show Desktop | Show Desktop (reveals SmoothDeck Bento Desktop above `Progman`) |
 | Middle-Click or `Ctrl` + Click Taskbar Home | Summon Overlay and focus Spotlight Search |
 | Right-Click Taskbar Icon / Bar Chrome | Window actions (Focus, Minimize, New Instance, Pin/Unpin, Close) or SmoothDeck menu |

@@ -170,6 +170,7 @@ pub struct App {
     search_focused: bool,
     search_results: Vec<SearchResult>,
     open_folder: Option<(usize, usize)>,
+    folder_page: usize,
     editing_folder_card: Option<(usize, usize)>,
     folder_editing_title: bool,
     folder_title_draft: String,
@@ -315,6 +316,7 @@ impl App {
             search_focused: false,
             search_results: Vec::new(),
             open_folder: None,
+            folder_page: 0,
             editing_folder_card: None,
             folder_editing_title: false,
             folder_title_draft: String::new(),
@@ -486,7 +488,46 @@ impl App {
         }
     }
 
+    fn show_folder(&mut self, page: usize, slot: usize) {
+        self.open_folder = Some((page, slot));
+        self.folder_page = 0;
+        self.folder_editing_title = false;
+        self.dirty = true;
+    }
+
+    fn step_folder(&mut self, delta: isize) {
+        if self.dragging.is_some() || self.pending_press.is_some() || self.folder_editing_title {
+            return;
+        }
+        if let Some((p, s)) = self.open_folder {
+            if let Some(folder) = get_folder(&self.board, p, s) {
+                let page = self
+                    .scene
+                    .layout
+                    .folder_page(folder.items.len(), self.folder_page);
+                let next = page.step(delta);
+                if next != page.index {
+                    self.folder_page = next;
+                    self.scene.set_hover(None, self.motion());
+                    self.dirty = true;
+                }
+            }
+        }
+    }
+
     fn sync_scene(&mut self) {
+        if let Some((p, s)) = self.open_folder {
+            if let Some(folder) = get_folder(&self.board, p, s) {
+                self.folder_page = self
+                    .scene
+                    .layout
+                    .folder_page(folder.items.len(), self.folder_page)
+                    .index;
+            } else {
+                self.open_folder = None;
+                self.folder_editing_title = false;
+            }
+        }
         if self.current_page >= self.board.pages.len() {
             self.current_page = self.board.pages.len().saturating_sub(1);
         }
@@ -501,6 +542,7 @@ impl App {
             self.search_focused,
             &self.search_results,
             self.open_folder,
+            self.folder_page,
             self.editing_folder_card,
             self.folder_editing_title,
             &self.folder_title_draft,
@@ -1435,7 +1477,11 @@ impl App {
                     self.dirty = true;
                 }
             }
+            HitAction::StepFolder(delta) => self.step_folder(delta),
             HitAction::FolderTitleEdit => {
+                if self.folder_editing_title {
+                    return;
+                }
                 if let Some((fp, fs)) = self.open_folder {
                     if let Some(f) = get_folder(&self.board, fp, fs) {
                         self.folder_title_draft = f.name.clone();
@@ -1474,8 +1520,7 @@ impl App {
             }
             ContextCmd::OpenFolderModal => {
                 if let Some(ItemLocation::PageSlot { page, slot }) = target {
-                    self.open_folder = Some((page, slot));
-                    self.folder_editing_title = false;
+                    self.show_folder(page, slot);
                 }
             }
             ContextCmd::EditItem => {

@@ -396,9 +396,7 @@ impl App {
                 }
             }
             PressKind::FolderOverflow { page, slot } => {
-                self.open_folder = Some((page, slot));
-                self.folder_editing_title = false;
-                self.dirty = true;
+                self.show_folder(page, slot);
             }
             PressKind::FolderHeader {
                 page,
@@ -421,9 +419,7 @@ impl App {
                         self.dirty = true;
                     }
                 } else {
-                    self.open_folder = Some((page, slot));
-                    self.folder_editing_title = false;
-                    self.dirty = true;
+                    self.show_folder(page, slot);
                 }
             }
             PressKind::Item {
@@ -459,9 +455,7 @@ impl App {
                             .cloned()
                         {
                             Some(Slot::Folder(_)) => {
-                                self.open_folder = Some((page, slot));
-                                self.folder_editing_title = false;
-                                self.dirty = true;
+                                self.show_folder(page, slot);
                             }
                             Some(Slot::App(app)) => {
                                 self.scene.trigger_hop(&app.id, motion);
@@ -625,7 +619,13 @@ impl App {
             }
             return;
         }
-        if self.open_folder.is_some() || !self.search_query.trim().is_empty() {
+        if self.open_folder.is_some() {
+            if self.drawer.is_none() && self.context_menu.is_none() && delta != 0 {
+                self.step_folder(if delta > 0 { -1 } else { 1 });
+            }
+            return;
+        }
+        if !self.search_query.trim().is_empty() {
             return;
         }
         if delta < 0 && self.current_page + 1 < self.board.pages.len() {
@@ -653,7 +653,9 @@ impl App {
         if let Some((fp, fs)) = self.open_folder {
             if let Some(f) = get_folder(&self.board, fp, fs) {
                 let modal = l.folder_modal_rect(f.items.len());
-                for (i, item) in f.items.iter().enumerate() {
+                let page = l.folder_page(f.items.len(), self.folder_page);
+                for i in page.items {
+                    let item = &f.items[i];
                     let r = l.folder_item_rect(modal, i, f.items.len());
                     if r.contains(pt.0, pt.1) {
                         let icon_r = rect(
