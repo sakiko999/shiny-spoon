@@ -4,19 +4,38 @@ use std::io::{self, Write};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-pub fn load_board(path: &Path) -> Board {
-    let Ok(bytes) = fs::read_to_string(path) else {
-        return Board::default();
+/// Only a missing layout means first launch. Callers must not write defaults
+/// back over an unreadable layout or a schema from a newer application.
+pub fn load_board(path: &Path) -> io::Result<Board> {
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Board::default()),
+        Err(error) => return Err(error),
     };
-    let mut board: Board = match serde_json::from_str(&bytes) {
-        Ok(b) => b,
-        Err(_) => return Board::default(),
-    };
+    let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, error);
+    // Board's serde defaults otherwise turn an unrelated object into an empty layout.
+    let document: serde_json::Value = serde_json::from_slice(&bytes).map_err(invalid)?;
+    if !document
+        .get("pages")
+        .is_some_and(serde_json::Value::is_array)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "missing layout pages",
+        ));
+    }
+    let mut board: Board = serde_json::from_slice(&bytes).map_err(invalid)?;
+    if !(1..=crate::BOARD_VERSION).contains(&board.version) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("unsupported layout version {}", board.version),
+        ));
+    }
     board.settings.sanitize();
     if board.pages.is_empty() {
         board.pages.push(crate::model::Page::new("page-1"));
     }
-    board
+    Ok(board)
 }
 
 /// Create a sibling exclusively, flush it, then replace the destination in one rename.

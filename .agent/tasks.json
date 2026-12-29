@@ -113,15 +113,17 @@
     "id": "STORAGE-002",
     "milestone": "0.4",
     "priority": 0,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-core/src/store.rs",
       "crates/deck-win/src/app.rs",
+      "crates/deck-core/tests/core_tests.rs",
       "crates/deck-core/tests/storage.rs"
     ],
     "depends": [],
-    "accept": "区分首次启动、损坏和未来版本，后两者不写回且报告原因"
+    "accept": "区分首次启动、损坏和未来版本，后两者不写回且报告原因",
+    "evidence": "tests/storage.rs 覆盖损坏、首次启动和不支持的版本；Windows 提示与文件占用测试待验证"
   },
   {
     "id": "STORAGE-003",

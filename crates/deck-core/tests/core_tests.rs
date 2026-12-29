@@ -347,7 +347,7 @@ fn atomic_save_load_and_frosted_glass_serialization() {
     board.settings.bg_quality = BgQuality::High;
     save_board(&tmp, &board).expect("save succeeds");
 
-    let loaded = load_board(&tmp);
+    let loaded = load_board(&tmp).unwrap();
     assert_eq!(loaded.background.active, BackgroundKind::FrostedGlass);
     assert_eq!(loaded.settings.ui_scale, 1.15);
     assert_eq!(loaded.settings.bg_quality, BgQuality::High);

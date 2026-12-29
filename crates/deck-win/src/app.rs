@@ -185,16 +185,30 @@ pub struct App {
     should_quit: bool,
 }
 
+fn layout_error(error: std::io::Error) -> windows::core::Error {
+    let message = format!("Could not load or save {}. Back up the file and check its format and permissions before restarting SmoothDeck.\n\n{error}", board_path().display());
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
+        let _ = MessageBoxW(
+            None,
+            &HSTRING::from(&message),
+            windows::core::w!("SmoothDeck"),
+            MB_ICONERROR,
+        );
+    }
+    windows::core::Error::new(windows::Win32::Foundation::E_FAIL, message)
+}
+
 impl App {
     pub fn new(trial: bool) -> windows::core::Result<Self> {
+        let mut board = load_board(&board_path()).map_err(layout_error)?;
         let host = create_host_window()?;
         let monitor = monitor_primary();
         let desktop = create_desktop_window(&monitor)?;
 
-        let mut board = load_board(&board_path());
         let catalog = discover_installed_apps();
         populate_initial_board(&mut board, catalog.clone());
-        let _ = save_board(&board_path(), &board);
+        save_board(&board_path(), &board).map_err(layout_error)?;
 
         let text_scale = text_scale_factor();
         let dark = effective_dark(&board.settings);
@@ -387,7 +401,17 @@ impl App {
     }
 
     fn save(&self) {
-        let _ = save_board(&board_path(), &self.board);
+        // A single notification per failed-save streak avoids repeated dialogs
+        // when an edit gesture produces multiple saves.
+        use std::sync::atomic::{AtomicBool, Ordering};
+        static WARNED: AtomicBool = AtomicBool::new(false);
+        match save_board(&board_path(), &self.board) {
+            Ok(()) => WARNED.store(false, Ordering::Relaxed),
+            Err(error) if !WARNED.swap(true, Ordering::Relaxed) => {
+                let _ = layout_error(error);
+            }
+            Err(_) => {}
+        }
     }
 
     fn update_search(&mut self) {
