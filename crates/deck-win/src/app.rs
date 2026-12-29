@@ -657,7 +657,7 @@ impl App {
             self.folder_editing_title,
             &self.folder_title_draft,
             self.drawer.as_ref(),
-            self.drawer_scroll,
+            &mut self.drawer_scroll,
             &self.catalog,
             self.context_menu.as_ref(),
             dragging_id.as_deref(),

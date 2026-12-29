@@ -1658,6 +1658,25 @@
     "evidence": "旧逻辑关闭时清空点击区域但保留相同画面的签名。现在所有控件随实际绘制共同发布，复用要求坐标、签名和图形设备一致。Wine 55 项 Windows 单测与 Clippy 通过，含连续开关、零签名、设备失效与同尺寸平移。待 Win11 操作验收。"
   },
   {
+    "id": "DRAWER-002",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/scene.rs",
+      "crates/deck-win/src/scene/drawer_cache.rs",
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app/desktop_input.rs",
+      "tests/windows/README.md"
+    ],
+    "depends": [
+      "DRAWER-001"
+    ],
+    "accept": "滚动内容变短或窗口放大后立即修正滚动位置，不能留下空白末页。滑块、按钮与编辑光标受相同可见区域约束，标题栏和底边不能触发裁切掉的控件。",
+    "evidence": "新高度和内容长度会修正滚动并在接收下一次输入前重绘。控件、滑块及光标共享裁切边界。测试扫描 266 个控件位置与 261 个指针高度，覆盖内容缩短和正常滚动。Wine 57 项 Windows 单测及 Clippy 通过，待 Win11 视觉验收。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

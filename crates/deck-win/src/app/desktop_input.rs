@@ -327,7 +327,7 @@ impl App {
 
         // Dim scrim slider
         if let Some(sr) = self.scene.drawer_slider() {
-            if sr.inset(-4.0, -6.0).contains(dx, dy) {
+            if sr.inset(-4.0, 0.0).contains(dx, dy) {
                 self.dim_drag_origin = Some(self.board.background.dim_opacity);
                 let frac = ((dx - sr.x) / sr.w.max(1.0)).clamp(0.0, 1.0);
                 self.board.background.dim_opacity = frac * 0.78;

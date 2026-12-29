@@ -2,7 +2,7 @@ mod catalog;
 mod drawer_cache;
 mod keys;
 mod menu;
-use drawer_cache::DrawerCache;
+use drawer_cache::{visible_part, visible_slider, DrawerCache};
 use keys::TileKeys;
 pub(crate) use menu::ContextMenuState;
 mod pager;
@@ -1651,7 +1651,7 @@ impl Scene {
         folder_editing_title: bool,
         folder_title_draft: &str,
         drawer: Option<&DrawerMode>,
-        drawer_scroll: f32,
+        drawer_scroll: &mut f32,
         catalog: &[AppItem],
         menu: Option<&ContextMenuState>,
         dragging_id: Option<&str>,
@@ -1698,7 +1698,12 @@ impl Scene {
             dragging_id,
             motion,
         );
-        self.sync_drawer(board, icons, drawer, drawer_scroll, catalog, motion);
+        self.sync_drawer(board, icons, drawer, *drawer_scroll, catalog, motion);
+        // Removing content or growing the visible area may shrink the range.
+        // Repaint at the corrected offset before accepting more input.
+        if self.drawer_cache.adjust_scroll(drawer_scroll) {
+            self.sync_drawer(board, icons, drawer, *drawer_scroll, catalog, motion);
+        }
         self.sync_menu(menu, motion);
     }
 
@@ -2725,15 +2730,11 @@ impl Scene {
             let mut y = body_top - drawer_scroll;
 
             let push_hit = |hits: &mut Vec<HitZone>, r: Rect, action: HitAction| {
-                if r.bottom() >= body_top && r.y <= body_rect.bottom() {
-                    let clamped_y = r.y.max(body_top);
-                    let clamped_b = r.bottom().min(body_rect.bottom());
-                    if clamped_b > clamped_y {
-                        hits.push(HitZone {
-                            rect: rect(dr.x + r.x, dr.y + clamped_y, r.w, clamped_b - clamped_y),
-                            action,
-                        });
-                    }
+                if let Some(hit) = visible_part(r, body_rect) {
+                    hits.push(HitZone {
+                        rect: hit.offset(dr.x, dr.y),
+                        action,
+                    });
                 }
             };
 
@@ -2874,9 +2875,8 @@ impl Scene {
                         pal.accent,
                     );
                     p.circle(track_r.x + track_r.w * frac, track_r.cy(), 8.0, pal.text);
-                    if slider_r.bottom() >= body_top && slider_r.y <= body_rect.bottom() {
-                        local_slider = Some(slider_r.offset(dr.x, dr.y));
-                    }
+                    local_slider = visible_slider(slider_r, body_rect)
+                        .map(|visible| visible.offset(dr.x, dr.y));
 
                     let par_r = rect(slider_r.right() + 10.0, y, par_w, dm.chip_h);
                     p.fill(
@@ -3262,12 +3262,15 @@ impl Scene {
                     let ch = (t.drawer_input_size * 1.40)
                         .min(dm.input_h - 14.0)
                         .max(16.0);
-                    caret_pos = Some(rect(
-                        (dr.x + field.x + 12.0 + tw + 1.0).min(dr.x + field.right() - 10.0),
-                        dr.y + field.cy() - ch * 0.5,
-                        2.0,
-                        ch,
-                    ));
+                    caret_pos = visible_part(
+                        rect(
+                            (dr.x + field.x + 12.0 + tw + 1.0).min(dr.x + field.right() - 10.0),
+                            dr.y + field.cy() - ch * 0.5,
+                            2.0,
+                            ch,
+                        ),
+                        body_rect.offset(dr.x, dr.y),
+                    );
                     y += dm.input_h + 12.0;
 
                     paint_section(p, &mut y, "Target");
