@@ -73,3 +73,141 @@ fn windows_sharing_violation_keeps_original_layout() {
     fs::remove_file(path).unwrap();
     fs::remove_dir(dir).unwrap();
 }
+
+struct Profile(std::path::PathBuf);
+
+impl Profile {
+    fn new(label: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("deck-{label}-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+    fn file(&self) -> std::path::PathBuf {
+        self.0.join("board.json")
+    }
+    fn backup(&self, slot: usize) -> std::path::PathBuf {
+        self.0.join(format!("board.json.{slot}.bak"))
+    }
+    fn save(&self, label: &str) -> std::io::Result<()> {
+        let mut board = Board::default();
+        board.pages[0].id = label.to_owned();
+        deck_core::store::save_board_with_backups(&self.file(), &board)
+    }
+}
+
+impl Drop for Profile {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).unwrap();
+    }
+}
+
+#[test]
+fn rotation_keeps_three_readable_layouts_without_churning_on_unchanged_saves() {
+    let profile = Profile::new("rotation");
+    for label in ["a", "b", "c", "d", "e", "e", "e"] {
+        profile.save(label).unwrap();
+    }
+    for (slot, expected) in [(1, "d"), (2, "c"), (3, "b")] {
+        let recovered = load_board(&profile.backup(slot)).unwrap();
+        assert_eq!(recovered.pages[0].id, expected);
+    }
+    assert_eq!(fs::read_dir(&profile.0).unwrap().count(), 4);
+    assert!(deck_core::store::restore_board_backup(&profile.file()).is_err());
+    assert_eq!(load_board(&profile.file()).unwrap().pages[0].id, "e");
+}
+
+#[test]
+fn explicit_recovery_skips_bad_backups_and_preserves_damaged_bytes() {
+    let profile = Profile::new("recover");
+    for label in ["a", "b", "c", "d"] {
+        profile.save(label).unwrap();
+    }
+    let path = profile.file();
+    let damaged = [0xff, b'{'];
+    fs::write(&path, damaged).unwrap();
+    fs::write(profile.backup(1), b"truncated").unwrap();
+    assert!(load_board(&path).is_err());
+    assert!(profile.save("accidental default").is_err());
+    assert_eq!(fs::read(&path).unwrap(), damaged);
+    assert_eq!(
+        deck_core::store::restore_board_backup(&path).unwrap(),
+        profile.backup(2)
+    );
+    assert_eq!(load_board(&path).unwrap().pages[0].id, "b");
+    let archived = profile.0.join("board.json.damaged.1");
+    assert_eq!(fs::read(&archived).unwrap(), damaged);
+    fs::write(&path, b"{").unwrap();
+    deck_core::store::restore_board_backup(&path).unwrap();
+    assert_eq!(fs::read(&archived).unwrap(), damaged);
+    assert_eq!(
+        fs::read(profile.0.join("board.json.damaged.2")).unwrap(),
+        b"{"
+    );
+}
+
+#[test]
+fn missing_primary_with_history_requires_explicit_recovery() {
+    let profile = Profile::new("lost");
+    profile.save("original").unwrap();
+    profile.save("updated").unwrap();
+    let path = profile.file();
+    fs::remove_file(&path).unwrap();
+    assert!(load_board(&path).is_err());
+    assert!(profile.save("accidental default").is_err());
+    assert!(!path.exists());
+    deck_core::store::restore_board_backup(&path).unwrap();
+    assert_eq!(load_board(&path).unwrap().pages[0].id, "original");
+}
+
+#[test]
+fn recovery_refuses_unknown_future_format_even_when_payload_is_incompatible() {
+    let profile = Profile::new("future");
+    profile.save("before").unwrap();
+    profile.save("after").unwrap();
+    let future = br#"{"version":999,"pages":{"new":true}}"#;
+    fs::write(profile.file(), future).unwrap();
+    assert!(deck_core::store::restore_board_backup(&profile.file()).is_err());
+    assert!(profile.save("downgrade").is_err());
+    assert_eq!(fs::read(profile.file()).unwrap(), future);
+    assert_eq!(
+        load_board(&profile.backup(1)).unwrap().pages[0].id,
+        "before"
+    );
+}
+
+#[test]
+fn backup_failure_and_exhausted_history_leave_primary_untouched() {
+    let profile = Profile::new("blocked");
+    profile.save("original").unwrap();
+    fs::create_dir(profile.backup(1)).unwrap();
+    assert!(profile.save("change").is_err());
+    assert_eq!(load_board(&profile.file()).unwrap().pages[0].id, "original");
+    fs::remove_dir(profile.backup(1)).unwrap();
+    fs::write(profile.file(), b"invalid").unwrap();
+    fs::write(profile.backup(2), b"also invalid").unwrap();
+    assert!(deck_core::store::restore_board_backup(&profile.file()).is_err());
+    assert_eq!(fs::read(profile.file()).unwrap(), b"invalid");
+}
+
+#[cfg(windows)]
+#[test]
+fn retry_after_sharing_violation_does_not_evict_another_generation() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let profile = Profile::new("busy-profile");
+    for label in ["a", "b", "c"] {
+        profile.save(label).unwrap();
+    }
+    let file = fs::OpenOptions::new()
+        .read(true)
+        .share_mode(1)
+        .open(profile.file())
+        .unwrap();
+    assert!(profile.save("d").is_err());
+    assert!(profile.save("d").is_err());
+    drop(file);
+    assert_eq!(load_board(&profile.file()).unwrap().pages[0].id, "c");
+    profile.save("d").unwrap();
+    for (n, label) in [(1, "c"), (2, "b"), (3, "a")] {
+        assert_eq!(load_board(&profile.backup(n)).unwrap().pages[0].id, label);
+    }
+}

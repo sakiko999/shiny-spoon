@@ -129,7 +129,7 @@
     "id": "STORAGE-003",
     "milestone": "0.4",
     "priority": 0,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-core/src/store.rs",
@@ -139,7 +139,8 @@
       "STORAGE-001",
       "STORAGE-002"
     ],
-    "accept": "轮换三份可读备份，模拟主文件损坏后可恢复"
+    "accept": "轮换三份可读备份，模拟主文件损坏后可恢复",
+    "evidence": "tests/storage.rs 在 Linux 通过 7 项，在 Wine 运行 Windows GNU 通过 9 项，含共享冲突重试。等待 Windows 原生验收。"
   },
   {
     "id": "STORAGE-004",
@@ -155,6 +156,26 @@
       "STORAGE-002"
     ],
     "accept": "历史样本升级后固定项和分组保持不变，重复迁移幂等"
+  },
+  {
+    "id": "STORAGE-005",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/store.rs",
+      "crates/deck-core/tests/migration.rs",
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/main.rs",
+      "crates/deck-win/src/guard.rs",
+      "README.md"
+    ],
+    "depends": [
+      "STORAGE-003",
+      "STORAGE-004"
+    ],
+    "accept": "桌面保存使用轮换备份，--recover-layout 仅在主程序退出后显式恢复，拒绝替换有效或更新版本的布局。启动迁移保留原始历史快照。"
   },
   {
     "id": "SHELL-001",

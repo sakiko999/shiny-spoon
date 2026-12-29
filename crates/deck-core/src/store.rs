@@ -1,20 +1,54 @@
 use crate::model::{Board, HotkeySpec, MOD_ALT, MOD_CONTROL, MOD_SHIFT, MOD_WIN};
 use std::fs;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Only a missing layout means first launch. Callers must not write defaults
-/// back over an unreadable layout or a schema from a newer application.
+fn sibling(path: &Path, suffix: &str) -> PathBuf {
+    let mut name = path.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
+}
+
+fn backups(path: &Path) -> [PathBuf; 3] {
+    [1, 2, 3].map(|index| sibling(path, &format!(".{index}.bak")))
+}
+
+fn read_optional(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn read_primary(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    let bytes = read_optional(path)?;
+    if bytes.is_none() {
+        for backup in backups(path) {
+            if backup.try_exists()? {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "layout missing, backups available. Run smoothdeck --recover-layout",
+                ));
+            }
+        }
+    }
+    Ok(bytes)
+}
+
+/// Only a missing layout without any history means first launch.
 pub fn load_board(path: &Path) -> io::Result<Board> {
-    let bytes = match fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Board::default()),
-        Err(error) => return Err(error),
-    };
+    match read_primary(path)? {
+        Some(bytes) => decode_board(&bytes),
+        None => Ok(Board::default()),
+    }
+}
+
+fn decode_board(bytes: &[u8]) -> io::Result<Board> {
     let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, error);
     // Board's serde defaults otherwise turn an unrelated object into an empty layout.
-    let document: serde_json::Value = serde_json::from_slice(&bytes).map_err(invalid)?;
+    let document: serde_json::Value = serde_json::from_slice(bytes).map_err(invalid)?;
     if !document
         .get("pages")
         .is_some_and(serde_json::Value::is_array)
@@ -24,7 +58,7 @@ pub fn load_board(path: &Path) -> io::Result<Board> {
             "missing layout pages",
         ));
     }
-    let mut board: Board = serde_json::from_slice(&bytes).map_err(invalid)?;
+    let mut board: Board = serde_json::from_slice(bytes).map_err(invalid)?;
     if !(1..=crate::BOARD_VERSION).contains(&board.version) {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
@@ -75,10 +109,112 @@ fn replace_with(
     }
 }
 
+fn encode_board(board: &Board) -> io::Result<Vec<u8>> {
+    if !(1..=crate::BOARD_VERSION).contains(&board.version) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "unsupported layout version",
+        ));
+    }
+    serde_json::to_vec_pretty(board).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
+}
+
+/// Atomic single-file export. The application profile uses save_board_with_backups.
 pub fn save_board(path: &Path, board: &Board) -> io::Result<()> {
-    let json = serde_json::to_vec_pretty(board)
-        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-    write_atomic(path, &json)
+    write_atomic(path, &encode_board(board)?)
+}
+
+/// Commit a profile change while retaining the previous three valid layouts.
+/// The caller owns the profile mutex. Never rotate unreadable primary data into
+/// history, and do not consume a history slot when starting without edits.
+pub fn save_board_with_backups(path: &Path, board: &Board) -> io::Result<()> {
+    let next = encode_board(board)?;
+    if let Some(previous) = read_primary(path)? {
+        if previous == next {
+            return Ok(());
+        }
+        decode_board(&previous)?;
+        let [latest, middle, oldest] = backups(path);
+        let first = read_optional(&latest)?;
+        // A retry after a failed commit may already have a backup of this
+        // exact primary. Don't evict another known-good generation.
+        if first.as_deref() != Some(&previous) {
+            if let Some(first) = first.filter(|bytes| decode_board(bytes).is_ok()) {
+                // Move old snapshots by rename rather than serializing and
+                // flushing them again on the UI thread. Never promote bad data.
+                if let Some(second) = read_optional(&middle)? {
+                    if second != first && second != previous && decode_board(&second).is_ok() {
+                        fs::rename(&middle, &oldest)?;
+                    }
+                }
+                fs::rename(&latest, &middle)?;
+            }
+            write_atomic(&latest, &previous)?;
+        }
+    }
+    write_atomic(path, &next)
+}
+
+/// Explicit recovery only. Preserve the damaged primary and refuse to downgrade
+/// a newer schema, even when its nested fields cannot be decoded by this build.
+pub fn restore_board_backup(path: &Path) -> io::Result<PathBuf> {
+    let current = read_optional(path)?;
+    if let Some(bytes) = &current {
+        if decode_board(bytes).is_ok() {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "current layout is valid",
+            ));
+        }
+        if let Ok(document) = serde_json::from_slice::<serde_json::Value>(bytes) {
+            if document
+                .get("version")
+                .and_then(|v| v.as_u64())
+                .is_some_and(|v| v > crate::BOARD_VERSION as u64)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "layout belongs to a newer version",
+                ));
+            }
+        }
+    }
+
+    for backup in backups(path) {
+        let Some(bytes) = read_optional(&backup)? else {
+            continue;
+        };
+        if decode_board(&bytes).is_err() {
+            continue;
+        }
+        if let Some(damaged) = &current {
+            archive_damaged(path, damaged)?;
+        }
+        write_atomic(path, &bytes)?;
+        return Ok(backup);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::NotFound,
+        "no valid layout backup found",
+    ))
+}
+
+fn archive_damaged(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    for index in 1u64.. {
+        let archive = sibling(path, &format!(".damaged.{index}"));
+        let mut file = match fs::File::create_new(&archive) {
+            Ok(file) => file,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        };
+        let result = file.write_all(bytes).and_then(|()| file.sync_all());
+        drop(file);
+        if result.is_err() {
+            let _ = fs::remove_file(archive);
+        }
+        return result;
+    }
+    unreachable!()
 }
 
 #[cfg(test)]
