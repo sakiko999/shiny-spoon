@@ -1985,6 +1985,23 @@
     "evidence": "两次普通构建的摘要不同。固定 Rust 1.90.0、MinGW GCC 14-posix 和 GNU ld 2.44，在两个检出路径用独立输出目录重建候选，EXE 逐字节一致，资源正确且 PE 时间戳均为零。拒绝错误摘要和非零时间戳。工程脚本 32 项在 Linux 与 Wine 下的 Windows Python 通过。限相同工具链，待 Windows 原生复核。"
   },
   {
+    "id": "STORAGE-011",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/store.rs",
+      "docs/ENGINEERING.md"
+    ],
+    "depends": [
+      "STORAGE-005",
+      "QA-014"
+    ],
+    "accept": "显式布局恢复在准备和提交之间重新确认主文件与所选备份。文件被新增、删除、替换或无法复核时拒绝覆盖，保留外部修改与已有归档，清理本次临时文件。固定时序回归覆盖初始缺失和损坏。",
+    "evidence": "临时目录中用管道固定备份读取时序，修复前 7 种外部变更都被旧内容覆盖，修复后全部拒绝且现有数据不变。Linux 和 Wine 下 Windows 单元测试还核对读失败、归档和临时文件清理。最后一次比对与重命名之间仍可能有独立写入，待原生 Windows 复核。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

@@ -325,13 +325,35 @@ pub fn restore_board_backup(path: &Path) -> io::Result<PathBuf> {
         if let Some(damaged) = &current {
             archive_unique(path, "damaged", damaged)?;
         }
-        write_atomic(path, &bytes)?;
+        commit_recovery(path, current.as_deref(), &backup, &bytes)?;
         return Ok(backup);
     }
     Err(io::Error::new(
         io::ErrorKind::NotFound,
         "no valid layout backup found",
     ))
+}
+
+fn commit_recovery(
+    path: &Path,
+    baseline: Option<&[u8]>,
+    backup: &Path,
+    bytes: &[u8],
+) -> io::Result<()> {
+    replace_with(path, bytes, |staged, dest| {
+        // Recovery can spend time reading backups, archiving damage and
+        // flushing the staged file. Recheck the destination last, just as
+        // in BoardFile::save. The profile lock cannot exclude a sync tool.
+        if read_optional(backup)?.as_deref() != Some(bytes)
+            || read_optional(dest)?.as_deref() != baseline
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                "Layout or backup changed during recovery. Check the profile and retry.",
+            ));
+        }
+        fs::rename(staged, dest)
+    })
 }
 
 fn archive_unique(path: &Path, label: &str, bytes: &[u8]) -> io::Result<PathBuf> {
@@ -387,6 +409,62 @@ fn vk_label(vk: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recovery_commit_rechecks_primary_and_selected_backup() {
+        let dir = std::env::temp_dir().join(format!("deck-restore-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.join("board.json");
+        let backup = backups(&path)[0].clone();
+        let archive = sibling(&path, ".damaged.1");
+        let damaged = b"broken".as_slice();
+        let chosen = br#"{"version":2,"pages":[{"id":"old"}]}"#.as_slice();
+        let valid = br#"{"version":2,"pages":[{"id":"new"}]}"#.as_slice();
+        let future = br#"{"version":99,"next":true}"#.as_slice();
+        fs::write(&archive, damaged).unwrap();
+
+        // Simulate changes after selection, without timing-dependent threads.
+        for (baseline, primary_now, backup_now) in [
+            (None, Some(valid), Some(chosen)),
+            (Some(damaged), Some(valid), Some(chosen)),
+            (Some(damaged), Some(future), Some(chosen)),
+            (Some(damaged), None, Some(chosen)),
+            (Some(damaged), Some(b"edited".as_slice()), Some(chosen)),
+            (Some(damaged), Some(damaged), Some(valid)),
+            (None, None, None),
+        ] {
+            for (file, content) in [(&path, primary_now), (&backup, backup_now)] {
+                if let Some(bytes) = content {
+                    fs::write(file, bytes).unwrap();
+                } else if file.exists() {
+                    fs::remove_file(file).unwrap();
+                }
+            }
+            let error = commit_recovery(&path, baseline, &backup, chosen).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+            assert_eq!(read_optional(&path).unwrap().as_deref(), primary_now);
+            assert_eq!(read_optional(&backup).unwrap().as_deref(), backup_now);
+            assert_eq!(fs::read(&archive).unwrap(), damaged);
+            assert_eq!(
+                fs::read_dir(&dir).unwrap().count(),
+                1 + usize::from(primary_now.is_some()) + usize::from(backup_now.is_some())
+            );
+        }
+        fs::create_dir(&backup).unwrap();
+        assert!(commit_recovery(&path, None, &backup, chosen).is_err());
+        assert!(!path.exists());
+        assert!(backup.is_dir());
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+        fs::remove_dir(&backup).unwrap();
+        fs::write(&backup, chosen).unwrap();
+        fs::create_dir(&path).unwrap();
+        assert!(commit_recovery(&path, None, &backup, chosen).is_err());
+        assert!(path.is_dir());
+        assert_eq!(fs::read(&backup).unwrap(), chosen);
+        assert_eq!(fs::read(&archive).unwrap(), damaged);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+        fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn failed_replace_leaves_previous_file_intact() {
