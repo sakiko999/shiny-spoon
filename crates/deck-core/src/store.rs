@@ -47,6 +47,18 @@ pub fn load_existing_board(path: &Path) -> io::Result<Option<Board>> {
     read_primary(path)?.as_deref().map(decode_board).transpose()
 }
 
+// serde_json can round a finite f64 to an infinite f32 when decoding and
+// writes nonfinite floats as null. Reject both before sanitizing or rotating.
+fn check_floats(board: &Board, kind: io::ErrorKind) -> io::Result<()> {
+    if !board.settings.icon_size.is_finite()
+        || !board.settings.ui_scale.is_finite()
+        || !board.background.dim_opacity.is_finite()
+    {
+        return Err(io::Error::new(kind, "nonfinite layout setting"));
+    }
+    Ok(())
+}
+
 pub(crate) fn decode_board(bytes: &[u8]) -> io::Result<Board> {
     let invalid = |error| io::Error::new(io::ErrorKind::InvalidData, error);
     // Board's serde defaults otherwise turn an unrelated object into an empty layout.
@@ -67,6 +79,7 @@ pub(crate) fn decode_board(bytes: &[u8]) -> io::Result<Board> {
             format!("unsupported layout version {}", board.version),
         ));
     }
+    check_floats(&board, io::ErrorKind::InvalidData)?;
     board.migrate_layout(&document);
     board.settings.sanitize();
     if board.pages.is_empty() {
@@ -119,6 +132,7 @@ fn encode_board(board: &Board) -> io::Result<Vec<u8>> {
             "unsupported layout version",
         ));
     }
+    check_floats(board, io::ErrorKind::InvalidInput)?;
     serde_json::to_vec_pretty(board).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 

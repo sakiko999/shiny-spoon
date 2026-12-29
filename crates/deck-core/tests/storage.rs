@@ -329,3 +329,76 @@ fn a_lifted_write_block_is_retried_at_exit_without_creating_more_uncommitted_cop
     assert_eq!(load_board(&first).unwrap().pages[0].id, "edit");
     assert_eq!(fs::read_dir(&profile.0).unwrap().count(), 3);
 }
+
+#[test]
+fn nonfinite_settings_cannot_replace_the_layout_or_enter_its_history() {
+    use deck_core::store::BoardFile;
+    let profile = Profile::new("invalid-floats");
+    for name in ["A", "B", "C", "D"] {
+        profile.save(name).unwrap();
+    }
+    let path = profile.file();
+    let snapshot = || {
+        (0..=3)
+            .map(|i| {
+                fs::read(if i == 0 {
+                    path.clone()
+                } else {
+                    profile.backup(i)
+                })
+                .unwrap()
+            })
+            .collect::<Vec<_>>()
+    };
+    let committed = snapshot();
+    let (mut file, board) = BoardFile::open(&path).unwrap();
+    let board = board.unwrap();
+    let export = profile.0.join("export.json");
+    for value in [f32::NAN, f32::NEG_INFINITY, f32::INFINITY] {
+        for field in 0..3 {
+            let mut bad = board.clone();
+            match field {
+                0 => bad.settings.icon_size = value,
+                1 => bad.settings.ui_scale = value,
+                _ => bad.background.dim_opacity = value,
+            }
+            assert!(file.save(&bad).is_err(), "saved field {field} as {value}");
+            assert!(file.preserve_unsaved(&bad).is_err());
+            assert!(save_board(&export, &bad).is_err());
+            assert_eq!(snapshot(), committed);
+            assert_eq!(fs::read_dir(&profile.0).unwrap().count(), 4);
+        }
+    }
+    let mut valid = board;
+    valid.pages[0].id = "E".into();
+    file.save(&valid).unwrap();
+    assert_eq!(load_board(&path).unwrap(), valid);
+    assert_eq!(&snapshot()[1..], &committed[..3]);
+}
+
+#[test]
+fn overflowing_profile_numbers_are_never_rewritten_or_restored() {
+    use deck_core::{
+        diagnostics::ProfileReport,
+        store::{restore_board_backup, BoardFile},
+    };
+    let profile = Profile::new("overflow-numbers");
+    for field in [
+        r#""settings":{"icon_size":1e70}"#,
+        r#""settings":{"ui_scale":-1e90}"#,
+        r#""background":{"dim_opacity":1e42}"#,
+    ] {
+        let raw = format!(r#"{{"version":2,"pages":[],{field}}}"#);
+        fs::write(profile.file(), raw.as_bytes()).unwrap();
+        assert!(
+            BoardFile::open(&profile.file()).is_err(),
+            "accepted {field}"
+        );
+        assert!(!ProfileReport::inspect(&profile.0, false).ok());
+        assert_eq!(fs::read(profile.file()).unwrap(), raw.as_bytes());
+        fs::rename(profile.file(), profile.backup(1)).unwrap();
+        assert!(restore_board_backup(&profile.file()).is_err());
+        assert!(!profile.file().exists());
+        fs::remove_file(profile.backup(1)).unwrap();
+    }
+}

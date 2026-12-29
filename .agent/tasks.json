@@ -1461,6 +1461,22 @@
     "evidence": "面板命令由按下触发改为同一操作和参数的左键释放。覆盖十个按钮的 100 种组合与松开到空白处。Esc、捕获丢失、重扫和文字输入清除待处理操作。Wine 41 项 Windows 单测和 GNU Clippy 通过，待 Win11 手动验收。"
   },
   {
+    "id": "STORAGE-008",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/store.rs",
+      "crates/deck-core/tests/storage.rs"
+    ],
+    "depends": [
+      "QA-001"
+    ],
+    "accept": "拒绝不能以有限 f32 表示的配置值。加载时不得把超大数当成有效布局重写，写入、自动备份和未保存副本也不能把 NaN 或无穷写成不可重读的 null。",
+    "evidence": "旧版测试复现接受 icon_size=1e70 和把 NaN 保存为 null。校验三个浮点字段后 13 项 Linux 存储测试与 Windows GNU Clippy 通过。覆盖三种非有限值、各字段读取溢出、拒绝恢复、拒绝归档，以及后续合法保存轮换。待原生 Windows 文件系统核验。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,
