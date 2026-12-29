@@ -1583,6 +1583,26 @@
     "evidence": "通过窗口跟踪清理已离开列表的临时图标，1,200 个句柄包含已加载、缺失和挂起三种状态，清空后只保留固定应用图标。同号重用、失败重试和过期响应测试通过。Wine 共 52 项 Windows 单测通过，待实机观察资源变化和快速句柄复用。"
   },
   {
+    "id": "SEARCH-004",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app/input.rs",
+      "crates/deck-win/src/app/desktop_input.rs",
+      "crates/deck-win/src/scene.rs",
+      "tests/windows/README.md"
+    ],
+    "depends": [
+      "SEARCH-003",
+      "TARGET-001"
+    ],
+    "accept": "布局、固定项或目录改变后刷新可见搜索结果。按启动目标保留选中项，已消失时清除高亮和回车启动，取消旧按压，直到新的导航或查询。图标或启动目标变化应使搜索结果缓存失效。",
+    "evidence": "固定项和目录变化后按启动目标重选，失去原目标时移除焦点并停止回车，刷新时取消旧按压。Wine 53 项 Windows 单测与 GNU Clippy 通过，新测试覆盖同名同 ID 且参数区分大小写、跨来源移动、目标丢失和空结果。待 Windows 11 界面复核。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

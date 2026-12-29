@@ -257,7 +257,11 @@ impl App {
                     self.dirty = true;
                 } else if self.search_active() {
                     self.cancel_search_press();
-                    if let Some(res) = self.search_results.get(self.search_selected).cloned() {
+                    if let Some(res) = self
+                        .search_selected
+                        .and_then(|index| self.search_results.get(index))
+                        .cloned()
+                    {
                         self.launch_and_maybe_demote(&res.item);
                     }
                 }

@@ -382,11 +382,11 @@ impl App {
         if !self.search_query.trim().is_empty() {
             if let Some(idx) = self.scene.layout.search_hit(
                 self.search_results.len(),
-                self.search_selected,
+                self.search_selected.unwrap_or_default(),
                 dx,
                 dy,
             ) {
-                self.search_selected = idx;
+                self.search_selected = Some(idx);
                 self.dirty = true;
                 self.pending_press = Some(PendingPress {
                     kind: PressKind::SearchItem { idx },
@@ -493,7 +493,7 @@ impl App {
                 if self.search_active()
                     && self.scene.layout.search_hit(
                         self.search_results.len(),
-                        self.search_selected,
+                        self.search_selected.unwrap_or_default(),
                         dx,
                         dy,
                     ) == Some(idx)

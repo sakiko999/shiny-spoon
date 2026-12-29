@@ -180,7 +180,7 @@ pub struct App {
     search_query: String,
     search_focused: bool,
     search_results: Vec<SearchResult>,
-    search_selected: usize,
+    search_selected: Option<usize>,
     open_folder: Option<(usize, usize)>,
     folder_page: usize,
     editing_folder_card: Option<(usize, usize)>,
@@ -205,6 +205,19 @@ pub struct App {
     dirty: bool,
     taskbar_dirty: bool,
     should_quit: bool,
+}
+
+const SEARCH_LIMIT: usize = 24;
+
+/// Refreshes are different from typing a new query. If the selected launch
+/// target disappeared, wait for explicit navigation before enabling Enter.
+fn retained_selection(
+    previous: &[SearchResult],
+    selected: Option<usize>,
+    current: &[SearchResult],
+) -> Option<usize> {
+    let key = previous.get(selected?)?.item.dedup_key();
+    current.iter().position(|hit| hit.item.dedup_key() == key)
 }
 
 fn layout_error(error: std::io::Error) -> windows::core::Error {
@@ -333,7 +346,7 @@ impl App {
             search_query: String::new(),
             search_focused: false,
             search_results: Vec::new(),
-            search_selected: 0,
+            search_selected: None,
             open_folder: None,
             folder_page: 0,
             editing_folder_card: None,
@@ -448,6 +461,7 @@ impl App {
     }
 
     fn save(&mut self) {
+        self.refresh_search();
         self.scene.update_tile_keys(&self.board);
         // A single notification per failed-save streak avoids repeated dialogs
         // when an edit gesture produces multiple saves.
@@ -493,22 +507,42 @@ impl App {
             return;
         }
         self.cancel_search_press();
-        if let Some(next) =
-            self.scene
-                .layout
-                .search_move(self.search_results.len(), self.search_selected, step)
-        {
-            if next != self.search_selected {
-                self.search_selected = next;
-                self.dirty = true;
+        let step = match (self.search_selected, step) {
+            (None, SearchMove::Left | SearchMove::Up | SearchMove::Right | SearchMove::Down) => {
+                SearchMove::First
             }
+            _ => step,
+        };
+        let next = self.scene.layout.search_move(
+            self.search_results.len(),
+            self.search_selected.unwrap_or_default(),
+            step,
+        );
+        if next != self.search_selected {
+            self.search_selected = next;
+            self.dirty = true;
         }
     }
 
     fn update_search(&mut self) {
         self.cancel_search_press();
-        self.search_selected = 0;
-        self.search_results = search_apps(&self.board, &self.catalog, &self.search_query, 24);
+        self.search_results =
+            search_apps(&self.board, &self.catalog, &self.search_query, SEARCH_LIMIT);
+        self.search_selected = (!self.search_results.is_empty()).then_some(0);
+    }
+
+    fn refresh_search(&mut self) {
+        if self.search_query.trim().is_empty() {
+            return;
+        }
+        let next = search_apps(&self.board, &self.catalog, &self.search_query, SEARCH_LIMIT);
+        if next != self.search_results {
+            self.cancel_search_press();
+            self.search_selected =
+                retained_selection(&self.search_results, self.search_selected, &next);
+            self.search_results = next;
+            self.dirty = true;
+        }
     }
 
     fn refresh_windows(&mut self) {
@@ -1185,7 +1219,7 @@ impl App {
         // A catalog row may have the same index but a different target.
         self.cancel_drag();
         self.catalog = discover_installed_apps();
-        self.update_search();
+        self.refresh_search();
         self.dirty = true;
     }
 
@@ -1555,7 +1589,6 @@ impl App {
                             self.icons.invalidate(app);
                         }
                         self.save();
-                        self.update_search();
                         self.refresh_windows();
                     }
                 }
@@ -2050,5 +2083,39 @@ mod tests {
         assert!(!target.remove(&mut board));
         assert_eq!(board, before);
         assert!(DrawerMode::edit(&board, ItemLocation::Dock { index: 2 }).is_none());
+    }
+
+    #[test]
+    fn result_refresh_follows_launch_target_instead_of_index_id_or_display_name() {
+        let app = |args: &str| AppItem {
+            id: "same".into(),
+            name: "Editor".into(),
+            target: deck_core::AppTarget::Executable {
+                path: r"C:\editor.exe".into(),
+                args: args.into(),
+                workdir: String::new(),
+            },
+            icon_path: None,
+            accent_hex: None,
+        };
+        let mut board = Board {
+            dock: vec![app("A"), app("a")],
+            ..Board::default()
+        };
+        let catalog = [app("B"), app("A")];
+        let query = |b: &Board| search_apps(b, &catalog, "edit", 24);
+        let initial = query(&board);
+        board.dock.remove(0);
+        let unpinned = query(&board);
+        assert_eq!(initial.len(), unpinned.len());
+        assert_eq!(retained_selection(&initial, Some(0), &unpinned), Some(2));
+        assert_eq!(retained_selection(&initial, Some(1), &unpinned), Some(0));
+        board.dock.clear();
+        let after = query(&board);
+        assert!(!after.is_empty());
+        assert_eq!(retained_selection(&unpinned, Some(0), &after), None);
+        assert_eq!(retained_selection(&unpinned, None, &after), None);
+        assert_eq!(retained_selection(&unpinned, Some(99), &after), None);
+        assert_eq!(retained_selection(&after, Some(0), &[]), None);
     }
 }

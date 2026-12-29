@@ -1650,7 +1650,7 @@ impl Scene {
         search_query: &str,
         search_focused: bool,
         search_results: &[SearchResult],
-        search_selected: usize,
+        search_selected: Option<usize>,
         open_folder: Option<(usize, usize)>,
         folder_page: usize,
         editing_folder_card: Option<(usize, usize)>,
@@ -2134,7 +2134,7 @@ impl Scene {
         &mut self,
         searching: bool,
         results: &[SearchResult],
-        selected: usize,
+        selected: Option<usize>,
         bg_kind: &BackgroundKind,
         icons: &mut IconStore,
     ) {
@@ -2148,10 +2148,12 @@ impl Scene {
         let pal = self.pal;
         let wall_tone = LabelTone::for_wallpaper(bg_kind, pal.dark);
 
+        let selected = selected.filter(|&i| i < results.len());
+        let _ = self.search_focus.visual.SetIsVisible(selected.is_some());
+        let selected = selected.unwrap_or_default();
         let page = l.search_page(results.len(), selected);
         let focus = l.search_tile_rect(selected);
         let nav_visible = results.is_empty() || page.count > 1;
-        let _ = self.search_focus.visual.SetIsVisible(!results.is_empty());
         let _ = self.search_nav.visual.SetIsVisible(nav_visible);
         let focus_px = px(focus, k);
         let _ = self.search_focus.visual.SetOffset(Vector3 {
@@ -2173,6 +2175,8 @@ impl Scene {
         for r in &results[page.items.clone()] {
             h.mix_str(&r.item.id);
             h.mix_str(&r.item.name);
+            r.item.target.hash(&mut h);
+            r.item.icon_path.hash(&mut h);
             if let Some(ref f) = r.folder_name {
                 h.mix_str(f);
             }
