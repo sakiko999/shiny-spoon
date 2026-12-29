@@ -1784,6 +1784,24 @@
     "evidence": "crates/deck-core/tests/persistence_history_churn.rs"
   },
   {
+    "id": "TASKBAR-006",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app/taskbar_input.rs",
+      "crates/deck-win/src/win_tracker.rs"
+    ],
+    "depends": [
+      "QA-017",
+      "TASKBAR-003"
+    ],
+    "accept": "任务栏菜单按完整左键单击执行。松开前移出、滚动、失焦或改变命令时取消。菜单打开后窗口组、窗口所有者或启动目标变动时，旧操作不得扩大到新窗口、同名新目标或其他进程复用的句柄。覆盖关闭全部及焦点重排。",
+    "evidence": "复现显示关闭 2 窗口却选中第 3 个。改为移出、失焦、捕获丢失及翻页取消按压，松开时重新枚举并校验原目标和窗口成员，逐个关闭前重查原进程和线程。允许焦点换序。Wine 下 60 项 Windows 单测与 Clippy 通过。仍待 Win11 交互及快速复用检查，系统消息发送与身份核验不具备原子性。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

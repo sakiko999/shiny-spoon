@@ -57,6 +57,9 @@ pub enum TrackerEvent {
 
 #[derive(Clone)]
 struct CachedOwner {
+    // HWNDs can be reused between enumerations. Keep the outer frame identity,
+    // even when the displayed executable belongs to a hosted CoreWindow.
+    process_thread: (u32, u32),
     exe_path: String,
     aumid: Option<String>,
 }
@@ -286,6 +289,10 @@ impl WindowTracker {
         }
     }
 
+    pub fn owner_id(&self, hwnd: isize) -> Option<(u32, u32)> {
+        self.owners.get(&hwnd).map(|owner| owner.process_thread)
+    }
+
     /// Enumerates visible, non-cloaked top-level user application windows in Z-order (front to back).
     pub fn enumerate(&mut self, primary_mon_id: isize) -> Vec<RunningWindow> {
         unsafe extern "system" fn collect_hwnd(h: HWND, lparam: LPARAM) -> BOOL {
@@ -316,9 +323,9 @@ impl WindowTracker {
         let mut live_ids = HashSet::with_capacity(32);
 
         for h in raw_hwnds {
-            if !is_taskbar_eligible(h, self_pid) {
+            let Some(identity) = taskbar_owner(h, self_pid) else {
                 continue;
-            }
+            };
             let title = read_window_title(h);
             if title.is_empty() {
                 continue;
@@ -327,9 +334,20 @@ impl WindowTracker {
             live_ids.insert(id);
 
             let owner = match self.owners.get(&id) {
-                Some(cached) if !needs_owner_refresh(cached) => cached.clone(),
+                Some(cached)
+                    if cached.process_thread == identity && !needs_owner_refresh(cached) =>
+                {
+                    cached.clone()
+                }
                 _ => {
-                    let resolved = resolve_window_owner(h);
+                    if self
+                        .owners
+                        .get(&id)
+                        .is_some_and(|old| old.process_thread != identity)
+                    {
+                        self.flashing.remove(&id);
+                    }
+                    let resolved = resolve_window_owner(h, identity);
                     self.owners.insert(id, resolved.clone());
                     resolved
                 }
@@ -393,33 +411,33 @@ fn is_click_through(ex: WINDOW_EX_STYLE) -> bool {
     ex.contains(WS_EX_TRANSPARENT) && ex.contains(WS_EX_LAYERED)
 }
 
-fn is_taskbar_eligible(h: HWND, self_pid: u32) -> bool {
+fn taskbar_owner(h: HWND, self_pid: u32) -> Option<(u32, u32)> {
     unsafe {
         if !IsWindowVisible(h).as_bool() {
-            return false;
+            return None;
         }
         let mut pid = 0u32;
-        GetWindowThreadProcessId(h, Some(&mut pid));
-        if pid == 0 || pid == self_pid {
-            return false;
+        let tid = GetWindowThreadProcessId(h, Some(&mut pid));
+        if tid == 0 || pid == 0 || pid == self_pid {
+            return None;
         }
         let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
         if is_click_through(ex) {
-            return false;
+            return None;
         }
         if !ex.contains(WS_EX_APPWINDOW) {
             if ex.contains(WS_EX_TOOLWINDOW) || ex.contains(WS_EX_NOACTIVATE) {
-                return false;
+                return None;
             }
             if GetWindow(h, GW_OWNER).is_ok_and(|owner| !owner.is_invalid()) {
-                return false;
+                return None;
             }
         }
         if !GetPropW(h, w!("ITaskList_Deleted")).is_invalid() || is_cloaked(h) {
-            return false;
+            return None;
         }
         let class = window_class_name(h);
-        !matches!(
+        (!matches!(
             class.as_str(),
             "Progman"
                 | "WorkerW"
@@ -429,7 +447,8 @@ fn is_taskbar_eligible(h: HWND, self_pid: u32) -> bool {
                 | "ApplicationManager_ImmersiveShellWindow"
                 | "MultitaskingViewFrame"
                 | "ForegroundStaging"
-        )
+        ))
+        .then_some((pid, tid))
     }
 }
 
@@ -485,10 +504,9 @@ fn needs_owner_refresh(owner: &CachedOwner) -> bool {
                 .ends_with("\\applicationframehost.exe"))
 }
 
-fn resolve_window_owner(h: HWND) -> CachedOwner {
+fn resolve_window_owner(h: HWND, process_thread: (u32, u32)) -> CachedOwner {
     unsafe {
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(h, Some(&mut pid));
+        let mut pid = process_thread.0;
 
         // Packaged UWP/Store apps live inside an ApplicationFrameHost shell frame.
         // Inspect the hosted CoreWindow child to recover the true app process PID.
@@ -511,7 +529,11 @@ fn resolve_window_owner(h: HWND) -> CachedOwner {
 
         let aumid = query_window_aumid(h).or_else(|| query_process_aumid(pid));
         let exe_path = query_process_path(pid).unwrap_or_default();
-        CachedOwner { exe_path, aumid }
+        CachedOwner {
+            process_thread,
+            exe_path,
+            aumid,
+        }
     }
 }
 
@@ -597,11 +619,18 @@ pub fn minimize_window(h: isize) {
 }
 
 /// Requests a graceful window close (`WM_SYSCOMMAND SC_CLOSE`).
-pub fn close_window(h: isize) {
+pub fn close_window(h: isize, expected: (u32, u32)) {
     if h == 0 {
         return;
     }
     unsafe {
+        // Recheck each original HWND immediately before posting. Other
+        // windows can disappear while a large group is being closed.
+        let mut pid = 0;
+        let tid = GetWindowThreadProcessId(hwnd(h), Some(&mut pid));
+        if tid == 0 || pid == 0 || (pid, tid) != expected {
+            return;
+        }
         let _ = PostMessageW(
             Some(hwnd(h)),
             WM_SYSCOMMAND,
