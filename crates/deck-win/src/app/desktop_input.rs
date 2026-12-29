@@ -195,7 +195,7 @@ impl App {
                         .pages
                         .get(page)
                         .and_then(|p| p.slots.get(slot))
-                        .map(|s| s.id().to_string())
+                        .map(|s| self.scene.keys.page(page, slot, s.id()))
                         .filter(|id| id != &d.item_id);
                     self.scene.set_merge_target(target_id, m);
                 }
@@ -524,7 +524,7 @@ impl App {
                                 self.show_folder(page, slot);
                             }
                             Some(Slot::App(app)) => {
-                                self.scene.trigger_hop(&app.id, motion);
+                                self.scene.trigger_hop(&item_id, motion);
                                 self.launch_and_maybe_demote(&app);
                             }
                             None => {}
@@ -535,13 +535,13 @@ impl App {
                             get_app(&self.board, ItemLocation::FolderItem { page, folder, item })
                                 .cloned()
                         {
-                            self.scene.trigger_hop(&app.id, motion);
+                            self.scene.trigger_hop(&item_id, motion);
                             self.launch_and_maybe_demote(&app);
                         }
                     }
                     ItemLocation::Dock { index } => {
                         if let Some(app) = self.board.dock.get(index).cloned() {
-                            self.scene.trigger_hop(&app.id, motion);
+                            self.scene.trigger_hop(&item_id, motion);
                             self.launch_and_maybe_demote(&app);
                         }
                     }
@@ -556,7 +556,10 @@ impl App {
         };
         kill_timer(self.host, TIMER_LONG_PRESS);
         self.clear_press();
-        let item_id = slot.id().to_string();
+        let item_id = self
+            .scene
+            .keys
+            .key(loc, slot.id(), self.open_folder.is_some());
         let is_folder = slot.is_folder();
         let half = self.scene.layout.icon_size * 0.5;
         let motion = self.motion();
@@ -750,7 +753,15 @@ impl App {
                                 folder: fs,
                                 item: i,
                             },
-                            item_id: item.id.clone(),
+                            item_id: self.scene.keys.key(
+                                ItemLocation::FolderItem {
+                                    page: fp,
+                                    folder: fs,
+                                    item: i,
+                                },
+                                &item.id,
+                                true,
+                            ),
                             on_delete_badge: del_hit,
                         });
                     }
@@ -767,7 +778,11 @@ impl App {
                     let del_hit = (pt.0 - (r.x + 8.0)).hypot(pt.1 - (r.y + 8.0)) <= 12.0;
                     return Some(HitTarget::Item {
                         loc: ItemLocation::Dock { index: i },
-                        item_id: item.id.clone(),
+                        item_id: self.scene.keys.key(
+                            ItemLocation::Dock { index: i },
+                            &item.id,
+                            false,
+                        ),
                         on_delete_badge: del_hit,
                     });
                 }
@@ -826,7 +841,15 @@ impl App {
                                         folder: p.slot_idx,
                                         item: idx,
                                     },
-                                    item_id: folder.items[idx].id.clone(),
+                                    item_id: self.scene.keys.key(
+                                        ItemLocation::FolderItem {
+                                            page: self.current_page,
+                                            folder: p.slot_idx,
+                                            item: idx,
+                                        },
+                                        &folder.items[idx].id,
+                                        false,
+                                    ),
                                     on_delete_badge: del_hit,
                                 });
                             }
@@ -857,7 +880,11 @@ impl App {
                                     page: self.current_page,
                                     slot: p.slot_idx,
                                 },
-                                item_id: slot.id().to_string(),
+                                item_id: self.scene.keys.page(
+                                    self.current_page,
+                                    p.slot_idx,
+                                    slot.id(),
+                                ),
                                 on_delete_badge: del_hit,
                             });
                         }

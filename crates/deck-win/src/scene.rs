@@ -1,3 +1,5 @@
+mod keys;
+use keys::TileKeys;
 mod pager;
 mod pages;
 pub(crate) use pager::Pager;
@@ -665,6 +667,7 @@ impl TileVisual {
 }
 
 pub struct Scene {
+    pub(crate) keys: TileKeys,
     pub gfx: Rc<Gfx>,
     text_engine: Rc<TextEngine>,
     _target: DesktopWindowTarget,
@@ -723,7 +726,7 @@ pub struct Scene {
     search_root: ContainerVisual,
     search_focus: Layer,
     search_nav: Layer,
-    search_tiles: Vec<(String, TileVisual)>,
+    search_tiles: Vec<TileVisual>,
     search_results_sig: u64,
 
     // Folder modal (uses single in-window BackdropBrush blur only while visible!)
@@ -1014,6 +1017,7 @@ impl Scene {
         root.Children()?.InsertAtTop(&drag_layer)?;
 
         let mut scene = Self {
+            keys: TileKeys::new(board),
             gfx,
             text_engine,
             _target: target,
@@ -1453,6 +1457,10 @@ impl Scene {
         }
     }
 
+    pub fn update_tile_keys(&mut self, board: &Board) {
+        self.keys = TileKeys::new(board);
+    }
+
     pub fn set_hover(&mut self, key: Option<String>, motion: Motion) {
         if self.last_hovered_key == key {
             return;
@@ -1481,10 +1489,7 @@ impl Scene {
                 return Some(t);
             }
         }
-        self.search_tiles
-            .iter()
-            .find(|(id, _)| id == key)
-            .map(|(_, t)| t)
+        None
     }
 
     fn find_tile_mut(&mut self, key: &str) -> Option<&mut TileVisual> {
@@ -1502,10 +1507,7 @@ impl Scene {
                 return Some(t);
             }
         }
-        self.search_tiles
-            .iter_mut()
-            .find(|(id, _)| id == key)
-            .map(|(_, t)| t)
+        None
     }
 
     fn apply_hover(&mut self, key: &str, on: bool, motion: Motion) {
@@ -2032,7 +2034,9 @@ impl Scene {
 
         let mut alive = HashSet::new();
         for (i, item) in board.dock.iter().enumerate() {
-            let id = item.id.clone();
+            let id = self
+                .keys
+                .key(ItemLocation::Dock { index: i }, &item.id, false);
             alive.insert(id.clone());
             let r = l.dock_slot_rect(i);
             let is_dragged = dragging_id == Some(id.as_str());
@@ -2163,7 +2167,7 @@ impl Scene {
             && self
                 .search_tiles
                 .iter()
-                .all(|(_, t)| !t.icon_layer.stale() && !t.label_surface.stale())
+                .all(|t| !t.icon_layer.stale() && !t.label_surface.stale())
         {
             return;
         }
@@ -2214,7 +2218,7 @@ impl Scene {
             });
         }
 
-        for (_, tv) in self.search_tiles.drain(..) {
+        for tv in self.search_tiles.drain(..) {
             let _ = self
                 .search_root
                 .Children()
@@ -2271,7 +2275,7 @@ impl Scene {
                 .search_root
                 .Children()
                 .and_then(|kids| kids.InsertAtTop(&tv.outer));
-            self.search_tiles.push((res.item.id.clone(), tv));
+            self.search_tiles.push(tv);
         }
     }
 
@@ -2426,10 +2430,16 @@ impl Scene {
         let icon_sz = snap_dip(l.icon_size, k);
         for i in page.items {
             let item = &folder.items[i];
-            let mut id = item.id.clone();
-            while !alive.insert(id.clone()) {
-                id.push('#');
-            }
+            let id = self.keys.key(
+                ItemLocation::FolderItem {
+                    page: fp,
+                    folder: fs,
+                    item: i,
+                },
+                &item.id,
+                true,
+            );
+            alive.insert(id.clone());
             let r = l.folder_item_rect(modal, i, count);
             let ir = rect(
                 snap_dip((r.w - icon_sz) * 0.5, k),

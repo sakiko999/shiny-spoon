@@ -433,7 +433,8 @@ impl App {
         self.board.settings.motion(reduced_motion())
     }
 
-    fn save(&self) {
+    fn save(&mut self) {
+        self.scene.update_tile_keys(&self.board);
         // A single notification per failed-save streak avoids repeated dialogs
         // when an edit gesture produces multiple saves.
         use std::sync::atomic::{AtomicBool, Ordering};

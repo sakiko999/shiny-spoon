@@ -6,7 +6,7 @@ use super::{
 use crate::icons::{monogram_colors, IconStore};
 use crate::text::{snap_dip, LabelTone};
 use deck_core::layout::pack_page_slots;
-use deck_core::model::{AppItem, Board, FolderSize, Slot};
+use deck_core::model::{AppItem, Board, FolderSize, ItemLocation, Slot};
 use smooth_compose::glass::{fade, go, put, scale, span, ui_color};
 use smooth_compose::{Align, Gfx, Layer, TextStyle};
 use smooth_motion::{Motion, Spring};
@@ -250,7 +250,7 @@ impl Scene {
                 let slot = &page.slots[p.slot_idx];
                 match slot {
                     Slot::Folder(folder) if folder.size.is_expanded() => {
-                        let id = folder.id.clone();
+                        let id = self.keys.page(pi, p.slot_idx, &folder.id);
                         alive_cards.insert(id.clone());
                         let card_r = layout.card_rect(&p);
                         let card_w = snap_dip(card_r.w, k);
@@ -436,7 +436,15 @@ impl Scene {
 
                         for idx in 0..direct_count {
                             let item = &folder.items[idx];
-                            let cid = item.id.clone();
+                            let cid = self.keys.key(
+                                ItemLocation::FolderItem {
+                                    page: pi,
+                                    folder: p.slot_idx,
+                                    item: idx,
+                                },
+                                &item.id,
+                                false,
+                            );
                             alive_children.insert(cid.clone());
                             let tr = layout.card_inner_tile_rect(local_card, folder.size, idx);
                             let child_dragged = dragging_id == Some(cid.as_str());
@@ -661,7 +669,7 @@ impl Scene {
                         }
                     }
                     _ => {
-                        let id = slot.id().to_string();
+                        let id = self.keys.page(pi, p.slot_idx, slot.id());
                         alive_tiles.insert(id.clone());
                         let cell = layout.placed_rect(&p);
                         let tr = layout.tile_rect_in(cell);

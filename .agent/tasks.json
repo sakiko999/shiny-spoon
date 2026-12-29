@@ -767,6 +767,26 @@
     "evidence": "按下与松开校验位置、身份和按钮类型；任务栏拖放以释放时实际固定项为准，跨屏释放丢弃。新增 4 项，Windows GNU 全目标 Clippy 与 Wine 下 26 项单元测试通过。待真实鼠标捕获和双屏验证。"
   },
   {
+    "id": "LAYOUT-010",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app/desktop_input.rs",
+      "crates/deck-win/src/scene.rs",
+      "crates/deck-win/src/scene/pages.rs",
+      "crates/deck-win/src/scene/keys.rs"
+    ],
+    "depends": [
+      "LAYOUT-009",
+      "INPUT-001"
+    ],
+    "accept": "相同 ID 的独立副本、文件夹子项、固定项及模态视图互不覆盖，悬停和拖拽仅影响当前对象。保留原有序列化 ID 与唯一项动画。",
+    "evidence": "绘制层按重复 ID 与位置分离副本，模态层独立，不修改 board.json 的 ID。测试覆盖同一 ID 的 13 个显示位置、添加副本、保留唯一项引用和保留字符。Wine 下 28 项 deck-win 与 Windows GNU 全目标 Clippy 通过，待实机动画验证。"
+  },
+  {
     "id": "PERF-001",
     "milestone": "0.4",
     "priority": 1,
