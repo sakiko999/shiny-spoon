@@ -533,47 +533,114 @@ pub fn remove_item(board: &mut Board, loc: ItemLocation) -> bool {
     removed
 }
 
+/// A taskbar operation can reorder or unpin entries while an editor is open.
+/// IDs alone cannot identify a particular copy of an app. Check the selected
+/// slot and its parent before committing. For a folder child, also protect
+/// the containing card, which can dissolve on removal.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EditTarget {
+    location: ItemLocation,
+    page_id: Option<String>,
+    original: Slot,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EditError {
+    Changed,
+    EmptyName,
+}
+
+impl EditTarget {
+    pub fn capture(board: &Board, location: ItemLocation) -> Option<Self> {
+        let (page_id, original) = match location {
+            ItemLocation::Dock { index } => (None, Slot::App(board.dock.get(index)?.clone())),
+            ItemLocation::PageSlot { page, slot } => {
+                let page = board.pages.get(page)?;
+                (Some(page.id.clone()), page.slots.get(slot)?.clone())
+            }
+            ItemLocation::FolderItem { page, folder, .. } => {
+                get_app(board, location)?;
+                let page = board.pages.get(page)?;
+                (Some(page.id.clone()), page.slots.get(folder)?.clone())
+            }
+        };
+        Some(Self {
+            location,
+            page_id,
+            original,
+        })
+    }
+
+    fn current(&self, board: &Board) -> bool {
+        match self.location {
+            ItemLocation::Dock { index } => {
+                matches!(&self.original,Slot::App(app) if board.dock.get(index)==Some(app))
+            }
+            ItemLocation::PageSlot { page, slot }
+            | ItemLocation::FolderItem {
+                page, folder: slot, ..
+            } => board.pages.get(page).is_some_and(|p| {
+                self.page_id.as_ref() == Some(&p.id) && p.slots.get(slot) == Some(&self.original)
+            }),
+        }
+    }
+
+    pub fn save(
+        &self,
+        board: &mut Board,
+        name: &str,
+        icon_path: Option<String>,
+    ) -> Result<ItemLocation, EditError> {
+        if !self.current(board) {
+            return Err(EditError::Changed);
+        }
+        if name.trim().is_empty() {
+            return Err(EditError::EmptyName);
+        }
+        if !rename_item(board, self.location, name) {
+            return Err(EditError::Changed);
+        }
+        if let Some(app) = get_app_mut(board, self.location) {
+            app.icon_path = icon_path;
+        }
+        Ok(self.location)
+    }
+
+    pub fn remove(&self, board: &mut Board) -> bool {
+        self.current(board) && remove_item(board, self.location)
+    }
+}
+
+fn get_app_mut(board: &mut Board, loc: ItemLocation) -> Option<&mut AppItem> {
+    match loc {
+        ItemLocation::PageSlot { page, slot } => {
+            match board.pages.get_mut(page)?.slots.get_mut(slot)? {
+                Slot::App(app) => Some(app),
+                Slot::Folder(_) => None,
+            }
+        }
+        ItemLocation::FolderItem { page, folder, item } => {
+            match board.pages.get_mut(page)?.slots.get_mut(folder)? {
+                Slot::Folder(f) => f.items.get_mut(item),
+                Slot::App(_) => None,
+            }
+        }
+        ItemLocation::Dock { index } => board.dock.get_mut(index),
+    }
+}
+
 pub fn rename_item(board: &mut Board, loc: ItemLocation, new_name: &str) -> bool {
     let trimmed = new_name.trim();
     if trimmed.is_empty() {
         return false;
     }
-    match loc {
-        ItemLocation::PageSlot { page, slot } => {
-            let Some(s) = board
-                .pages
-                .get_mut(page)
-                .and_then(|p| p.slots.get_mut(slot))
-            else {
-                return false;
-            };
-            match s {
-                Slot::App(a) => a.name = trimmed.to_string(),
-                Slot::Folder(f) => f.name = trimmed.to_string(),
-            }
-            true
-        }
-        ItemLocation::FolderItem { page, folder, item } => {
-            let Some(Slot::Folder(f)) = board
-                .pages
-                .get_mut(page)
-                .and_then(|p| p.slots.get_mut(folder))
-            else {
-                return false;
-            };
-            let Some(a) = f.items.get_mut(item) else {
-                return false;
-            };
-            a.name = trimmed.to_string();
-            true
-        }
-        ItemLocation::Dock { index } => {
-            let Some(a) = board.dock.get_mut(index) else {
-                return false;
-            };
-            a.name = trimmed.to_string();
-            true
-        }
+    if let Some(app) = get_app_mut(board, loc) {
+        app.name = trimmed.to_owned();
+        true
+    } else if let ItemLocation::PageSlot { page, slot } = loc {
+        rename_folder(board, page, slot, trimmed)
+    } else {
+        false
     }
 }
 

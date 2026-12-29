@@ -1410,6 +1410,22 @@
     "evidence": "39 项 deck-win 单元测试在 Wine 下通过，Windows GNU 全目标 Clippy 通过。测试覆盖四种面板的方向、翻页、退格、回车与 Esc 以及外部点击只能关面板或切换入口。待 Win11 触控与实际拖放验收。"
   },
   {
+    "id": "EDIT-001",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/edit.rs",
+      "crates/deck-core/tests/edit_targets.rs"
+    ],
+    "depends": [
+      "QA-001"
+    ],
+    "accept": "编辑器保存及删除时核对打开时的目标快照，拒绝同位置的另一应用、已变更文件夹或被移除项。验证重复 ID、重排、空名称、图标与合法编辑，失败不改布局。",
+    "evidence": "重排两个同名同 ID 的固定项后，旧操作实测改名、删除均落到 B。新 EditTarget 拒绝变化后的目标。四组核心测试覆盖固定项、单卡、文件夹、子项、重排、空名及图标更新，Windows GNU Clippy 通过。待 Windows 编辑面板验收。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,
