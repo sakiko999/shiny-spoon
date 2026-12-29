@@ -1443,6 +1443,24 @@
     "evidence": "编辑入口持有快照，保存及移除都走目标校验。编辑器空名不关闭，文件夹不提供图标选择。Wine 40 项单测与 Windows GNU Clippy 通过，含重排后编辑、错误索引及文件夹类型检查。待原生键鼠与图标绘制验收。"
   },
   {
+    "id": "INPUT-003",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app/input.rs",
+      "crates/deck-win/src/app/desktop_input.rs"
+    ],
+    "depends": [
+      "INPUT-002",
+      "EDIT-002"
+    ],
+    "accept": "面板按钮只在完整左键点击同一操作后生效。移出控件、移到相邻项、失去捕获、Esc、重新扫描和文字输入都不能误确认删除、设置、导入或原生桌面恢复。保留调光滑块拖动。",
+    "evidence": "面板命令由按下触发改为同一操作和参数的左键释放。覆盖十个按钮的 100 种组合与松开到空白处。Esc、捕获丢失、重扫和文字输入清除待处理操作。Wine 41 项 Windows 单测和 GNU Clippy 通过，待 Win11 手动验收。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

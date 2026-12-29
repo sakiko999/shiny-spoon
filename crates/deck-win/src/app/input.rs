@@ -293,6 +293,9 @@ impl App {
         {
             return;
         }
+        if self.pending_press.is_some() {
+            self.cancel_drag();
+        }
         if let Some(DrawerMode::EditItem { ref mut name, .. }) = self.drawer {
             if name.chars().count() < 40 {
                 name.push(ch);
@@ -309,9 +312,6 @@ impl App {
                 self.dirty = true;
             }
             return;
-        }
-        if self.pending_press.is_some() {
-            self.cancel_drag();
         }
         self.open_folder = None;
         self.search_focused = true;

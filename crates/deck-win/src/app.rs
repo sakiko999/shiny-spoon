@@ -80,8 +80,11 @@ struct DragState {
     preview_page: usize,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq)]
 enum PressKind {
+    Drawer {
+        action: HitAction,
+    },
     Item {
         loc: ItemLocation,
         item_id: String,
@@ -1176,6 +1179,14 @@ impl App {
         }
     }
 
+    fn rescan_apps(&mut self) {
+        // A catalog row may have the same index but a different target.
+        self.cancel_drag();
+        self.catalog = discover_installed_apps();
+        self.update_search();
+        self.dirty = true;
+    }
+
     fn handle_tray_cmd(&mut self, cmd: usize) {
         match cmd {
             CMD_TOGGLE => self.toggle_overlay(),
@@ -1185,11 +1196,7 @@ impl App {
                 self.dirty = true;
                 self.taskbar_dirty = true;
             }
-            CMD_RESCAN => {
-                self.catalog = discover_installed_apps();
-                self.update_search();
-                self.dirty = true;
-            }
+            CMD_RESCAN => self.rescan_apps(),
             CMD_STARTUP => {
                 let next = !startup_enabled();
                 set_startup(next);
@@ -1664,10 +1671,7 @@ impl App {
             }
             ContextCmd::OpenBgStudio => self.open_drawer(DrawerMode::BackgroundStudio),
             ContextCmd::OpenSettings => self.open_drawer(DrawerMode::Settings),
-            ContextCmd::RescanApps => {
-                self.catalog = discover_installed_apps();
-                self.update_search();
-            }
+            ContextCmd::RescanApps => self.rescan_apps(),
         }
         self.dirty = true;
     }

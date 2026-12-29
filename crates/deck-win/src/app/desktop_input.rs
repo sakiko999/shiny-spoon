@@ -25,6 +25,10 @@ fn outside_drawer(action: Option<HitAction>) -> HitAction {
     }
 }
 
+fn confirmed_drawer_action(pressed: &HitAction, released: Option<HitAction>) -> Option<HitAction> {
+    released.filter(|action| action == pressed)
+}
+
 enum HitTarget {
     Item {
         loc: ItemLocation,
@@ -346,7 +350,14 @@ impl App {
                 motion,
             );
             self.update_frame_timer();
-            self.execute_action(action);
+            if self.drawer.is_some() {
+                self.pending_press = Some(PendingPress {
+                    kind: PressKind::Drawer { action },
+                    start_dip: (dx, dy),
+                });
+            } else {
+                self.execute_action(action);
+            }
             return;
         }
 
@@ -457,7 +468,10 @@ impl App {
         if let PressKind::Item { ref item_id, .. } = p.kind {
             self.scene.set_pressed(item_id, false, motion);
         }
-        if !matches!(p.kind, PressKind::SearchItem { .. }) {
+        if !matches!(
+            p.kind,
+            PressKind::SearchItem { .. } | PressKind::Drawer { .. }
+        ) {
             let released = self
                 .hit_test_board((dx, dy))
                 .and_then(|t| t.press(&self.board, self.edit_mode));
@@ -466,6 +480,15 @@ impl App {
             }
         }
         match p.kind {
+            PressKind::Drawer { action } => {
+                if self.drawer.is_some() && self.scene.layout.drawer_rect.contains(dx, dy) {
+                    if let Some(confirmed) =
+                        confirmed_drawer_action(&action, self.scene.drawer_action((dx, dy)))
+                    {
+                        self.execute_action(confirmed);
+                    }
+                }
+            }
             PressKind::SearchItem { idx } => {
                 if self.search_active()
                     && self.scene.layout.search_hit(
@@ -1057,5 +1080,28 @@ mod tests {
             assert_eq!(outside_drawer(Some(under)), HitAction::CloseDrawer);
         }
         assert_eq!(outside_drawer(None), HitAction::CloseDrawer);
+    }
+
+    #[test]
+    fn drawer_release_requires_the_same_control_and_payload() {
+        let commands = [
+            HitAction::DeleteEditingItem,
+            HitAction::SaveItemEdit,
+            HitAction::RestoreNativeShell,
+            HitAction::ToggleStartup,
+            HitAction::DeleteCustomBg("one".into()),
+            HitAction::DeleteCustomBg("two".into()),
+            HitAction::SetUiScale(1.0),
+            HitAction::SetUiScale(1.25),
+            HitAction::AddCatalogApp(1),
+            HitAction::AddCatalogApp(101),
+        ];
+        for pressed in &commands {
+            assert!(confirmed_drawer_action(pressed, None).is_none());
+            for released in &commands {
+                let result = confirmed_drawer_action(pressed, Some(released.clone()));
+                assert_eq!(result.as_ref(), (pressed == released).then_some(pressed));
+            }
+        }
     }
 }
