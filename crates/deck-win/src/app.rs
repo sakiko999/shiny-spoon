@@ -115,8 +115,7 @@ struct PendingPress {
 struct PendingTaskbarPress {
     hit: TaskbarHit,
     start_dip: (f32, f32),
-    pin_index: Option<usize>,
-    entry_key: Option<String>,
+    entry: Option<taskbar_input::EntrySnapshot>,
 }
 
 struct TaskbarPinDrag {
@@ -199,6 +198,7 @@ pub struct App {
     taskbar_hovered: Option<TaskbarHit>,
     pending_tb_tooltip: Option<TaskbarHit>,
     pending_tb_press: Option<PendingTaskbarPress>,
+    pending_tb_overflow: Option<taskbar_input::EntrySnapshot>,
     taskbar_menu: Option<taskbar_input::MenuSession>,
     tb_pin_drag: Option<TaskbarPinDrag>,
     last_tb_cursor_dip: (f32, f32),
@@ -364,6 +364,7 @@ impl App {
             taskbar_hovered: None,
             pending_tb_tooltip: None,
             pending_tb_press: None,
+            pending_tb_overflow: None,
             taskbar_menu: None,
             tb_pin_drag: None,
             last_tb_cursor_dip: (0.0, 0.0),
@@ -884,6 +885,7 @@ impl App {
             self.reserved_strip_px = 0;
             self.taskbar_ui = None;
             self.taskbar_menu = None;
+            self.pending_tb_overflow = None;
             self.taskbar_pair = None;
             self.taskbar_hovered = None;
             self.pending_tb_tooltip = None;
@@ -1202,6 +1204,7 @@ impl App {
 
     fn close_taskbar_popovers(&mut self) {
         self.taskbar_menu = None;
+        self.pending_tb_overflow = None;
         let motion = self.motion();
         let mut updated: Option<Vec<(smooth_shapes::Rect, f32)>> = None;
         if let Some(ref mut ui) = self.taskbar_ui {

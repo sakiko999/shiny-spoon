@@ -1820,6 +1820,23 @@
     "evidence": "窗口跟踪在相邻枚举检测到进程或线程变化时触发临时图标失效并强制重绘。Wine Windows 单测 61 项和全目标 Clippy 通过，覆盖挂起、失败、成功与旧响应。仍待 Win11 托管窗口复用及资源观察。"
   },
   {
+    "id": "TASKBAR-007",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app/taskbar_input.rs",
+      "crates/deck-win/src/win_tracker.rs"
+    ],
+    "depends": [
+      "TASKBAR-006"
+    ],
+    "accept": "溢出列表左击在同一目标松开后才启动。主栏和溢出列表均拒绝失效的条目、被换掉的参数、窗口和所属进程。移出溢出行、滚动、捕获丢失及菜单切换时取消，保留中键新实例与右键菜单。",
+    "evidence": "主栏与 +N 共用目标快照，左击在松开时检查实际命中、程序、固定位置、窗口集合和当前所属进程、线程。移出溢出项、滚动、焦点丢失及取消捕获会丢弃旧点击。Wine 下 62 项 Windows 单测和全目标 Clippy 通过，待 Win11 实际输入验证。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

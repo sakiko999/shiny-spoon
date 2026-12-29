@@ -416,14 +416,22 @@ fn is_click_through(ex: WINDOW_EX_STYLE) -> bool {
     ex.contains(WS_EX_TRANSPARENT) && ex.contains(WS_EX_LAYERED)
 }
 
+pub fn live_owner(id: isize) -> Option<(u32, u32)> {
+    if id == 0 {
+        return None;
+    }
+    let mut pid = 0;
+    let tid = unsafe { GetWindowThreadProcessId(hwnd(id), Some(&mut pid)) };
+    (pid != 0 && tid != 0).then_some((pid, tid))
+}
+
 fn taskbar_owner(h: HWND, self_pid: u32) -> Option<(u32, u32)> {
     unsafe {
         if !IsWindowVisible(h).as_bool() {
             return None;
         }
-        let mut pid = 0u32;
-        let tid = GetWindowThreadProcessId(h, Some(&mut pid));
-        if tid == 0 || pid == 0 || pid == self_pid {
+        let (pid, tid) = live_owner(hwnd_id(h))?;
+        if pid == self_pid {
             return None;
         }
         let ex = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
@@ -625,17 +633,12 @@ pub fn minimize_window(h: isize) {
 
 /// Requests a graceful window close (`WM_SYSCOMMAND SC_CLOSE`).
 pub fn close_window(h: isize, expected: (u32, u32)) {
-    if h == 0 {
+    // Recheck each original HWND immediately before posting. Other
+    // windows can disappear while a large group is being closed.
+    if live_owner(h) != Some(expected) {
         return;
     }
     unsafe {
-        // Recheck each original HWND immediately before posting. Other
-        // windows can disappear while a large group is being closed.
-        let mut pid = 0;
-        let tid = GetWindowThreadProcessId(hwnd(h), Some(&mut pid));
-        if tid == 0 || pid == 0 || (pid, tid) != expected {
-            return;
-        }
         let _ = PostMessageW(
             Some(hwnd(h)),
             WM_SYSCOMMAND,

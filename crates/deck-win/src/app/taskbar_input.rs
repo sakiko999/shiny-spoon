@@ -21,41 +21,36 @@ use std::collections::HashMap;
 use std::time::Instant;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
 
-/// Bind a menu to what was displayed, even if the tracker refreshes while
-/// it is open. Focus changes may reorder the group without changing its members.
-pub(super) struct MenuSession {
-    item: Option<TaskbarEntry>,
+/// Bind input to the item and windows the user saw. Focus may reorder
+/// a group without changing its members.
+pub(super) struct EntrySnapshot {
+    item: TaskbarEntry,
     // HWND -> original window index and owning process/thread IDs.
     owners: HashMap<isize, (usize, (u32, u32))>,
-    pressed: Option<TaskbarMenuCmd>,
 }
 
-impl MenuSession {
-    fn new(
-        item: Option<&TaskbarEntry>,
-        owner: impl Fn(isize) -> Option<(u32, u32)>,
-    ) -> Option<Self> {
-        let mut owners = HashMap::new();
-        if let Some(entry) = item {
-            for (index, window) in entry.windows.iter().enumerate() {
-                owners.insert(window.hwnd, (index, owner(window.hwnd)?));
-            }
+impl EntrySnapshot {
+    fn new(item: &TaskbarEntry, owner: impl Fn(isize) -> Option<(u32, u32)>) -> Option<Self> {
+        let mut owners = HashMap::with_capacity(item.windows.len());
+        for (index, window) in item.windows.iter().enumerate() {
+            owners.insert(window.hwnd, (index, owner(window.hwnd)?));
         }
         Some(Self {
-            item: item.cloned(),
+            item: item.clone(),
             owners,
-            pressed: None,
         })
     }
 
-    fn current(
+    fn matches(
         &self,
+        key: Option<&str>,
         entries: &[TaskbarEntry],
         owner: impl Fn(isize) -> Option<(u32, u32)>,
     ) -> bool {
-        let Some(shown) = &self.item else {
-            return true;
-        };
+        let shown = &self.item;
+        if key != Some(shown.key.as_str()) {
+            return false;
+        }
         let Some(live) = entries.iter().find(|e| e.key == shown.key) else {
             return false;
         };
@@ -73,9 +68,40 @@ impl MenuSession {
                 owner(w.hwnd) == Some(id) && old.exe_path == w.exe_path && old.aumid == w.aumid
             })
     }
+}
+
+pub(super) struct MenuSession {
+    target: Option<EntrySnapshot>,
+    pressed: Option<TaskbarMenuCmd>,
+}
+
+impl MenuSession {
+    fn new(
+        item: Option<&TaskbarEntry>,
+        owner: impl Fn(isize) -> Option<(u32, u32)>,
+    ) -> Option<Self> {
+        let target = match item {
+            Some(item) => Some(EntrySnapshot::new(item, owner)?),
+            None => None,
+        };
+        Some(Self {
+            target,
+            pressed: None,
+        })
+    }
+
+    fn current(
+        &self,
+        entries: &[TaskbarEntry],
+        owner: impl Fn(isize) -> Option<(u32, u32)>,
+    ) -> bool {
+        self.target
+            .as_ref()
+            .is_none_or(|target| target.matches(Some(&target.item.key), entries, owner))
+    }
 
     fn request_close(&self, hwnd: isize) {
-        if let Some(&(_, owner)) = self.owners.get(&hwnd) {
+        if let Some(&(_, owner)) = self.target.as_ref().and_then(|t| t.owners.get(&hwnd)) {
             win_tracker::close_window(hwnd, owner);
         }
     }
@@ -152,7 +178,8 @@ impl App {
         self.update_frame_timer();
     }
 
-    fn cancel_menu_press(&mut self) {
+    fn cancel_popover_press(&mut self) {
+        self.pending_tb_overflow = None;
         if let Some(menu) = &mut self.taskbar_menu {
             menu.pressed = None;
         }
@@ -173,11 +200,22 @@ impl App {
             }
         }
 
+        if let Some(press) = &self.pending_tb_overflow {
+            let hit = self
+                .taskbar_ui
+                .as_ref()
+                .and_then(|ui| ui.hit_overflow((dx, dy)));
+            if hit.as_ref() != Some(&press.item.key) {
+                self.pending_tb_overflow = None;
+            }
+        }
+
         // Upgrade pending pinned-icon press to drag once pointer moves > 6 DIPs.
         if self.tb_pin_drag.is_none() {
             let start_drag = self.pending_tb_press.as_ref().and_then(|p| {
-                let pin_idx = p.pin_index?;
-                let key = p.entry_key.as_ref()?;
+                let snapshot = p.entry.as_ref()?;
+                let pin_idx = snapshot.item.pin_index?;
+                let key = &snapshot.item.key;
                 if (dx - p.start_dip.0).hypot(dy - p.start_dip.1) <= 6.0 {
                     return None;
                 }
@@ -261,7 +299,7 @@ impl App {
     }
 
     pub(super) fn on_taskbar_leave(&mut self) {
-        self.cancel_menu_press();
+        self.cancel_popover_press();
         kill_timer(self.host, TIMER_TASKBAR_TOOLTIP);
         self.pending_tb_tooltip = None;
         self.taskbar_hovered = None;
@@ -273,7 +311,7 @@ impl App {
     }
 
     pub(super) fn on_taskbar_capture_lost(&mut self) {
-        self.cancel_menu_press();
+        self.cancel_popover_press();
         let motion = self.motion();
         self.pending_tb_press = None;
         if let Some(ref mut ui) = self.taskbar_ui {
@@ -290,6 +328,7 @@ impl App {
 
     pub(super) fn on_taskbar_press(&mut self, btn: MouseBtn, x: i32, y: i32) {
         if self.pending_tb_press.is_some()
+            || self.pending_tb_overflow.is_some()
             || self.tb_pin_drag.is_some()
             || self
                 .taskbar_menu
@@ -350,6 +389,14 @@ impl App {
                 .as_ref()
                 .and_then(|ui| ui.hit_overflow((dx, dy)));
             if let Some(k) = key {
+                if btn == MouseBtn::Left {
+                    self.pending_tb_overflow = self
+                        .taskbar_entries
+                        .iter()
+                        .find(|e| e.key == k)
+                        .and_then(|e| EntrySnapshot::new(e, |h| self.tracker.owner_id(h)));
+                    return;
+                }
                 let regions = self
                     .taskbar_ui
                     .as_mut()
@@ -429,22 +476,18 @@ impl App {
             ui.set_pressed(Some(&hit), motion);
             ui.spawn_bloom(is_main, (dx, dy), motion);
         }
-        let (pin_index, entry_key) = match &hit {
-            TaskbarHit::AppSlot { key, .. } => {
-                let pin_idx = self
-                    .taskbar_entries
-                    .iter()
-                    .find(|e| &e.key == key)
-                    .and_then(|e| e.pin_index);
-                (pin_idx, Some(key.clone()))
-            }
-            _ => (None, None),
+        let entry = match &hit {
+            TaskbarHit::AppSlot { index, key } => self
+                .taskbar_entries
+                .get(*index)
+                .filter(|entry| entry.key == *key)
+                .and_then(|entry| EntrySnapshot::new(entry, |h| self.tracker.owner_id(h))),
+            _ => None,
         };
         self.pending_tb_press = Some(PendingTaskbarPress {
             hit,
             start_dip: (dx, dy),
-            pin_index,
-            entry_key,
+            entry,
         });
         self.update_frame_timer();
     }
@@ -452,6 +495,21 @@ impl App {
     pub(super) fn on_taskbar_release(&mut self, btn: MouseBtn, x: i32, y: i32) {
         let point = self.taskbar_dip(x, y);
         if btn != MouseBtn::Left {
+            return;
+        }
+        if let Some(press) = self.pending_tb_overflow.take() {
+            let released = self
+                .taskbar_ui
+                .as_ref()
+                .and_then(|ui| ui.hit_overflow(point));
+            if press.matches(
+                released.as_deref(),
+                &self.taskbar_entries,
+                win_tracker::live_owner,
+            ) {
+                self.close_taskbar_popovers();
+                self.activate_or_launch_taskbar_entry(&press.item.key, false);
+            }
             return;
         }
         if self.taskbar_ui.as_ref().is_some_and(TaskbarUi::menu_open) {
@@ -464,7 +522,7 @@ impl App {
                 return;
             };
             self.close_taskbar_popovers();
-            if menu.item.is_some() {
+            if menu.target.is_some() {
                 // A tracker wake can be queued behind this release. Re-enumerate
                 // now so Close All cannot affect a newly opened document.
                 self.refresh_windows();
@@ -484,7 +542,12 @@ impl App {
                 ui.end_pin_drag(motion);
             }
             let destination = self.pending_tb_press.take().and_then(|press| {
-                let key = press.entry_key?;
+                let snapshot = press.entry?;
+                let key = snapshot.item.key;
+                let current = self.taskbar_entries.iter().find(|e| e.key == key)?;
+                if current.target != snapshot.item.target || current.name != snapshot.item.name {
+                    return None;
+                }
                 if resolve_pin(&self.board.dock, &self.taskbar_entries, &key)? != drag.from_pin_idx
                 {
                     return None;
@@ -539,7 +602,11 @@ impl App {
                 }
             }
             TaskbarHit::AppSlot { key, .. } => {
-                self.activate_or_launch_taskbar_entry(&key, false);
+                if press.entry.is_some_and(|entry| {
+                    entry.matches(Some(&key), &self.taskbar_entries, win_tracker::live_owner)
+                }) {
+                    self.activate_or_launch_taskbar_entry(&key, false);
+                }
             }
             TaskbarHit::OverflowButton { .. } => {
                 let opened = if let Some(ref mut ui) = self.taskbar_ui {
@@ -564,7 +631,7 @@ impl App {
     }
 
     fn step_taskbar_list(&mut self, delta: isize) -> bool {
-        self.cancel_menu_press();
+        self.cancel_popover_press();
         let motion = self.motion();
         let Some(ui) = self.taskbar_ui.as_mut() else {
             return false;
@@ -732,7 +799,12 @@ impl App {
             }
             TaskbarMenuCmd::CloseWindow(h) => menu.request_close(h),
             TaskbarMenuCmd::CloseAllWindows(key) => {
-                if let Some(shown) = menu.item.as_ref().filter(|e| e.key == key) {
+                if let Some(shown) = menu
+                    .target
+                    .as_ref()
+                    .map(|t| &t.item)
+                    .filter(|e| e.key == key)
+                {
                     for w in &shown.windows {
                         menu.request_close(w.hwnd);
                     }
@@ -887,6 +959,31 @@ mod menu_tests {
         assert!(session.current(&before, owner));
         assert!(!session.current(&after, owner));
     }
+    #[test]
+    fn an_overflow_or_bar_click_needs_the_original_live_target_at_release() {
+        let entries = group(&[5, 7]);
+        let original = &entries[0];
+        let press = EntrySnapshot::new(original, owner).unwrap();
+        let hit = Some(original.key.as_str());
+        assert!(press.matches(hit, &entries, owner));
+        assert!(!press.matches(None, &entries, owner));
+        assert!(!press.matches(Some("another"), &entries, owner));
+        assert!(!press.matches(hit, &group(&[5, 8]), owner));
+        assert!(!press.matches(hit, &entries, |_| None));
+        let mut replaced = entries.clone();
+        replaced[0].target = AppTarget::ShellApp {
+            aumid: "another".into(),
+        };
+        assert!(!press.matches(hit, &replaced, owner));
+        assert!(!press.matches(hit, &entries, |_| Some((90, 50))));
+        let mut closed = entries.clone();
+        closed[0].windows.clear();
+        assert!(!press.matches(hit, &closed, owner));
+        let idle = EntrySnapshot::new(&closed[0], owner).unwrap();
+        assert!(idle.matches(hit, &closed, owner));
+        assert!(!idle.matches(hit, &entries, owner));
+    }
+
     #[test]
     fn menu_press_cancels_on_drift_or_capture_loss_and_is_consumed_once() {
         let mut menu = MenuSession::new(None, owner).unwrap();
