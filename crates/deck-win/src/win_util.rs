@@ -62,8 +62,18 @@ impl MonitorInfo {
         old != *next || (trial && self.work.3 != next.work.3)
     }
 
+    /// Keep the minimum logical canvas inside the measured physical surface.
+    /// In trial mode the taskbar surface can be shorter than the desktop.
+    pub fn effective_scale(&self, ui_scale: f32) -> f32 {
+        use deck_core::layout::{MIN_VIEW_HEIGHT, MIN_VIEW_WIDTH};
+        (self.scale * ui_scale)
+            .clamp(0.75, 4.5)
+            .min(self.w.max(1) as f32 / MIN_VIEW_WIDTH)
+            .min(self.h.max(1) as f32 / MIN_VIEW_HEIGHT)
+    }
+
     pub fn dip_size_with_ui(&self, ui_scale: f32) -> (f32, f32) {
-        let eff = (self.scale * ui_scale).clamp(0.75, 4.5);
+        let eff = self.effective_scale(ui_scale);
         (self.w as f32 / eff, self.h as f32 / eff)
     }
 }
@@ -420,6 +430,32 @@ mod tests {
             96
         )
         .is_none());
+    }
+
+    #[test]
+    fn high_dpi_still_exposes_the_whole_desktop_and_taskbar() {
+        let mut m = MonitorInfo::measured(1, bounds(), bounds(), 216).unwrap();
+        for (width, height) in [
+            (480, 400),
+            (800, 480),
+            (1024, 768),
+            (1280, 720),
+            (1920, 1080),
+            (3840, 2160),
+        ] {
+            m.w = width;
+            m.h = height;
+            for ui in [0.75, 1., 1.25, 1.5] {
+                let (w, h) = m.dip_size_with_ui(ui);
+                assert!(
+                    w + 0.001 >= 640. && h + 0.001 >= 460.,
+                    "{width}x{height} at {ui}: {w}x{h}"
+                );
+                if width == 3840 {
+                    assert!((w * m.scale * ui - width as f32).abs() < 0.001);
+                }
+            }
+        }
     }
 
     #[test]

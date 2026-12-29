@@ -419,6 +419,27 @@
     "evidence": "640 宽度下预先复现外列越界、Dock 逃出胶囊、5000 页指示条宽 80024 DIP。修复后 5 项 compact_screen 覆盖 16 个固定项、点击间隔和绝对页码。Linux 核心与 Windows GNU 全目标 Clippy 通过，待 Windows 11 检查。"
   },
   {
+    "id": "DISPLAY-004",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/layout.rs",
+      "crates/deck-core/src/taskbar.rs",
+      "crates/deck-win/src/win_util.rs",
+      "crates/deck-win/src/scene.rs",
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/taskbar_ui.rs",
+      "README.md"
+    ],
+    "depends": [
+      "DISPLAY-003"
+    ],
+    "accept": "极高 DPI、小屏和试用模式下，绘制与命中坐标按屏幕真实范围统一换算，保留原生任务栏和玻璃任务栏的实际占用。",
+    "evidence": "先复现 480×400 屏幕在高 DPI 时只产生约 284×237 DIP 的实际区域。统一坐标缩放，按物理像素累加原生与试用任务栏。Linux 核心 84 项、Windows GNU 全目标 Clippy 和 Wine 下 deck-win 20 项均通过。待真实多屏验收。"
+  },
+  {
     "id": "QA-001",
     "milestone": "0.4",
     "priority": 1,

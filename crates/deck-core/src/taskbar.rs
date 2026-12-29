@@ -1,7 +1,7 @@
 //! Pure-Rust Glass Taskbar state merging, deduplication, layout, hit-testing, and context menus.
 //! Zero Windows dependencies so all logic is deterministically unit-testable on any host.
 
-use crate::layout::Typography;
+use crate::layout::{Typography, MIN_VIEW_HEIGHT, MIN_VIEW_WIDTH};
 use crate::model::{AppItem, AppTarget, MAX_DOCK_ITEMS};
 use smooth_shapes::{rect, Rect};
 use std::collections::HashMap;
@@ -548,8 +548,8 @@ pub fn compute_taskbar_layout(
     entries: &[TaskbarEntry],
     clock: ClockMetrics,
 ) -> TaskbarLayout {
-    let screen_w = screen_w.max(640.0);
-    let screen_h = screen_h.max(460.0);
+    let screen_w = screen_w.max(MIN_VIEW_WIDTH);
+    let screen_h = screen_h.max(MIN_VIEW_HEIGHT);
     let ts = text_scale.clamp(1.0, 2.25);
     let bar_h = bar_height_dip(ts);
     let radius = bar_h * 0.5;

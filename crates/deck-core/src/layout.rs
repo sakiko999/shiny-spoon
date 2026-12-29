@@ -264,6 +264,10 @@ pub struct ScreenLayout {
     pub drawer_rect: Rect,
 }
 
+/// Minimum logical canvas shared by the desktop and floating taskbar.
+pub const MIN_VIEW_WIDTH: f32 = 640.;
+pub const MIN_VIEW_HEIGHT: f32 = 460.;
+
 const MAX_DOTS: usize = 21;
 const DOT_PITCH: f32 = 16.0;
 
@@ -299,10 +303,13 @@ impl ScreenLayout {
         let cols = opts.cols.clamp(4, 12);
         let rows = opts.rows.clamp(3, 8);
         let page_count = opts.page_count.max(1);
-        let screen_w = screen_w.max(640.0);
-        let screen_h = screen_h.max(460.0);
+        let screen_w = screen_w.max(MIN_VIEW_WIDTH);
+        let screen_h = screen_h.max(MIN_VIEW_HEIGHT);
         let typo = Typography::from_text_scale(opts.text_scale);
-        let bottom_inset = opts.bottom_inset.clamp(0.0, (screen_h * 0.25).max(0.0));
+        // In trial mode the two bars can together occupy more than a
+        // quarter of a short display. Bound only the minimum usable canvas.
+        let minimum_content = if opts.show_dock { 345. } else { 315. };
+        let bottom_inset = opts.bottom_inset.clamp(0., screen_h - minimum_content);
 
         let side_pad = (screen_w * 0.036).clamp(16.0, 56.0);
         let top_y = (screen_h * 0.024).clamp(12.0, 26.0);

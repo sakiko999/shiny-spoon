@@ -84,6 +84,7 @@ visibility and taskbar recovery.
   - **Hover-Isolated Crisp Labels**: Hover (`1.07×`) and press (`0.91×`) animations scale only the icon container while keeping icon labels at 1:1 native physical pixels (zero bilinear text blur), with true 2-line wrapping and UTF-16 surrogate-safe ellipsis.
 - **Live Windows 11 Text Size + `PerMonitorV2` Scaling**:
   - Reads `HKCU\Software\Microsoft\Accessibility\TextScaleFactor` (`100%–225%`) and listens to `WM_SETTINGCHANGE` to dynamically scale typography, tile label heights, folder card headers, top bar pills, scrollable drawers, context menus, Glass Taskbar clock/tooltips, and AppBar height in real time without clipping.
+  - On small displays, SmoothDeck limits the effective scale to fit a 640 × 460 logical canvas inside the available pixels. The saved scale preference stays unchanged.
   - Layers cleanly on top of embedded `PerMonitorV2` DPI awareness ([`smoothdeck.manifest`](crates/deck-win/res/smoothdeck.manifest)), `WM_DPICHANGED`, and optional **UI Scale** (`85%`–`125%`) in Settings (with live `Windows Text Size: NNN%` readout).
 
 ### Same-Screen Multi-Folder Bento Grid

@@ -671,7 +671,7 @@ pub struct Scene {
     root: ContainerVisual,
     pub bg: BackgroundEngine,
     pub monitor: MonitorInfo,
-    /// Effective coordinate scale = `monitor.scale * ui_scale`.
+    /// Effective coordinate scale limited by the available surface.
     pub scale: f32,
     /// Windows 11 Accessibility Text Size multiplier (`1.0..=2.25`).
     pub text_scale: f32,
@@ -795,7 +795,7 @@ impl Scene {
         root.SetSize(Vector2 { X: pw, Y: ph })?;
         target.SetRoot(&root)?;
 
-        let scale = (m.scale * board.settings.ui_scale).clamp(0.75, 4.5);
+        let scale = m.effective_scale(board.settings.ui_scale);
         let text_scale = text_scale.clamp(1.0, 2.25);
         let bg = BackgroundEngine::new(&gfx, m.w as u32, m.h as u32, scale)?;
         root.Children()?.InsertAtTop(&bg.root)?;
@@ -1262,7 +1262,7 @@ impl Scene {
         self.bottom_inset = bottom_inset;
         self.show_dock = show_dock;
         self.show_close_btn = show_close_btn;
-        self.scale = (m.scale * board.settings.ui_scale).clamp(0.75, 4.5);
+        self.scale = m.effective_scale(board.settings.ui_scale);
 
         let (pw, ph) = (m.w as f32, m.h as f32);
         let _ = self.root.SetSize(Vector2 { X: pw, Y: ph });
@@ -1317,7 +1317,7 @@ impl Scene {
     }
 
     fn layout_for_pages(&mut self, board: &Board, page_count: usize) {
-        self.scale = (self.monitor.scale * board.settings.ui_scale).clamp(0.75, 4.5);
+        self.scale = self.monitor.effective_scale(board.settings.ui_scale);
         let (dw, dh) = self.monitor.dip_size_with_ui(board.settings.ui_scale);
         self.layout = ScreenLayout::compute_with_options(
             dw,

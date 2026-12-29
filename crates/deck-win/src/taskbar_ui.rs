@@ -338,7 +338,7 @@ pub struct TaskbarUi {
     monitor: MonitorInfo,
     ui_scale: f32,
     text_scale: f32,
-    /// Physical pixels per DIP = `monitor.scale * ui_scale`.
+    /// Physical pixels per DIP limited by the available surface.
     scale: f32,
     pal_bar: Palette,
     pal_pop: Palette,
@@ -417,7 +417,7 @@ impl TaskbarUi {
         root.SetSize(Vector2 { X: pw, Y: ph })?;
         target.SetRoot(&root)?;
 
-        let scale = (monitor.scale * ui_scale).clamp(0.75, 4.5);
+        let scale = monitor.effective_scale(ui_scale);
         let pal_bar = make_bar_palette(dark, accent);
         let pal_pop = make_popover_palette(dark, accent);
         let style_bar =
@@ -671,7 +671,7 @@ impl TaskbarUi {
         self.monitor = m;
         self.ui_scale = ui_scale;
         self.text_scale = text_scale.clamp(1.0, 2.25);
-        self.scale = (m.scale * ui_scale).clamp(0.75, 4.5);
+        self.scale = m.effective_scale(ui_scale);
         let (pw, ph) = (m.w as f32, m.h as f32);
         let sz = Vector2 { X: pw, Y: ph };
         let _ = self.root.SetSize(sz);

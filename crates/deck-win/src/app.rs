@@ -236,9 +236,13 @@ impl App {
 
         let taskbar_active = board.settings.taskbar_enabled;
         let native_bar_px = native_taskbar_offset_px(trial, &monitor);
-        let eff_scale = (monitor.scale * board.settings.ui_scale).clamp(0.75, 4.5);
-        let bottom_inset =
-            compute_desktop_bottom_inset(taskbar_active, text_scale, native_bar_px, eff_scale);
+        let bottom_inset = compute_desktop_bottom_inset(
+            taskbar_active,
+            text_scale,
+            native_bar_px,
+            &monitor,
+            board.settings.ui_scale,
+        );
 
         let scene = Scene::new(
             desktop,
@@ -759,7 +763,6 @@ impl App {
             return;
         }
         let native_bar_px = native_taskbar_offset_px(self.trial, &self.monitor);
-        let eff_scale = (self.monitor.scale * self.board.settings.ui_scale).clamp(0.75, 4.5);
 
         if want {
             let stack = create_taskbar_stack(
@@ -822,8 +825,13 @@ impl App {
         }
 
         let active = self.taskbar_ui.is_some();
-        let bottom_inset =
-            compute_desktop_bottom_inset(active, self.text_scale, native_bar_px, eff_scale);
+        let bottom_inset = compute_desktop_bottom_inset(
+            active,
+            self.text_scale,
+            native_bar_px,
+            &self.monitor,
+            self.board.settings.ui_scale,
+        );
         self.scene.set_shell_state(
             bottom_inset,
             !active,
@@ -868,10 +876,14 @@ impl App {
         move_desktop(self.desktop, &self.monitor);
 
         let native_bar_px = native_taskbar_offset_px(self.trial, &self.monitor);
-        let eff_scale = (self.monitor.scale * self.board.settings.ui_scale).clamp(0.75, 4.5);
         let tb_active = self.taskbar_ui.is_some();
-        let bottom_inset =
-            compute_desktop_bottom_inset(tb_active, self.text_scale, native_bar_px, eff_scale);
+        let bottom_inset = compute_desktop_bottom_inset(
+            tb_active,
+            self.text_scale,
+            native_bar_px,
+            &self.monitor,
+            self.board.settings.ui_scale,
+        );
 
         let _ = self.scene.recover_devices();
         self.scene.resize(
@@ -939,10 +951,14 @@ impl App {
         self.use_24h = next_24h;
 
         let native_bar_px = native_taskbar_offset_px(self.trial, &self.monitor);
-        let eff_scale = (self.monitor.scale * self.board.settings.ui_scale).clamp(0.75, 4.5);
         let tb_active = self.taskbar_ui.is_some();
-        let bottom_inset =
-            compute_desktop_bottom_inset(tb_active, self.text_scale, native_bar_px, eff_scale);
+        let bottom_inset = compute_desktop_bottom_inset(
+            tb_active,
+            self.text_scale,
+            native_bar_px,
+            &self.monitor,
+            self.board.settings.ui_scale,
+        );
 
         if theme_changed {
             self.scene.refresh_palette(self.dark);
@@ -1769,19 +1785,18 @@ fn compute_desktop_bottom_inset(
     taskbar_active: bool,
     text_scale: f32,
     native_bar_px: i32,
-    eff_scale: f32,
+    monitor: &MonitorInfo,
+    ui_scale: f32,
 ) -> f32 {
-    let native_dip = if native_bar_px > 0 {
-        native_bar_px as f32 / eff_scale.max(0.75)
+    // Add the reservations in physical pixels before converting back to
+    // desktop DIPs. Trial mode can use two distinct effective scales.
+    let glass_px = if taskbar_active {
+        let bar = taskbar_monitor_info(monitor, native_bar_px);
+        (reserved_bottom_dip(text_scale) * bar.effective_scale(ui_scale)).ceil()
     } else {
-        0.0
+        0.
     };
-    let glass_dip = if taskbar_active {
-        reserved_bottom_dip(text_scale)
-    } else {
-        0.0
-    };
-    native_dip + glass_dip
+    (native_bar_px.max(0) as f32 + glass_px) / monitor.effective_scale(ui_scale)
 }
 
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
@@ -1916,5 +1931,78 @@ fn read_local_clock(use_24h: bool) -> ClockStrings {
         template_date: "Wed 28".to_string(),
         template_time,
         ms_until_next_minute: rem_ms,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use deck_core::layout::{ScreenLayout, ScreenLayoutOptions};
+    use deck_core::taskbar::{compute_taskbar_layout, ClockMetrics};
+
+    #[test]
+    fn trial_inset_reserves_physical_pixels_even_on_a_short_taskbar_surface() {
+        for (w, h, native) in [
+            (480, 400, 64),
+            (800, 480, 56),
+            (1280, 720, 96),
+            (1920, 1080, 0),
+            (3840, 2160, 120),
+        ] {
+            let monitor = MonitorInfo {
+                id: 1,
+                x: -w,
+                y: -h,
+                w,
+                h,
+                work: (-w, -h, 0, -native),
+                scale: 2.25,
+            };
+            let text_scale = 2.25;
+            assert_eq!(native_taskbar_offset_px(true, &monitor), native);
+            assert_eq!(native_taskbar_offset_px(false, &monitor), 0);
+            let surface = taskbar_monitor_info(&monitor, native);
+            for ui in [0.75, 1., 1.5] {
+                let desktop_scale = monitor.effective_scale(ui);
+                let bar_scale = surface.effective_scale(ui);
+                let (dw, dh) = monitor.dip_size_with_ui(ui);
+                let (bw, bh) = surface.dip_size_with_ui(ui);
+                let bar = compute_taskbar_layout(
+                    bw,
+                    bh,
+                    text_scale,
+                    &[],
+                    ClockMetrics::estimated(text_scale, 10, 8),
+                );
+                assert!((bar.screen_h * bar_scale + native as f32 - h as f32).abs() < 0.01);
+                assert!(bar.right_island.right() * bar_scale <= w as f32 + 0.01);
+                let inset = compute_desktop_bottom_inset(true, text_scale, native, &monitor, ui);
+                let actual = native as f32 + bar.reserved_bottom * bar_scale;
+                assert!((inset * desktop_scale - actual).abs() <= 1.);
+                let desktop = ScreenLayout::compute_with_options(
+                    dw,
+                    dh,
+                    ScreenLayoutOptions {
+                        show_dock: false,
+                        bottom_inset: inset,
+                        text_scale,
+                        page_count: 2,
+                        ..Default::default()
+                    },
+                );
+                for r in [
+                    desktop.grid_bounds,
+                    desktop.drawer_rect,
+                    desktop.dots_pill,
+                    desktop.search_grid_bounds,
+                    desktop.folder_modal_rect(100),
+                ] {
+                    assert!(
+                        r.bottom() * desktop_scale <= h as f32 - actual + 0.5,
+                        "{w}x{h} reserved={actual}, rect={r:?}, scale={desktop_scale}"
+                    );
+                }
+            }
+        }
     }
 }
