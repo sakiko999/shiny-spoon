@@ -1727,7 +1727,7 @@
     "id": "QA-015",
     "milestone": "0.4",
     "priority": 2,
-    "status": "ready",
+    "status": "done",
     "risk": "L1",
     "scope": [
       "crates/deck-core/tests/profile_recovery_isolation.rs"
@@ -1735,7 +1735,8 @@
     "depends": [
       "QA-001"
     ],
-    "accept": "在同一虚构配置中交错桌面状态日志、布局冲突、未保存副本与恢复。分步核对桌面与布局文件互不覆盖，诊断不会泄露标识符或清理证据。仅使用测试临时目录，不调用桌面接口。"
+    "accept": "在同一虚构配置中交错桌面状态日志、布局冲突、未保存副本与恢复。分步核对桌面与布局文件互不覆盖，诊断不会泄露标识符或清理证据。仅使用测试临时目录，不调用桌面接口。",
+    "evidence": "crates/deck-core/tests/profile_recovery_isolation.rs"
   },
   {
     "id": "QA-016",
