@@ -320,6 +320,24 @@
     "evidence": "新增回滚 VM 专用 6 场景验证，记录清理前各屏工作区与进程等证据。Linux 3 项判定与 Wine Windows Python 4 项通过，Linux 拒绝接管。Windows 11 VM 实测未执行。"
   },
   {
+    "id": "EVIDENCE-001",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "tests/windows/recovery.py",
+      "tests/windows/evidence.py",
+      "tests/windows/test_evidence.py",
+      "tests/windows/README.md"
+    ],
+    "depends": [
+      "SHELL-002"
+    ],
+    "accept": "只读复核试用、退出、恢复、两种崩溃与进程树终止的 JSONL 证据，绑定构建摘要，验证日志、时间、恢复及两次幂等性。拒绝缺失、串用、失败或中断记录，输出不含个人配置。",
+    "evidence": "复核脚本绑定 EXE 摘要和同一轮 VM 标识。覆盖六种场景、逐阶段缺失、错序、未清理和混用构建。含模拟试用全流程的 14 项判定测试在 Wine 下 Windows Python 通过，真实 Win11 日志待采集。"
+  },
+  {
     "id": "QA-006",
     "milestone": "0.4",
     "priority": 0,

@@ -2,6 +2,7 @@
 import argparse
 import ctypes as c
 from ctypes import wintypes as w
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -15,6 +16,11 @@ from shell_probe import hosts, owner, processes, require_vm, snapshot, visible, 
 
 CASES = ("trial", "quit", "restore", "early-crash", "stable-crash", "tree")
 JOURNAL = "native_shell_state.json"
+
+
+def fingerprint(exe):
+    with exe.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def expected_journal(before):
@@ -101,6 +107,8 @@ class Case:
         if not any(owner(h) == self.app.pid and visible(h) for h in windows("SmoothDeckDesktop")):
             return False
         observation = self.observe()
+        if observation["hosts"] != [self.app.pid] or self.app.pid not in observation["processes"]:
+            raise RuntimeError("Lost exclusive test host or process")
         if self.name == "trial":
             if (observation["shell"] != self.before or observation["journal"]
                     or observation["processes"] != [self.app.pid]):
@@ -113,21 +121,24 @@ class Case:
     def start(self):
         if hosts() or processes(self.exe):
             raise RuntimeError("Close all existing SmoothDeck instances first")
-        self.record("before", shell=self.before, build=sys.getwindowsversion().build)
-        options = ["--try"] if self.name == "trial" else []
+        self.digest = fingerprint(self.exe)
         self.started = time.monotonic()
+        self.record("before", version=1, case=self.name, run=self.home.parent.name, sha256=self.digest,
+                    shell=self.before, build=sys.getwindowsversion().build)
+        options = ["--try"] if self.name == "trial" else []
         self.app = subprocess.Popen([self.exe, *options], env=self.env)
         active = wait_until(self.ready, 40, "App did not reach a stable desktop")
-        self.record("active", **active)
-        if self.name != "trial":
-            saved = json.loads(self.journal.read_bytes())
-            if saved != expected_journal(self.before):
-                raise RuntimeError("Journal does not describe the original Explorer state")
+        saved = None if self.name == "trial" else json.loads(self.journal.read_bytes())
+        self.record("active", saved=saved, **active)
+        if self.name != "trial" and saved != expected_journal(self.before):
+            raise RuntimeError("Journal does not describe the original Explorer state")
         # A command from another isolated profile must not quit our instance.
         other = dict(self.env, SMOOTHDECK_HOME=str(self.home / "other"))
         self.cli("--quit", env=other)
-        if not self.ready():
+        isolated = self.ready()
+        if not isolated:
             raise RuntimeError("Cross-profile command affected the test instance")
+        self.record("isolated", **isolated)
 
     def exercise(self):
         if self.name in ("trial", "quit", "restore"):
@@ -146,6 +157,7 @@ class Case:
                 self.record("stable", **self.observe())
             elif self.name == "early-crash" and time.monotonic() - self.started >= 60:
                 raise RuntimeError("Missed first-minute crash window")
+            self.record("fault", tree=self.name == "tree")
             terminate_test_process(self.app, self.name == "tree")
         else:
             raise ValueError(self.name)
@@ -156,7 +168,10 @@ class Case:
         if self.name in ("early-crash", "stable-crash"):
             if status != 101:
                 raise RuntimeError("Did not observe simulated crash code")
-        elif self.name != "tree" and status:
+        elif self.name == "tree":
+            if not status:
+                raise RuntimeError("Expected an abnormal process-tree exit")
+        elif status:
             raise RuntimeError("Unexpected exit code")
 
         def recovered():
@@ -196,6 +211,9 @@ class Case:
             self.start()
             self.exercise()
             self.check_exit()
+            if fingerprint(self.exe) != self.digest:
+                raise RuntimeError("Executable changed during the test")
+            self.record("passed", sha256=self.digest)
         except BaseException as error:
             self.record("failed", reason=str(error))
             try:
