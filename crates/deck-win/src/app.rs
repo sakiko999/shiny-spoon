@@ -513,6 +513,8 @@ impl App {
 
     fn refresh_windows(&mut self) {
         self.running_windows = self.tracker.enumerate(self.monitor.id);
+        self.icons
+            .retain_windows(self.running_windows.iter().map(|w| w.hwnd));
         let prev_entries = std::mem::take(&mut self.taskbar_entries);
         let merged = merge_taskbar_entries(
             &self.board.dock,

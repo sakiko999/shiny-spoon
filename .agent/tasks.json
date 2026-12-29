@@ -1566,6 +1566,23 @@
     "evidence": "统一校验 WIC 行宽与像素长度，原生图标最大边 1024、当前背景输出最大边 2560，GetDIBits 必须读完整，保留旧式蒙版处理并减少一次读取。Wine 50 项 Windows 单测和 GNU Clippy 通过，含边界、透明通道与截短数据测试。待原生 GDI 和 WIC 实测。"
   },
   {
+    "id": "ICON-003",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/icons.rs",
+      "crates/deck-win/src/app.rs",
+      "tests/windows/README.md"
+    ],
+    "depends": [
+      "ICON-001"
+    ],
+    "accept": "窗口跟踪刷新后清理已关闭窗口专属的临时图标、挂起请求、失败标记和版本记录。模拟大批打开、关闭、同句柄再用、过期响应及固定项缓存保留。",
+    "evidence": "通过窗口跟踪清理已离开列表的临时图标，1,200 个句柄包含已加载、缺失和挂起三种状态，清空后只保留固定应用图标。同号重用、失败重试和过期响应测试通过。Wine 共 52 项 Windows 单测通过，待实机观察资源变化和快速句柄复用。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

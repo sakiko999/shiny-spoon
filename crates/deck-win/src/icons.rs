@@ -37,6 +37,7 @@ pub struct IconStore {
     versions: HashMap<String, u64>,
     next_ver: u64,
     pending: HashMap<String, u64>,
+    transient: HashMap<isize, String>,
     missing: HashSet<String>,
     hwnd_tried: HashSet<String>,
     wake_posted: Arc<AtomicBool>,
@@ -87,6 +88,7 @@ impl IconStore {
             cache: HashMap::new(),
             versions: HashMap::new(),
             next_ver: 1,
+            transient: HashMap::new(),
             pending: HashMap::new(),
             missing: HashSet::new(),
             hwnd_tried: HashSet::new(),
@@ -94,6 +96,27 @@ impl IconStore {
             tx: req_tx,
             rx: res_rx,
         }
+    }
+
+    /// A live HWND is a temporary fallback for unidentifiable hosted apps.
+    /// Once a window disappears, an eventual reuse of its numeric handle
+    /// must start with neither the previous bitmap nor a cached failure.
+    pub fn retain_windows(&mut self, windows: impl Iterator<Item = isize>) {
+        if self.transient.is_empty() {
+            return;
+        }
+        let live: HashSet<_> = windows.collect();
+        self.transient.retain(|hwnd, key| {
+            if live.contains(hwnd) {
+                return true;
+            }
+            self.cache.remove(key);
+            self.versions.remove(key);
+            self.pending.remove(key);
+            self.missing.remove(key);
+            self.hwnd_tried.remove(key);
+            false
+        });
     }
 
     pub fn invalidate(&mut self, item: &AppItem) {
@@ -150,8 +173,11 @@ impl IconStore {
                 return None;
             }
         }
-        if fallback_hwnd.is_some() {
+        if let Some(hwnd) = fallback_hwnd {
             self.hwnd_tried.insert(key.clone());
+            if is_transient_hwnd_key(&key) {
+                self.transient.insert(hwnd, key.clone());
+            }
         }
         let disk_path = if custom_icon.is_none() && !is_transient_hwnd_key(&key) {
             let disk_name = format!("{}.png", fnv1a_hex(&target.dedup_key()));
@@ -319,6 +345,7 @@ mod tests {
             cache: HashMap::new(),
             versions: HashMap::new(),
             next_ver: 1,
+            transient: HashMap::new(),
             pending: Default::default(),
             missing: HashSet::new(),
             hwnd_tried: HashSet::new(),
@@ -433,5 +460,79 @@ mod tests {
         let custom = target_cache_key(&target, Some("custom.ico"), Some(12));
         assert!(!is_transient_hwnd_key(&custom));
         assert_eq!(custom, target_cache_key(&target, Some("custom.ico"), None));
+    }
+
+    fn hosted() -> AppTarget {
+        AppTarget::Executable {
+            path: r"C:\Windows\System32\ApplicationFrameHost.exe".into(),
+            args: String::new(),
+            workdir: String::new(),
+        }
+    }
+
+    #[test]
+    fn closing_transient_windows_releases_pixels_failures_and_requests_but_not_custom_icons() {
+        let (mut store, requests, responses) = setup();
+        let pinned = item();
+        let target = hosted();
+        store.get(&pinned);
+        responses
+            .send(response(requests.try_recv().unwrap(), Some(7)))
+            .unwrap();
+        for window in 1..=1200 {
+            store.get_for_target(&target, None, Some(window));
+            let req = requests.try_recv().unwrap();
+            assert!(req.disk_path.is_none());
+            match window % 3 {
+                1 => responses.send(response(req, Some(42))).unwrap(),
+                2 => responses.send(response(req, None)).unwrap(),
+                _ => {}
+            }
+        }
+        assert!(store.poll());
+        assert_eq!(store.cache.len(), 401);
+        assert_eq!(store.missing.len(), 400);
+        assert_eq!(store.pending.len(), 400);
+        store.retain_windows([1, 2, 3].into_iter());
+        assert_eq!(store.cache.len(), 2);
+        assert_eq!(store.pending.len(), 1);
+        assert_eq!(store.missing.len(), 1);
+        assert_eq!(store.hwnd_tried.len(), 3);
+        assert_eq!(store.versions.len(), 2);
+        assert_eq!(
+            store.get_for_target(&target, None, Some(1)).unwrap().bgra[0],
+            42
+        );
+        store.retain_windows(std::iter::empty());
+        assert!(
+            store.pending.is_empty() && store.hwnd_tried.is_empty() && store.missing.is_empty()
+        );
+        assert_eq!(store.versions.len(), 1);
+        assert_eq!(store.cache.len(), 1);
+        assert_eq!(store.get(&pinned).unwrap().bgra[0], 7);
+    }
+
+    #[test]
+    fn reused_handle_ignores_a_previous_occupants_response_and_retries_a_failed_lookup() {
+        let (mut store, requests, responses) = setup();
+        let target = hosted();
+        let lookup = |s: &mut IconStore| s.get_for_target(&target, None, Some(82));
+        assert!(lookup(&mut store).is_none());
+        let old = requests.try_recv().unwrap();
+        store.retain_windows([20].into_iter());
+        assert!(lookup(&mut store).is_none());
+        let current = requests.try_recv().unwrap();
+        responses.send(response(old, Some(1))).unwrap();
+        responses.send(response(current, None)).unwrap();
+        assert!(!store.poll());
+        assert!(lookup(&mut store).is_none());
+        assert!(requests.try_recv().is_err());
+        store.retain_windows(std::iter::empty());
+        assert!(lookup(&mut store).is_none());
+        responses
+            .send(response(requests.try_recv().unwrap(), Some(2)))
+            .unwrap();
+        assert!(store.poll());
+        assert_eq!(lookup(&mut store).unwrap().bgra[0], 2);
     }
 }
