@@ -11,9 +11,24 @@ use crate::window::{
     TIMER_TASKBAR_TOOLTIP, TIMER_ZORDER_GUARD,
 };
 use deck_core::edit::{add_app, add_empty_page, rename_folder};
+use deck_core::layout::SearchMove;
 use deck_core::model::CustomBgType;
 use std::path::PathBuf;
 use std::time::Instant;
+
+fn search_key(vk: u16) -> Option<SearchMove> {
+    Some(match vk {
+        0x21 => SearchMove::Page(-1),
+        0x22 => SearchMove::Page(1),
+        0x23 => SearchMove::Last,
+        0x24 => SearchMove::First,
+        0x25 => SearchMove::Left,
+        0x26 => SearchMove::Up,
+        0x27 => SearchMove::Right,
+        0x28 => SearchMove::Down,
+        _ => return None,
+    })
+}
 
 impl App {
     pub(super) fn handle_event(&mut self, ev: WinEvent) {
@@ -104,6 +119,12 @@ impl App {
             }
             return;
         }
+        if self.search_active() {
+            if let Some(step) = search_key(vk) {
+                self.move_search(step);
+                return;
+            }
+        }
         match vk {
             // VK_ESCAPE
             0x1B => {
@@ -153,8 +174,9 @@ impl App {
                     self.dirty = true;
                 } else if matches!(self.drawer, Some(DrawerMode::EditItem { .. })) {
                     self.execute_action(HitAction::SaveItemEdit);
-                } else if !self.search_query.trim().is_empty() {
-                    if let Some(res) = self.search_results.first().cloned() {
+                } else if self.search_active() {
+                    self.cancel_search_press();
+                    if let Some(res) = self.search_results.get(self.search_selected).cloned() {
                         self.launch_and_maybe_demote(&res.item);
                     }
                 }
@@ -187,7 +209,7 @@ impl App {
     }
 
     fn on_char(&mut self, ch: char) {
-        if ch.is_control() {
+        if ch.is_control() || self.context_menu.is_some() || self.dragging.is_some() {
             return;
         }
         if self.folder_editing_title || self.editing_folder_card.is_some() {
@@ -341,5 +363,30 @@ impl App {
             || self.editing_folder_card.is_some()
             || matches!(self.drawer, Some(DrawerMode::EditItem { .. }))
             || !self.search_query.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn virtual_keys_map_to_search_movement_only() {
+        use SearchMove::*;
+        for (vk, step) in [
+            (0x21, Page(-1)),
+            (0x22, Page(1)),
+            (0x23, Last),
+            (0x24, First),
+            (0x25, Left),
+            (0x26, Up),
+            (0x27, Right),
+            (0x28, Down),
+        ] {
+            assert_eq!(search_key(vk), Some(step));
+        }
+        for vk in [0x08, 0x0d, 0x1b, 0x20, 0x41, 0x71] {
+            assert_eq!(search_key(vk), None);
+        }
     }
 }

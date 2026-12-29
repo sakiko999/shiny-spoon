@@ -36,6 +36,7 @@ use deck_core::edit::{
     pin_app_to_dock, populate_initial_board, reflow_pages, regroup_board_into_folders, remove_item,
     rename_item, resize_folder,
 };
+use deck_core::layout::SearchMove;
 use deck_core::model::{
     make_id, AppItem, BackgroundKind, Board, BuiltinPreset, CustomBackground, CustomBgType,
     FolderSize, ItemLocation, Settings, Slot, ThemeMode,
@@ -169,6 +170,7 @@ pub struct App {
     search_query: String,
     search_focused: bool,
     search_results: Vec<SearchResult>,
+    search_selected: usize,
     open_folder: Option<(usize, usize)>,
     folder_page: usize,
     editing_folder_card: Option<(usize, usize)>,
@@ -315,6 +317,7 @@ impl App {
             search_query: String::new(),
             search_focused: false,
             search_results: Vec::new(),
+            search_selected: 0,
             open_folder: None,
             folder_page: 0,
             editing_folder_card: None,
@@ -436,7 +439,44 @@ impl App {
         }
     }
 
+    fn search_active(&self) -> bool {
+        !self.search_query.trim().is_empty()
+            && self.drawer.is_none()
+            && self.context_menu.is_none()
+            && self.open_folder.is_none()
+            && self.editing_folder_card.is_none()
+            && self.dragging.is_none()
+    }
+
+    fn cancel_search_press(&mut self) {
+        if matches!(
+            self.pending_press.as_ref().map(|p| &p.kind),
+            Some(PressKind::SearchItem { .. })
+        ) {
+            self.pending_press = None;
+        }
+    }
+
+    fn move_search(&mut self, step: SearchMove) {
+        if !self.search_active() {
+            return;
+        }
+        self.cancel_search_press();
+        if let Some(next) =
+            self.scene
+                .layout
+                .search_move(self.search_results.len(), self.search_selected, step)
+        {
+            if next != self.search_selected {
+                self.search_selected = next;
+                self.dirty = true;
+            }
+        }
+    }
+
     fn update_search(&mut self) {
+        self.cancel_search_press();
+        self.search_selected = 0;
         self.search_results = search_apps(&self.board, &self.catalog, &self.search_query, 24);
     }
 
@@ -541,6 +581,7 @@ impl App {
             &self.search_query,
             self.search_focused,
             &self.search_results,
+            self.search_selected,
             self.open_folder,
             self.folder_page,
             self.editing_folder_card,
@@ -1232,6 +1273,7 @@ impl App {
                 self.update_search();
                 self.dirty = true;
             }
+            HitAction::StepSearch(delta) => self.move_search(SearchMove::Page(delta)),
             HitAction::SelectPage(p) => {
                 if p < self.board.pages.len() {
                     self.current_page = p;

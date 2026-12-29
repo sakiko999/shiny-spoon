@@ -110,7 +110,9 @@ visibility and taskbar recovery.
 | Drag Pinned Taskbar Icon | Reorder pinned apps on the Glass Taskbar |
 | Right-Click Tray Icon | Switch background, edit layout, rescan apps, startup, settings, **Restore Native Desktop & Taskbar**, quit |
 | `Esc` | Dismiss menu / rename / search / drawer / folder / edit mode, or drop Overlay back to Desktop |
-| Type on Desktop / Overlay | Instant Spotlight fuzzy search (`Enter` launches top result) |
+| Type on Desktop / Overlay | Search up to 24 ranked matches. The first match is selected initially. |
+| Arrow keys, `Home` / `End`, `Enter` in search | Move the highlight, jump to the first or last match, or launch the highlighted app |
+| Search arrows, mouse wheel or `Page Up` / `Page Down` | Change results pages while keeping the desktop page in place |
 | `Left` / `Right` or Mouse Wheel | Slide between Desktop pages (scrolls drawer when hovering over it) |
 | `F2` / Long-press / **Edit** | Toggle Jiggle Edit Mode |
 | Drag App → Folder / App / Bottom Taskbar | Move across folders, merge into `2×2` card, or copy-pin to Taskbar |

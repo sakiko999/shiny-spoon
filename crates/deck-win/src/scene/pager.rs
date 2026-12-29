@@ -26,6 +26,15 @@ impl Pager {
         }
     }
 
+    pub fn centered(row: Rect, pages: usize) -> Self {
+        let mut controls = Self::at_right(row, pages);
+        let shift = row.cx() - controls.counter.cx();
+        controls.previous.x += shift;
+        controls.counter.x += shift;
+        controls.next.x += shift;
+        controls
+    }
+
     pub fn add_hits(&self, hits: &mut Vec<HitZone>, page: &ItemPage, step: fn(isize) -> HitAction) {
         for (rect, delta) in [(self.previous, -1), (self.next, 1)] {
             if page.step(delta) != page.index {
@@ -98,6 +107,28 @@ mod tests {
             for (hit, direction) in hits.iter().zip(directions) {
                 assert_eq!(hit.action, HitAction::StepFolder(direction));
             }
+        }
+    }
+
+    #[test]
+    fn search_controls_are_centered_and_only_hit_enabled_arrows() {
+        let layout = ScreenLayout::compute(640., 460., 8, 4, 56., 0, 1);
+        let row = layout.search_footer_rect();
+        for selected in [0, 12, 23] {
+            let page = layout.search_page(24, selected);
+            let controls = Pager::centered(row, page.count);
+            let mut hits = Vec::new();
+            controls.add_hits(&mut hits, &page, HitAction::StepSearch);
+            assert!((controls.counter.cx() - row.cx()).abs() < 0.001);
+            assert!(controls.previous.x >= row.x && controls.next.right() <= row.right());
+            assert_eq!(
+                hits.iter().any(|z| z.action == HitAction::StepSearch(-1)),
+                selected != 0
+            );
+            assert_eq!(
+                hits.iter().any(|z| z.action == HitAction::StepSearch(1)),
+                selected != 23
+            );
         }
     }
 

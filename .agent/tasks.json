@@ -578,6 +578,26 @@
     "evidence": "640×460、225% 字号时已复现第 24 项 y=851。4 项搜索分页测试覆盖 108 组布局、短末页、绝对索引、方向键与空集。Linux 核心测试通过，依赖验收中。"
   },
   {
+    "id": "SEARCH-003",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app/input.rs",
+      "crates/deck-win/src/app/desktop_input.rs",
+      "crates/deck-win/src/scene.rs",
+      "crates/deck-win/src/scene/pager.rs",
+      "README.md"
+    ],
+    "depends": [
+      "SEARCH-002"
+    ],
+    "accept": "搜索结果支持选中高亮、分页、方向键、首尾、回车及空状态。点击不穿透，换页和改词后松手不误启动。",
+    "evidence": "方向键、首尾键、回车、翻页按钮、滚轮和无匹配提示已接入。按下和松开均校验绝对索引，改词取消旧点击。Windows GNU 全目标 Clippy 与 Wine 下 16 项 deck-win 测试通过，待 Windows 11 界面验证。"
+  },
+  {
     "id": "TASKBAR-001",
     "milestone": "0.4",
     "priority": 1,

@@ -68,6 +68,7 @@ pub enum HitAction {
     CloseDrawer,
     FocusSearch,
     ClearSearch,
+    StepSearch(isize),
     SelectPage(usize),
     SelectBg(BackgroundKind),
     SetBgQuality(BgQuality),
@@ -720,6 +721,8 @@ pub struct Scene {
 
     // Search results overlay
     search_root: ContainerVisual,
+    search_focus: Layer,
+    search_nav: Layer,
     search_tiles: Vec<(String, TileVisual)>,
     search_results_sig: u64,
 
@@ -847,6 +850,12 @@ impl Scene {
         let search_root = c.CreateContainerVisual()?;
         search_root.SetSize(Vector2 { X: pw, Y: ph })?;
         search_root.SetIsVisible(false)?;
+        let search_focus = gfx.layer()?;
+        let search_nav = gfx.layer()?;
+        search_root
+            .Children()?
+            .InsertAtBottom(&search_focus.visual)?;
+        search_root.Children()?.InsertAtTop(&search_nav.visual)?;
         root.Children()?.InsertAtTop(&search_root)?;
 
         let chrome_root = c.CreateContainerVisual()?;
@@ -1050,6 +1059,8 @@ impl Scene {
             dots_layer,
             dots_sig: 0,
             search_root,
+            search_focus,
+            search_nav,
             search_tiles: Vec::new(),
             search_results_sig: 0,
             folder_dim,
@@ -1607,6 +1618,7 @@ impl Scene {
         search_query: &str,
         search_focused: bool,
         search_results: &[SearchResult],
+        search_selected: usize,
         open_folder: Option<(usize, usize)>,
         folder_page: usize,
         editing_folder_card: Option<(usize, usize)>,
@@ -1639,7 +1651,13 @@ impl Scene {
         );
         self.sync_dots(board, current_page, searching);
         self.sync_dock(board, icons, edit_mode, dragging_id, motion);
-        self.sync_search(searching, search_results, &board.background.active, icons);
+        self.sync_search(
+            searching,
+            search_results,
+            search_selected,
+            &board.background.active,
+            icons,
+        );
         if open_folder.is_some() {
             self.hits.clear(); // No click-through to the desktop while a modal is open.
         }
@@ -2075,6 +2093,7 @@ impl Scene {
         &mut self,
         searching: bool,
         results: &[SearchResult],
+        selected: usize,
         bg_kind: &BackgroundKind,
         icons: &mut IconStore,
     ) {
@@ -2088,8 +2107,29 @@ impl Scene {
         let pal = self.pal;
         let wall_tone = LabelTone::for_wallpaper(bg_kind, pal.dark);
 
+        let page = l.search_page(results.len(), selected);
+        let focus = l.search_tile_rect(selected);
+        let nav_visible = results.is_empty() || page.count > 1;
+        let _ = self.search_focus.visual.SetIsVisible(!results.is_empty());
+        let _ = self.search_nav.visual.SetIsVisible(nav_visible);
+        let focus_px = px(focus, k);
+        let _ = self.search_focus.visual.SetOffset(Vector3 {
+            X: focus_px.x,
+            Y: focus_px.y,
+            Z: 0.,
+        });
+        let footer = l.search_footer_rect();
+        let pager = Pager::centered(footer, page.count);
+        // Hits are rebuilt every frame, even when the tile textures stay valid.
+        pager.add_hits(&mut self.hits, &page, HitAction::StepSearch);
         let mut h = Hasher64::new();
-        for r in results.iter().take(24) {
+        h.mix_u64(page.index as u64);
+        h.mix_u64(page.count as u64);
+        h.mix_u64(results.len() as u64);
+        h.mix_color(pal.accent);
+        h.mix_f32(l.search_grid_bounds.x);
+        h.mix_f32(l.search_grid_bounds.y);
+        for r in &results[page.items.clone()] {
             h.mix_str(&r.item.id);
             h.mix_str(&r.item.name);
             if let Some(ref f) = r.folder_name {
@@ -2106,10 +2146,62 @@ impl Scene {
         h.mix_f32(l.search_grid_bounds.h);
         h.mix_f32(l.icon_size);
         let sig = h.finish();
-        if self.search_results_sig == sig {
+        if self.search_results_sig == sig
+            && (!nav_visible || !self.search_nav.stale())
+            && (results.is_empty() || !self.search_focus.stale())
+            && self
+                .search_tiles
+                .iter()
+                .all(|(_, t)| !t.icon_layer.stale() && !t.label_surface.stale())
+        {
             return;
         }
         self.search_results_sig = sig;
+
+        if !results.is_empty() {
+            let _ = self.search_focus.paint(focus.w, focus.h, k, |p| {
+                let bounds = p.area().inset(1.5, 1.5);
+                p.fill(bounds, 16., pal.accent.alpha(0.14));
+                p.stroke(bounds, 16., 2., pal.accent);
+            });
+        }
+        if nav_visible {
+            let origin = if results.is_empty() {
+                let area = l.search_grid_bounds;
+                rect(area.cx() - 130., area.cy() - 24., 260., 48.)
+            } else {
+                rect(
+                    pager.previous.x - 6.,
+                    footer.y,
+                    pager.next.right() - pager.previous.x + 12.,
+                    footer.h,
+                )
+            };
+            let pos = px(origin, k);
+            let _ = self.search_nav.visual.SetOffset(Vector3 {
+                X: pos.x,
+                Y: pos.y,
+                Z: 0.,
+            });
+            let _ = self.search_nav.paint(origin.w, origin.h, k, |p| {
+                p.fill(p.area(), origin.h * 0.5, pal.solid.alpha(0.92));
+                if results.is_empty() {
+                    p.text(
+                        "No matching apps",
+                        p.area(),
+                        TextStyle {
+                            size: t.bar_text_size,
+                            weight: 500,
+                            align: Align::Center,
+                            color: pal.text,
+                            wrap: false,
+                        },
+                    );
+                } else {
+                    pager.paint(p, origin, &page, &pal);
+                }
+            });
+        }
 
         for (_, tv) in self.search_tiles.drain(..) {
             let _ = self
@@ -2121,7 +2213,8 @@ impl Scene {
         let icon_sz = snap_dip(l.icon_size, k);
         let sub_line_h = (t.sub_label_size * 1.35).ceil();
 
-        for (i, res) in results.iter().take(24).enumerate() {
+        for i in page.items {
+            let res = &results[i];
             let tr = l.search_tile_rect(i);
             let ir = rect(
                 snap_dip((tr.w - icon_sz) * 0.5, k),

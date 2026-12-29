@@ -7,7 +7,7 @@ use deck_core::edit::{
     extract_from_folder, get_app, get_folder, insert_into_folder, merge_into_folder,
     move_from_dock, move_slot, move_to_dock, pin_app_to_dock, remove_item, reorder_in_folder,
 };
-use deck_core::layout::{pack_page_slots, resolve_drag_intent, DragIntent};
+use deck_core::layout::{pack_page_slots, resolve_drag_intent, DragIntent, SearchMove};
 use deck_core::model::{ItemLocation, Slot};
 use smooth_shapes::rect;
 use std::time::Instant;
@@ -171,6 +171,9 @@ impl App {
         }
 
         if btn == MouseBtn::Right {
+            if !self.search_query.trim().is_empty() {
+                return;
+            }
             match self.hit_test_board((dx, dy)) {
                 Some(HitTarget::Item { loc, .. }) => self.open_item_context_menu(loc, (dx, dy)),
                 Some(HitTarget::FolderHeader { page, slot, .. })
@@ -266,14 +269,23 @@ impl App {
 
         // Search results grid hit
         if !self.search_query.trim().is_empty() {
-            for (i, _) in self.search_results.iter().take(24).enumerate() {
-                if self.scene.layout.search_tile_rect(i).contains(dx, dy) {
-                    self.pending_press = Some(PendingPress {
-                        kind: PressKind::SearchItem { idx: i },
-                        start_dip: (dx, dy),
-                    });
-                    return;
-                }
+            if self.drawer.take().is_some() {
+                self.taskbar_dirty = true;
+                self.dirty = true;
+                return;
+            }
+            if let Some(idx) = self.scene.layout.search_hit(
+                self.search_results.len(),
+                self.search_selected,
+                dx,
+                dy,
+            ) {
+                self.search_selected = idx;
+                self.dirty = true;
+                self.pending_press = Some(PendingPress {
+                    kind: PressKind::SearchItem { idx },
+                    start_dip: (dx, dy),
+                });
             }
             return;
         }
@@ -391,7 +403,15 @@ impl App {
 
         match p.kind {
             PressKind::SearchItem { idx } => {
-                if let Some(res) = self.search_results.get(idx).cloned() {
+                if self.search_active()
+                    && self.scene.layout.search_hit(
+                        self.search_results.len(),
+                        self.search_selected,
+                        dx,
+                        dy,
+                    ) == Some(idx)
+                {
+                    let res = self.search_results[idx].clone();
                     self.launch_and_maybe_demote(&res.item);
                 }
             }
@@ -626,6 +646,9 @@ impl App {
             return;
         }
         if !self.search_query.trim().is_empty() {
+            if delta != 0 {
+                self.move_search(SearchMove::Page(if delta > 0 { -1 } else { 1 }));
+            }
             return;
         }
         if delta < 0 && self.current_page + 1 < self.board.pages.len() {
@@ -647,6 +670,9 @@ impl App {
     }
 
     fn hit_test_board(&self, pt: (f32, f32)) -> Option<HitTarget> {
+        if !self.search_query.trim().is_empty() {
+            return None;
+        }
         let l = &self.scene.layout;
 
         // Open folder modal takes top priority.
