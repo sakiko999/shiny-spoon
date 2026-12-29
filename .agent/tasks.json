@@ -1534,6 +1534,22 @@
     "evidence": "WinRT 回调只标记当前播放器的独立状态，UI 线程复核后切换内置背景，保留配置与视频。Wine 43 项 Windows 单测通过，含真实 TypedEventHandler 调用、过期回调隔离及同步错误，Windows GNU Clippy 通过。仍需原生编解码、GPU、电池与切换释放实测。"
   },
   {
+    "id": "ICON-001",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/icons.rs",
+      "crates/deck-win/src/app/input.rs"
+    ],
+    "depends": [
+      "QA-001"
+    ],
+    "accept": "图标失效后不能接受旧线程响应，也不能由失败或迟到响应抹掉新请求。对断开的队列、异常像素长度和丢失的唤醒有退路，文件自定义图标优先于临时窗口图标。",
+    "evidence": "旧版三项测试复现迟到的图标被接受、断开后待处理项不消失及尺寸溢出。改为按请求序号收件，唤醒失败时由已有定时器补收。Wine 48 项 Windows 单测、GNU Clippy 通过，含五项图标测试。待 Win11 图标提取、换图和消息队列压力验证。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender, TryRecvError};
 use std::sync::Arc;
 use windows::Win32::Foundation::{LPARAM, WPARAM};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
@@ -18,6 +18,7 @@ pub const WM_ICON_READY: u32 = WM_APP + 20;
 const ICON_SIZE_PX: u32 = 160;
 
 struct IconReq {
+    request_id: u64,
     cache_key: String,
     target: AppTarget,
     custom_icon: Option<String>,
@@ -26,6 +27,7 @@ struct IconReq {
 }
 
 struct IconResp {
+    request_id: u64,
     cache_key: String,
     pixels: Option<Pixels>,
 }
@@ -34,7 +36,7 @@ pub struct IconStore {
     cache: HashMap<String, Rc<Bitmap>>,
     versions: HashMap<String, u64>,
     next_ver: u64,
-    pending: HashSet<String>,
+    pending: HashMap<String, u64>,
     missing: HashSet<String>,
     hwnd_tried: HashSet<String>,
     wake_posted: Arc<AtomicBool>,
@@ -54,21 +56,27 @@ impl IconStore {
         std::thread::Builder::new()
             .name("smoothdeck-icons".into())
             .spawn(move || unsafe {
-                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
+                    return;
+                }
                 while let Ok(req) = req_rx.recv() {
                     let pixels = extract_icon_for_req(&req);
-                    let _ = res_tx.send(IconResp {
-                        cache_key: req.cache_key,
-                        pixels,
-                    });
+                    if res_tx
+                        .send(IconResp {
+                            request_id: req.request_id,
+                            cache_key: req.cache_key,
+                            pixels,
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
                     // Coalesce bursts of finished icons into a single UI wake message.
-                    if !wake_worker.swap(true, Ordering::AcqRel) {
-                        let _ = PostMessageW(
-                            Some(hwnd(host_hwnd)),
-                            WM_ICON_READY,
-                            WPARAM(0),
-                            LPARAM(0),
-                        );
+                    if !wake_worker.swap(true, Ordering::AcqRel)
+                        && PostMessageW(Some(hwnd(host_hwnd)), WM_ICON_READY, WPARAM(0), LPARAM(0))
+                            .is_err()
+                    {
+                        wake_worker.store(false, Ordering::Release);
                     }
                 }
                 CoUninitialize();
@@ -79,7 +87,7 @@ impl IconStore {
             cache: HashMap::new(),
             versions: HashMap::new(),
             next_ver: 1,
-            pending: HashSet::new(),
+            pending: HashMap::new(),
             missing: HashSet::new(),
             hwnd_tried: HashSet::new(),
             wake_posted,
@@ -131,7 +139,7 @@ impl IconStore {
         if let Some(bmp) = self.cache.get(&key) {
             return Some(bmp.clone());
         }
-        if self.pending.contains(&key) {
+        if self.pending.contains_key(&key) {
             return None;
         }
         if self.missing.contains(&key) {
@@ -151,14 +159,23 @@ impl IconStore {
         } else {
             None
         };
-        self.pending.insert(key.clone());
-        let _ = self.tx.send(IconReq {
-            cache_key: key,
+        // Invalidation may be followed immediately by a new request with the
+        // same key. Never let the previous reply complete that new request.
+        self.next_ver += 1;
+        let request_id = self.next_ver;
+        let request = IconReq {
+            request_id,
+            cache_key: key.clone(),
             target: target.clone(),
             custom_icon: custom_icon.map(str::to_string),
             fallback_hwnd,
             disk_path,
-        });
+        };
+        if self.tx.send(request).is_ok() {
+            self.pending.insert(key, request_id);
+        } else {
+            self.missing.insert(key);
+        }
         None
     }
 
@@ -166,10 +183,23 @@ impl IconStore {
     pub fn poll(&mut self) -> bool {
         self.wake_posted.store(false, Ordering::Release);
         let mut changed = false;
-        while let Ok(resp) = self.rx.try_recv() {
+        loop {
+            let resp = match self.rx.try_recv() {
+                Ok(response) => response,
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => {
+                    self.missing
+                        .extend(self.pending.drain().map(|(key, _)| key));
+                    break;
+                }
+            };
+            if self.pending.get(&resp.cache_key) != Some(&resp.request_id) {
+                continue;
+            }
             self.pending.remove(&resp.cache_key);
             if let Some(px) = resp.pixels {
-                if px.w > 0 && px.h > 0 && px.bgra.len() == (px.w * px.h * 4) as usize {
+                let bytes = px.w.checked_mul(px.h).and_then(|n| n.checked_mul(4));
+                if px.w > 0 && px.h > 0 && bytes.is_some_and(|n| px.bgra.len() == n as usize) {
                     self.cache
                         .insert(resp.cache_key.clone(), Bitmap::new(px.w, px.h, px.bgra));
                     self.next_ver += 1;
@@ -186,7 +216,7 @@ impl IconStore {
 
 fn extract_icon_for_req(req: &IconReq) -> Option<Pixels> {
     // For UWP windows without AUMID (ApplicationFrameHost.exe or empty exe), prefer the live HWND icon first.
-    let prefer_hwnd = req.fallback_hwnd.is_some() && needs_hwnd_icon_first(&req.target);
+    let prefer_hwnd = is_transient_hwnd_key(&req.cache_key);
     if prefer_hwnd {
         if let Some(px) = req
             .fallback_hwnd
@@ -278,4 +308,131 @@ pub fn monogram_colors(name: &str) -> (Color, Color) {
         Color::from_hsl(hue, 0.72, 0.58),
         Color::from_hsl((hue + 38.0) % 360.0, 0.78, 0.42),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn setup() -> (IconStore, Receiver<IconReq>, Sender<IconResp>) {
+        let (tx, requests) = channel();
+        let (responses, rx) = channel();
+        let store = IconStore {
+            cache: HashMap::new(),
+            versions: HashMap::new(),
+            next_ver: 1,
+            pending: Default::default(),
+            missing: HashSet::new(),
+            hwnd_tried: HashSet::new(),
+            wake_posted: Arc::new(AtomicBool::new(false)),
+            tx,
+            rx,
+        };
+        (store, requests, responses)
+    }
+
+    fn item() -> AppItem {
+        AppItem {
+            id: "app".into(),
+            name: "Name".into(),
+            target: AppTarget::ShellApp {
+                aumid: "fake".into(),
+            },
+            icon_path: Some("test.ico".into()),
+            accent_hex: None,
+        }
+    }
+
+    fn response(req: IconReq, value: Option<u8>) -> IconResp {
+        IconResp {
+            request_id: req.request_id,
+            cache_key: req.cache_key,
+            pixels: value.map(|v| Pixels {
+                w: 1,
+                h: 1,
+                bgra: vec![v, v, v, 255],
+            }),
+        }
+    }
+
+    #[test]
+    fn old_success_or_failure_cannot_finish_a_replacement_request() {
+        for stale in [Some(12), None] {
+            let (mut store, requests, responses) = setup();
+            let app = item();
+            assert!(store.get(&app).is_none());
+            let old = requests.try_recv().unwrap();
+            store.invalidate(&app);
+            let revision = store.icon_version(&app);
+            assert!(store.get(&app).is_none());
+            let replacement = requests.try_recv().unwrap();
+            responses.send(response(old, stale)).unwrap();
+            assert!(!store.poll());
+            assert_eq!(store.pending.len(), 1);
+            assert!(store.missing.is_empty());
+            assert_eq!(store.icon_version(&app), revision);
+            assert!(store.get(&app).is_none());
+            assert!(requests.try_recv().is_err());
+            responses.send(response(replacement, Some(42))).unwrap();
+            assert!(store.poll());
+            assert!(store.pending.is_empty());
+            assert!(store.icon_version(&app) > revision);
+            assert_eq!(store.get(&app).unwrap().bgra[0], 42);
+        }
+    }
+
+    #[test]
+    fn disconnected_worker_cannot_leave_an_unfinishable_request() {
+        let (mut store, requests, _) = setup();
+        drop(requests);
+        assert!(store.get(&item()).is_none());
+        assert!(store.pending.is_empty());
+    }
+
+    #[test]
+    fn invalid_worker_dimensions_do_not_overflow_or_install_a_bitmap() {
+        let (mut store, requests, responses) = setup();
+        let app = item();
+        assert!(store.get(&app).is_none());
+        let mut result = response(requests.try_recv().unwrap(), Some(1));
+        result.pixels.as_mut().unwrap().w = u32::MAX;
+        responses.send(result).unwrap();
+        assert!(!store.poll());
+        assert!(store.pending.is_empty());
+        assert!(store.cache.is_empty());
+    }
+
+    #[test]
+    fn a_late_response_cannot_revive_an_invalidated_or_completed_image() {
+        let (mut store, requests, responses) = setup();
+        let app = item();
+        store.get(&app);
+        let old = requests.try_recv().unwrap();
+        store.invalidate(&app);
+        store.get(&app);
+        let replacement = requests.try_recv().unwrap();
+        responses.send(response(replacement, Some(17))).unwrap();
+        responses.send(response(old, Some(53))).unwrap();
+        assert!(store.poll());
+        assert_eq!(store.get(&app).unwrap().bgra[0], 17);
+        store.invalidate(&app);
+        store.get(&app);
+        drop(responses);
+        assert!(!store.poll());
+        assert!(store.pending.is_empty());
+        assert_eq!(store.missing.len(), 1);
+    }
+
+    #[test]
+    fn a_custom_icon_is_never_classified_as_a_transient_uwp_handle() {
+        let target = AppTarget::Executable {
+            path: "ApplicationFrameHost.exe".into(),
+            args: String::new(),
+            workdir: String::new(),
+        };
+        let normal = target_cache_key(&target, None, Some(12));
+        assert!(is_transient_hwnd_key(&normal));
+        let custom = target_cache_key(&target, Some("custom.ico"), Some(12));
+        assert!(!is_transient_hwnd_key(&custom));
+        assert_eq!(custom, target_cache_key(&target, Some("custom.ico"), None));
+    }
 }

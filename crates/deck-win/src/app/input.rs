@@ -66,6 +66,13 @@ impl App {
             .is_some_and(|u| u.menu_open() || u.overflow_open())
     }
 
+    fn poll_icons(&mut self) {
+        if self.icons.poll() {
+            self.dirty = true;
+            self.taskbar_dirty = true;
+        }
+    }
+
     pub(super) fn handle_event(&mut self, ev: WinEvent) {
         match ev {
             WinEvent::Hotkey | WinEvent::ToggleRequest | WinEvent::TrayLeftClick => {
@@ -77,12 +84,7 @@ impl App {
                     .show_menu(&self.board.background.active, startup_enabled());
             }
             WinEvent::MenuCommand(cmd) => self.handle_tray_cmd(cmd),
-            WinEvent::IconsReady => {
-                if self.icons.poll() {
-                    self.dirty = true;
-                    self.taskbar_dirty = true;
-                }
-            }
+            WinEvent::IconsReady => self.poll_icons(),
             WinEvent::TrackerWake => self.handle_tracker_events(),
             WinEvent::ShellHook(code, target_hwnd) => self.handle_shell_hook(code, target_hwnd),
             WinEvent::ExplorerRestarted => self.handle_explorer_restarted(),
@@ -379,6 +381,8 @@ impl App {
                 }
             }
             TIMER_SHELL_CHECK => {
+                // A full Windows message queue can reject a worker wake-up.
+                self.poll_icons();
                 self.background_policy.refresh_power();
                 if !self.session_locked {
                     // Display notifications can precede a usable primary monitor.
