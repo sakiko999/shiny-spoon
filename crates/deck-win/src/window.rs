@@ -36,15 +36,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
     RegisterShellHookWindow, RegisterWindowMessageW, SetForegroundWindow, SetPropW, SetTimer,
     SetWindowPos, ShowWindow, CS_DBLCLKS, HWND_NOTOPMOST, HWND_TOPMOST, IDC_ARROW, MSGFLT_ALLOW,
     SC_MINIMIZE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
-    SWP_SHOWWINDOW, SW_SHOW, SW_SHOWNOACTIVATE, WINDOWPOS, WM_APP, WM_CANCELMODE,
+    SWP_SHOWWINDOW, SW_SHOW, SW_SHOWNOACTIVATE, UNICODE_NOCHAR, WINDOWPOS, WM_APP, WM_CANCELMODE,
     WM_CAPTURECHANGED, WM_CHAR, WM_CLOSE, WM_COMMAND, WM_CONTEXTMENU, WM_COPYDATA, WM_DESTROY,
-    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES, WM_ENDSESSION, WM_HOTKEY, WM_KEYDOWN,
-    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_RBUTTONDOWN,
-    WM_RBUTTONUP, WM_SETTINGCHANGE, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER, WM_WINDOWPOSCHANGING,
-    WM_WTSSESSION_CHANGE, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP,
-    WS_EX_TOOLWINDOW, WS_POPUP, WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT, WTS_REMOTE_CONNECT,
-    WTS_REMOTE_DISCONNECT, WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
+    WM_DISPLAYCHANGE, WM_DPICHANGED, WM_DROPFILES, WM_ENDSESSION, WM_HOTKEY, WM_IME_ENDCOMPOSITION,
+    WM_IME_STARTCOMPOSITION, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL,
+    WM_NULL, WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETTINGCHANGE,
+    WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_TIMER, WM_UNICHAR, WM_WINDOWPOSCHANGING, WM_WTSSESSION_CHANGE,
+    WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_POPUP,
+    WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT, WTS_REMOTE_CONNECT, WTS_REMOTE_DISCONNECT,
+    WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
 
 pub const HOST_CLASS: PCWSTR = w!("SmoothDeckHost");
@@ -135,7 +136,30 @@ pub enum WinEvent {
     Quit,
 }
 
+/// A Unicode desktop window receives WM_CHAR one UTF-16 code unit at a
+/// time. Never join a high surrogate to a different input session.
+#[derive(Default)]
+struct TextInput {
+    high: Option<u16>,
+    composing: bool,
+}
+
+impl TextInput {
+    fn character(&mut self, unit: u16) -> Option<char> {
+        let lead = self.high.take();
+        match unit {
+            0xd800..=0xdbff => {
+                self.high = Some(unit);
+                None
+            }
+            0xdc00..=0xdfff => char::decode_utf16([lead?, unit]).next()?.ok(),
+            _ => char::from_u32(u32::from(unit)),
+        }
+    }
+}
+
 thread_local! {
+    static TEXT_INPUT: RefCell<TextInput> = RefCell::default();
     static QUEUE: RefCell<VecDeque<WinEvent>> = const { RefCell::new(VecDeque::new()) };
     static WAKE_PENDING: Cell<bool> = const { Cell::new(false) };
     static IPC_MSG: Cell<u32> = const { Cell::new(0) };
@@ -685,12 +709,34 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
             push_event(WinEvent::Wheel(delta, true));
             LRESULT(0)
         }
-        WM_KEYDOWN | WM_SYSKEYDOWN => {
+        WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION | WM_KILLFOCUS if is_desktop => {
+            TEXT_INPUT.replace(TextInput {
+                high: None,
+                composing: msg == WM_IME_STARTCOMPOSITION,
+            });
+            DefWindowProcW(h, msg, w, l)
+        }
+        WM_KEYDOWN | WM_SYSKEYDOWN if is_desktop => {
+            // Arrow keys, Backspace, Escape and Return belong to the IME
+            // while its candidate list is active.
+            if TEXT_INPUT.with_borrow(|input| input.composing) {
+                return DefWindowProcW(h, msg, w, l);
+            }
             push_event(WinEvent::KeyDown(w.0 as u16));
             LRESULT(0)
         }
-        WM_CHAR => {
-            if let Some(ch) = char::from_u32(w.0 as u32) {
+        WM_CHAR if is_desktop => {
+            if let Some(ch) = TEXT_INPUT.with_borrow_mut(|input| input.character(w.0 as u16)) {
+                push_event(WinEvent::Char(ch));
+            }
+            LRESULT(0)
+        }
+        WM_UNICHAR if is_desktop => {
+            if w.0 == UNICODE_NOCHAR as usize {
+                return LRESULT(1);
+            }
+            TEXT_INPUT.with_borrow_mut(|input| input.high = None);
+            if let Some(ch) = u32::try_from(w.0).ok().and_then(char::from_u32) {
                 push_event(WinEvent::Char(ch));
             }
             LRESULT(0)
@@ -761,6 +807,69 @@ fn unpack_xy(l: LPARAM) -> (i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn supplementary_characters_reach_search_and_renaming_once() {
+        DESKTOP_HWND.set(42);
+        let text = "中𠮷文🧭";
+        for code in text.encode_utf16() {
+            unsafe {
+                wnd_proc(hwnd(42), WM_CHAR, WPARAM(code as usize), LPARAM(0));
+            }
+        }
+        let mut received = String::new();
+        while let Some(event) = next_event() {
+            if let WinEvent::Char(ch) = event {
+                received.push(ch);
+            }
+        }
+        DESKTOP_HWND.set(0);
+        assert_eq!(received, text);
+    }
+
+    #[test]
+    fn invalid_utf16_never_poison_the_next_character_or_focus_session() {
+        let mut input = TextInput::default();
+        assert_eq!(input.character(0xdc00), None);
+        assert_eq!(input.character(0xd800), None);
+        assert_eq!(input.character(b'a' as u16), Some('a'));
+        assert_eq!(input.character(0xdc01), None);
+        DESKTOP_HWND.set(42);
+        unsafe {
+            wnd_proc(hwnd(42), WM_CHAR, WPARAM(0xd83e), LPARAM(0));
+            wnd_proc(hwnd(42), WM_KILLFOCUS, WPARAM(0), LPARAM(0));
+            wnd_proc(hwnd(42), WM_CHAR, WPARAM(0xdded), LPARAM(0));
+            assert!(next_event().is_none());
+            let probe = wnd_proc(
+                hwnd(42),
+                WM_UNICHAR,
+                WPARAM(UNICODE_NOCHAR as usize),
+                LPARAM(0),
+            );
+            assert_eq!(probe.0, 1);
+            wnd_proc(hwnd(42), WM_UNICHAR, WPARAM('🧭' as usize), LPARAM(0));
+        }
+        assert!(matches!(next_event(), Some(WinEvent::Char('🧭'))));
+        assert!(next_event().is_none());
+        DESKTOP_HWND.set(0);
+    }
+
+    #[test]
+    fn ime_navigation_does_not_also_select_or_launch_a_result() {
+        DESKTOP_HWND.set(42);
+        unsafe {
+            wnd_proc(hwnd(42), WM_IME_STARTCOMPOSITION, WPARAM(0), LPARAM(0));
+            for key in [0x25, 0x27, 0x08, 0x1b, 0x0d] {
+                wnd_proc(hwnd(42), WM_KEYDOWN, WPARAM(key), LPARAM(0));
+            }
+            assert!(next_event().is_none());
+            wnd_proc(hwnd(42), WM_IME_ENDCOMPOSITION, WPARAM(0), LPARAM(0));
+            wnd_proc(hwnd(42), WM_KEYDOWN, WPARAM(0x0d), LPARAM(0));
+        }
+        DESKTOP_HWND.set(0);
+        assert!(matches!(next_event(), Some(WinEvent::KeyDown(0x0d))));
+        assert!(next_event().is_none());
+    }
 
     #[test]
     fn only_unexpected_capture_loss_cancels_desktop_input() {

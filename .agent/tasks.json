@@ -691,6 +691,22 @@
     "evidence": "方向键、首尾键、回车、翻页按钮、滚轮和无匹配提示已接入。按下和松开均校验绝对索引，改词取消旧点击。Windows GNU 全目标 Clippy 与 Wine 下 16 项 deck-win 测试通过，待 Windows 11 界面验证。"
   },
   {
+    "id": "TEXT-001",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/window.rs",
+      "tests/windows/README.md"
+    ],
+    "depends": [
+      "SEARCH-003"
+    ],
+    "accept": "桌面、搜索和重命名处理 UTF-16 代理对及 WM_UNICHAR，输入法组合期间不执行桌面快捷操作，焦点变化清除残留状态。",
+    "evidence": "Wine 下先复现丢失补充平面字符，修复后 32 项 deck-win 测试与 Windows GNU Clippy 通过。新增代理对、焦点切换、WM_UNICHAR 和选词导航消息用例。待 Windows 11 中文输入法实测。"
+  },
+  {
     "id": "TASKBAR-001",
     "milestone": "0.4",
     "priority": 1,
