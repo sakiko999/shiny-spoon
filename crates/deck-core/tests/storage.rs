@@ -271,3 +271,61 @@ fn discovering_apps_or_migrating_an_old_board_cannot_replace_a_newer_layout() {
     assert_eq!(fs::read(&path).unwrap(), external);
     assert!(!profile.backup(1).exists());
 }
+
+#[test]
+fn conflicting_edits_survive_exit_separately_from_primary_and_regular_backups() {
+    use deck_core::store::BoardFile;
+    let profile = Profile::new("conflict-recovery");
+    profile.save("baseline").unwrap();
+    let path = profile.file();
+    let (mut file, board) = BoardFile::open(&path).unwrap();
+    let mut board = board.unwrap();
+    let remote = br#"{"version":2,"pages":[{"id":"remote"}]}"#;
+    fs::write(&path, remote).unwrap();
+    let prior = profile.0.join("board.json.unsaved.1");
+    fs::write(&prior, b"already here").unwrap();
+    board.pages[0].id = "first local edit".to_string();
+    assert!(file.save(&board).is_err());
+    let first = file.preserve_unsaved(&board).unwrap();
+    assert_eq!(first, profile.0.join("board.json.unsaved.2"));
+    assert_eq!(load_board(&first).unwrap(), board);
+    // Retrying without more edits doesn't create an extra copy.
+    assert_eq!(file.finish_unsaved(&board).unwrap(), Some(first.clone()));
+    board.pages[0].id = "final local edit".to_string();
+    let last = file.finish_unsaved(&board).unwrap().unwrap();
+    assert_ne!(last, first);
+    assert_eq!(load_board(&last).unwrap(), board);
+    fs::write(&last, b"user moved their own file here").unwrap();
+    let preserved = file.finish_unsaved(&board).unwrap().unwrap();
+    assert_ne!(last, preserved);
+    assert_eq!(fs::read(&last).unwrap(), b"user moved their own file here");
+    assert_eq!(fs::read(&prior).unwrap(), b"already here");
+    assert_eq!(fs::read(&path).unwrap(), remote);
+    assert!(!profile.backup(1).exists());
+    fs::remove_file(&path).unwrap();
+    assert!(deck_core::store::restore_board_backup(&path).is_err());
+    assert!(!path.exists());
+}
+
+#[test]
+fn a_lifted_write_block_is_retried_at_exit_without_creating_more_uncommitted_copies() {
+    use deck_core::store::BoardFile;
+    let profile = Profile::new("retry-on-exit");
+    profile.save("baseline").unwrap();
+    let (mut file, board) = BoardFile::open(&profile.file()).unwrap();
+    let mut board = board.unwrap();
+    fs::create_dir(profile.backup(1)).unwrap();
+    board.pages[0].id = "edit".to_string();
+    assert!(file.save(&board).is_err());
+    let first = file.preserve_unsaved(&board).unwrap();
+    fs::remove_dir(profile.backup(1)).unwrap();
+    board.pages[0].id = "latest".to_string();
+    assert_eq!(file.finish_unsaved(&board).unwrap(), None);
+    assert_eq!(load_board(&profile.file()).unwrap(), board);
+    assert_eq!(
+        load_board(&profile.backup(1)).unwrap().pages[0].id,
+        "baseline"
+    );
+    assert_eq!(load_board(&first).unwrap().pages[0].id, "edit");
+    assert_eq!(fs::read_dir(&profile.0).unwrap().count(), 3);
+}

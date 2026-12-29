@@ -432,6 +432,12 @@ impl App {
         if !self.trial {
             shell_native::restore_all_async(Duration::from_secs(2));
         }
+        // Never block Explorer restoration or --quit on another dialog.
+        if self.save_warned {
+            if let Err(error) = self.layout.finish_unsaved(&self.board) {
+                eprintln!("Could not preserve unsaved edits at exit: {error}");
+            }
+        }
     }
 
     fn motion(&self) -> Motion {
@@ -446,7 +452,16 @@ impl App {
             Ok(()) => self.save_warned = false,
             Err(error) if !self.save_warned => {
                 self.save_warned = true;
-                crate::report_error(&layout_error(error).message());
+                let details = match self.layout.preserve_unsaved(&self.board) {
+                    Ok(path) => format!("A copy of the current edits is in {}.", path.display()),
+                    Err(reason) => format!(
+                        "No recovery copy could be saved ({reason}). Your edits could be lost."
+                    ),
+                };
+                crate::report_error(&format!(
+                    "{}\n\n{details}\nSmoothDeck will retry on normal exit. Check board.json.unsaved.N for any later edits.",
+                    layout_error(error).message()
+                ));
             }
             Err(_) => {}
         }

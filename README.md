@@ -77,8 +77,16 @@ one-cell footprint unless an explicit card size was saved.
 Close SmoothDeck before editing the layout or syncing a profile. Before a
 save, the app checks the layout against the exact bytes it loaded or last
 saved. If another program changed the file, the app reports a conflict.
-Local edits remain in memory. Back up the profile and restart to load the
-on-disk version. A separate writer can still race the final file replacement.
+A separate writer can still race the final file replacement.
+
+When an edit fails to save, the first warning reports whether SmoothDeck
+could keep a separate `board.json.unsaved.N` copy. On normal exit it retries,
+then tries to keep any later changes in a new copy if the conflict persists.
+A full or read-only disk can prevent this. A forced exit can lose later edits.
+These copies never enter the backup rotation or automatic recovery. To use
+one, close SmoothDeck, back up the entire profile and compare the copies.
+Copy the desired file to `board.json` before restarting. Keep your backup
+until the layout and its background files have been checked.
 
 If a layout is missing or corrupt, close SmoothDeck, copy the profile folder
 somewhere safe, then run `smoothdeck.exe --recover-layout` from a terminal.

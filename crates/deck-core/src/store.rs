@@ -133,6 +133,7 @@ pub fn save_board(path: &Path, board: &Board) -> io::Result<()> {
 pub struct BoardFile {
     path: PathBuf,
     baseline: Option<Vec<u8>>,
+    pending: Option<PathBuf>,
 }
 
 impl BoardFile {
@@ -143,6 +144,7 @@ impl BoardFile {
             Self {
                 path: path.to_owned(),
                 baseline,
+                pending: None,
             },
             board,
         ))
@@ -159,7 +161,9 @@ impl BoardFile {
     pub fn save(&mut self, board: &Board) -> io::Result<()> {
         let next = encode_board(board)?;
         if self.baseline.as_ref() == Some(&next) {
-            return self.check_current();
+            self.check_current()?;
+            self.pending = None;
+            return Ok(());
         }
         replace_with(&self.path, &next, |from, to| {
             // Check after staging and before touching any backup.
@@ -171,7 +175,31 @@ impl BoardFile {
             fs::rename(from, to)
         })?;
         self.baseline = Some(next);
+        self.pending = None;
         Ok(())
+    }
+
+    /// Keep uncommitted edits out of the automatic backup chain. Never
+    /// overwrite a user-modified snapshot, even within the same session.
+    pub fn preserve_unsaved(&mut self, board: &Board) -> io::Result<PathBuf> {
+        let bytes = encode_board(board)?;
+        if let Some(path) = &self.pending {
+            if fs::read(path).is_ok_and(|previous| previous == bytes) {
+                return Ok(path.clone());
+            }
+        }
+        let path = archive_unique(&self.path, "unsaved", &bytes)?;
+        self.pending = Some(path.clone());
+        Ok(path)
+    }
+
+    /// Call on normal exit only when an earlier edit is still unsaved.
+    pub fn finish_unsaved(&mut self, board: &Board) -> io::Result<Option<PathBuf>> {
+        if self.save(board).is_ok() {
+            Ok(None)
+        } else {
+            self.preserve_unsaved(board).map(Some)
+        }
     }
 }
 
@@ -234,7 +262,7 @@ pub fn restore_board_backup(path: &Path) -> io::Result<PathBuf> {
             continue;
         }
         if let Some(damaged) = &current {
-            archive_damaged(path, damaged)?;
+            archive_unique(path, "damaged", damaged)?;
         }
         write_atomic(path, &bytes)?;
         return Ok(backup);
@@ -245,9 +273,9 @@ pub fn restore_board_backup(path: &Path) -> io::Result<PathBuf> {
     ))
 }
 
-fn archive_damaged(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn archive_unique(path: &Path, label: &str, bytes: &[u8]) -> io::Result<PathBuf> {
     for index in 1u64.. {
-        let archive = sibling(path, &format!(".damaged.{index}"));
+        let archive = sibling(path, &format!(".{label}.{index}"));
         let mut file = match fs::File::create_new(&archive) {
             Ok(file) => file,
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -255,10 +283,11 @@ fn archive_damaged(path: &Path, bytes: &[u8]) -> io::Result<()> {
         };
         let result = file.write_all(bytes).and_then(|()| file.sync_all());
         drop(file);
-        if result.is_err() {
+        if let Err(error) = result {
             let _ = fs::remove_file(archive);
+            return Err(error);
         }
-        return result;
+        return Ok(archive);
     }
     unreachable!()
 }
