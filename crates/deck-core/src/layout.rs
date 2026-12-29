@@ -179,6 +179,34 @@ pub fn pack_page_slots(slots: &[Slot], cols: usize, rows: usize) -> Vec<PlacedSl
     out
 }
 
+/// A bounded view into a logical list. Rendering, hit testing and keyboard
+/// navigation use the same absolute range, including a short last page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemPage {
+    pub index: usize,
+    pub count: usize,
+    pub capacity: usize,
+    pub items: std::ops::Range<usize>,
+}
+
+impl ItemPage {
+    fn new(len: usize, capacity: usize, requested: usize) -> Self {
+        let count = len.div_ceil(capacity).max(1);
+        let index = requested.min(count - 1);
+        let start = index * capacity;
+        Self {
+            index,
+            count,
+            capacity,
+            items: start..start.saturating_add(capacity).min(len),
+        }
+    }
+
+    pub fn step(&self, delta: isize) -> usize {
+        self.index.saturating_add_signed(delta).min(self.count - 1)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScreenLayout {
     pub screen_w: f32,
@@ -629,38 +657,64 @@ impl ScreenLayout {
         )
     }
 
-    /// Expanded folder modal rectangle centered within the usable area above the taskbar.
+    fn folder_header_height(&self) -> f32 {
+        (self.typo.modal_title_size * 1.6 + 34.0)
+            .ceil()
+            .clamp(74.0, 96.0)
+    }
+
+    fn folder_available_height(&self) -> f32 {
+        self.screen_h - self.bottom_inset - self.top_bar.bottom() - 28.0
+    }
+
+    fn folder_cell_height(&self) -> f32 {
+        (self.icon_size + self.tile_label_h + 20.0).ceil()
+    }
+
+    fn folder_cell_width(&self) -> f32 {
+        (self.icon_size + 52.0 * self.typo.text_scale.sqrt()).max(114.0)
+    }
+
+    pub fn folder_cols(&self, item_count: usize) -> usize {
+        let wanted = match item_count {
+            0..=9 => 3,
+            10..=16 => 4,
+            _ => 5,
+        };
+        let fit = ((self.screen_w - 108.0) / self.folder_cell_width()).floor() as usize;
+        wanted.min(fit.max(1))
+    }
+
+    fn folder_rows(&self, item_count: usize) -> usize {
+        let wanted = item_count
+            .div_ceil(self.folder_cols(item_count))
+            .clamp(2, 4);
+        let height = self.folder_available_height() - self.folder_header_height() - 24.0;
+        let fit = (height / self.folder_cell_height()).floor() as usize;
+        wanted.min(fit.max(1))
+    }
+
+    pub fn folder_page(&self, item_count: usize, requested: usize) -> ItemPage {
+        let capacity = self.folder_cols(item_count) * self.folder_rows(item_count);
+        ItemPage::new(item_count, capacity, requested)
+    }
+
+    /// Expanded folder modal centered above the taskbar. Keep dimensions
+    /// stable when navigating to a partially filled final page.
     pub fn folder_modal_rect(&self, item_count: usize) -> Rect {
         let fcols = self.folder_cols(item_count);
-        let frows = (item_count.max(1).div_ceil(fcols)).clamp(2, 4);
-        let cell_w = (self.icon_size + 52.0 * self.typo.text_scale.sqrt()).max(114.0);
-        let cell_h = (self.icon_size + self.tile_label_h + 20.0).ceil();
-        let pad_x = 30.0;
-        let top_header = (self.typo.modal_title_size * 1.6 + 34.0)
-            .ceil()
-            .clamp(74.0, 96.0);
-        let pad_bottom = 24.0;
+        let frows = self.folder_rows(item_count);
         let usable_top = self.top_bar.bottom() + 12.0;
-        let usable_bottom = (self.screen_h - self.bottom_inset - 16.0).max(usable_top + 220.0);
-        let usable_h = usable_bottom - usable_top;
-        let w = (fcols as f32 * cell_w + pad_x * 2.0).min(self.screen_w - 48.0);
-        let h = (top_header + frows as f32 * cell_h + pad_bottom).min(usable_h);
+        let usable_h = self.folder_available_height();
+        let w = (fcols as f32 * self.folder_cell_width() + 60.0).min(self.screen_w - 48.0);
+        let h = (self.folder_header_height() + frows as f32 * self.folder_cell_height() + 24.0)
+            .min(usable_h);
         rect(
             (self.screen_w - w) * 0.5,
             usable_top + (usable_h - h) * 0.48,
             w,
             h,
         )
-    }
-
-    pub fn folder_cols(&self, item_count: usize) -> usize {
-        if item_count <= 9 {
-            3
-        } else if item_count <= 16 {
-            4
-        } else {
-            5
-        }
     }
 
     pub fn folder_title_rect(&self, modal: Rect) -> Rect {
@@ -670,12 +724,13 @@ impl ScreenLayout {
         rect(modal.x + 28.0, modal.y + 18.0, modal.w - 56.0, title_h)
     }
 
+    /// Convert an absolute index to a position on its own page. Callers
+    /// should enumerate only the range returned by folder_page.
     pub fn folder_item_rect(&self, modal: Rect, index: usize, item_count: usize) -> Rect {
         let fcols = self.folder_cols(item_count);
-        let frows = item_count.max(1).div_ceil(fcols).clamp(2, 4);
-        let top_header = (self.typo.modal_title_size * 1.6 + 34.0)
-            .ceil()
-            .clamp(74.0, 96.0);
+        let frows = self.folder_rows(item_count);
+        let index = index % (fcols * frows);
+        let top_header = self.folder_header_height();
         let area = rect(
             modal.x + 28.0,
             modal.y + top_header,
@@ -759,10 +814,20 @@ pub fn resolve_drag_intent(
         };
         let modal = layout.folder_modal_rect(count);
         if modal.inset(-12.0, -12.0).contains(cx, cy) {
-            let mut best = count.saturating_sub(1);
+            let source = match dragging_from {
+                Some(ItemLocation::FolderItem { page, folder, item })
+                    if (page, folder) == (fp, fs) =>
+                {
+                    item
+                }
+                _ => 0,
+            };
+            let capacity = layout.folder_page(count, 0).capacity;
+            let visible = layout.folder_page(count, source / capacity);
+            let mut best = visible.items.start;
             let mut best_d = f32::MAX;
-            for i in 0..count.max(1) {
-                let r = layout.folder_item_rect(modal, i, count.max(1));
+            for i in visible.items {
+                let r = layout.folder_item_rect(modal, i, count);
                 let d = (cx - r.cx()).hypot(cy - r.cy());
                 if d < best_d {
                     best_d = d;

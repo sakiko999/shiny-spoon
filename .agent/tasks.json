@@ -483,6 +483,22 @@
     "evidence": "原有别名与空文件夹案例修复前失败。现 4 项分组测试通过，涵盖独立固定、元数据保留、重名、首次去重和幂等。"
   },
   {
+    "id": "LAYOUT-005",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/layout.rs",
+      "crates/deck-core/tests/folder_pages.rs"
+    ],
+    "depends": [
+      "LAYOUT-004"
+    ],
+    "accept": "大文件夹按可用高度、宽度和文字缩放分页，所有应用有唯一可见页，拖拽使用完整索引。",
+    "evidence": "修复前第 67 项越界且第二页拖拽命中第一页。4 项分页测试与原 14 项通过，覆盖 12 组屏幕和文字缩放、503 项及末页空位。"
+  },
+  {
     "id": "QA-003",
     "milestone": "0.4",
     "priority": 1,
