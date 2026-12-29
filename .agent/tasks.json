@@ -551,6 +551,22 @@
     "evidence": "crates/deck-core/tests/layout_sequences.rs"
   },
   {
+    "id": "MENU-001",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-core/src/layout.rs",
+      "crates/deck-core/tests/desktop_menu.rs"
+    ],
+    "depends": [
+      "QA-001"
+    ],
+    "accept": "桌面菜单按可用高度和文字缩放分页，所有条目与按钮留在屏内、避开底部占位。换页、上下键与首尾定位保持绝对索引和稳定点击范围。",
+    "evidence": "先复现九行文件夹菜单高 444 DIP、可用高度仅 350 DIP。新模型在 720 组屏幕、字号、占位、指针和行数组合中覆盖所有可见行、末页位置与键盘越界。3 项专用测试和 Windows GNU Clippy 通过。"
+  },
+  {
     "id": "LAYOUT-001",
     "milestone": "0.4",
     "priority": 0,

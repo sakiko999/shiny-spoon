@@ -208,7 +208,7 @@ impl ItemPage {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SearchMove {
+pub enum ListMove {
     Left,
     Right,
     Up,
@@ -216,6 +216,53 @@ pub enum SearchMove {
     Page(isize),
     First,
     Last,
+}
+
+pub use ListMove as SearchMove;
+
+/// A context menu keeps its outer bounds and controls stationary when the
+/// last page is shorter. Only visible, occupied rows are interactive.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ContextList {
+    pub area: Rect,
+    pub page: ItemPage,
+    pub footer: Option<Rect>,
+    pub selected: usize,
+    row_h: f32,
+    len: usize,
+}
+
+impl ContextList {
+    pub fn row(&self, index: usize) -> Option<Rect> {
+        if !self.page.items.contains(&index) {
+            return None;
+        }
+        let offset = index - self.page.items.start;
+        Some(rect(
+            self.area.x + 6.,
+            self.area.y + 6. + offset as f32 * self.row_h,
+            self.area.w - 12.,
+            self.row_h,
+        ))
+    }
+
+    pub fn navigate(&self, movement: ListMove) -> Option<usize> {
+        let last = self.len.checked_sub(1)?;
+        let step = |delta| {
+            let page = self.page.step(delta);
+            let offset = self.selected - self.page.items.start;
+            (page * self.page.capacity).saturating_add(offset).min(last)
+        };
+        Some(match movement {
+            ListMove::First => 0,
+            ListMove::Last => last,
+            ListMove::Up => self.selected.saturating_sub(1),
+            ListMove::Down => self.selected.saturating_add(1).min(last),
+            ListMove::Left => step(-1),
+            ListMove::Right => step(1),
+            ListMove::Page(delta) => step(delta),
+        })
+    }
 }
 
 struct SearchGrid {
@@ -520,6 +567,39 @@ impl ScreenLayout {
                 .clamp(42.0, 62.0),
             wrap_grid_presets: t.text_scale >= 1.6,
             menu_row_h: (t.menu_text_size * 1.65 + 10.0).ceil().clamp(32.0, 54.0),
+        }
+    }
+
+    pub fn context_menu(
+        &self,
+        origin: (f32, f32),
+        label_width: f32,
+        len: usize,
+        selected: usize,
+    ) -> ContextList {
+        let row_h = self.drawer_metrics().menu_row_h;
+        let bottom = self.screen_h - self.bottom_inset;
+        let available = bottom - 24. - 12.;
+        let footer_h = row_h.min(42.);
+        let paged = len as f32 * row_h > available;
+        let controls = if paged { footer_h } else { 0. };
+        let capacity = (((available - controls) / row_h).floor() as usize).max(1);
+        let selected = selected.min(len.saturating_sub(1));
+        let page = ItemPage::new(len, capacity, selected / capacity);
+        let width = (label_width + 42.).ceil().clamp(224., self.screen_w - 24.);
+        let height = 12. + capacity.min(len) as f32 * row_h + controls;
+        let x = origin.0.clamp(12., (self.screen_w - width - 12.).max(12.));
+        let y = origin.1.clamp(12., (bottom - height - 12.).max(12.));
+        let area = rect(x, y, width, height);
+        let footer =
+            paged.then(|| rect(x + 6., area.bottom() - footer_h - 6., width - 12., footer_h));
+        ContextList {
+            area,
+            page,
+            selected,
+            row_h,
+            footer,
+            len,
         }
     }
 
