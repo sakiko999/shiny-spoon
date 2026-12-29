@@ -387,16 +387,18 @@
     "id": "DISPLAY-001",
     "milestone": "0.4",
     "priority": 0,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-win/src/window.rs",
       "tests/windows"
     ],
     "depends": [
-      "QA-002"
+      "QA-002",
+      "DISPLAY-002"
     ],
-    "accept": "混合 DPI 热拔插后窗口留在可见区域"
+    "accept": "混合 DPI 热拔插后窗口留在可见区域",
+    "evidence": "新增试用模式双屏断开与重新接入观察脚本，核对真实 DPI、桌面、玻璃任务栏和点击窗口物理范围。Linux 与 Wine 合成测试通过，待混合 DPI VM。"
   },
   {
     "id": "QA-001",

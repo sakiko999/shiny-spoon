@@ -211,10 +211,11 @@ class Case:
         print(f"PASS: {self.name}", flush=True)
 
 
-def parse_args(description):
+def parse_args(description, *, trial_only=False):
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("--disposable-vm", action="store_true", required=True)
-    parser.add_argument("--exercise-takeover", action="store_true", required=True)
+    if not trial_only:
+        parser.add_argument("--exercise-takeover", action="store_true", required=True)
     parser.add_argument("exe", type=Path)
     args = parser.parse_args()
     require_vm()

@@ -35,3 +35,11 @@ python tests/windows/shortcut.py --disposable-vm --exercise-takeover target/rele
 ```
 
 先确认测试机上 `Ctrl + Alt + Shift + Q` 未被占用。第一个用例按提示用此组合键退出，不点击托盘。第二个用例由测试进程占用同一组合键，等待终端确认已检查冲突提示后再关闭对话框。脚本核对提示包含两个备用命令，弹出时尚未接管桌面，且退出后能重新注册按键。
+
+## 混合 DPI 显示器热拔插
+
+```powershell
+python tests/windows/display.py --disposable-vm target/release/smoothdeck.exe
+```
+
+此项使用试用模式。在虚拟机内启用两个缩放比例不同的显示器，关闭全屏应用。按终端提示断开主屏，再恢复原布局和缩放。脚本核对当前主屏的物理边界、桌面和任务栏窗口 DPI、原生任务栏上方的渲染区域与非空点击区域。试用期间不能产生恢复日志。退出时核对原始 Explorer 状态。
