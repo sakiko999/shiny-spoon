@@ -294,7 +294,11 @@ impl WindowTracker {
     }
 
     /// Enumerates visible, non-cloaked top-level user application windows in Z-order (front to back).
-    pub fn enumerate(&mut self, primary_mon_id: isize) -> Vec<RunningWindow> {
+    pub fn enumerate(
+        &mut self,
+        primary_mon_id: isize,
+        mut on_owner_change: impl FnMut(isize),
+    ) -> Vec<RunningWindow> {
         unsafe extern "system" fn collect_hwnd(h: HWND, lparam: LPARAM) -> BOOL {
             let list = &mut *(lparam.0 as *mut Vec<HWND>);
             list.push(h);
@@ -346,6 +350,7 @@ impl WindowTracker {
                         .is_some_and(|old| old.process_thread != identity)
                     {
                         self.flashing.remove(&id);
+                        on_owner_change(id);
                     }
                     let resolved = resolve_window_owner(h, identity);
                     self.owners.insert(id, resolved.clone());

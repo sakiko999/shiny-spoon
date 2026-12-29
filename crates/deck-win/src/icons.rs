@@ -119,8 +119,22 @@ impl IconStore {
         });
     }
 
+    /// The numeric HWND can stay live across two enumerations while its
+    /// owner changes. Keep the transient key until the next actual removal
+    /// so a new paint version also retries failed and pending lookups.
+    pub fn invalidate_window(&mut self, hwnd: isize) -> bool {
+        let Some(key) = self.transient.get(&hwnd).cloned() else {
+            return false;
+        };
+        self.invalidate_key(key);
+        true
+    }
+
     pub fn invalidate(&mut self, item: &AppItem) {
-        let key = item_cache_key(item);
+        self.invalidate_key(item_cache_key(item));
+    }
+
+    fn invalidate_key(&mut self, key: String) {
         self.cache.remove(&key);
         self.pending.remove(&key);
         self.missing.remove(&key);
@@ -510,6 +524,44 @@ mod tests {
         assert_eq!(store.versions.len(), 1);
         assert_eq!(store.cache.len(), 1);
         assert_eq!(store.get(&pinned).unwrap().bgra[0], 7);
+    }
+
+    #[test]
+    fn replacing_the_owner_without_a_gap_retries_pending_missing_and_ready_handles() {
+        let (mut store, requests, responses) = setup();
+        let target = hosted();
+        let lookup = |s: &mut IconStore| s.get_for_target(&target, None, Some(8));
+        let version = |s: &IconStore| s.icon_version_for_target(&target, None, Some(8));
+        assert!(lookup(&mut store).is_none());
+        let old = requests.try_recv().unwrap();
+        assert!(store.invalidate_window(8));
+        assert!(version(&store) > 0);
+        assert!(lookup(&mut store).is_none());
+        let new = requests.try_recv().unwrap();
+        responses.send(response(old, Some(41))).unwrap();
+        responses.send(response(new, None)).unwrap();
+        assert!(!store.poll());
+        assert!(lookup(&mut store).is_none());
+        assert!(requests.try_recv().is_err());
+        let missing = version(&store);
+        assert!(store.invalidate_window(8));
+        assert!(version(&store) > missing);
+        assert!(lookup(&mut store).is_none());
+        responses
+            .send(response(requests.try_recv().unwrap(), Some(73)))
+            .unwrap();
+        assert!(store.poll());
+        assert_eq!(lookup(&mut store).unwrap().bgra[0], 73);
+        let ready = version(&store);
+        assert!(!store.invalidate_window(12));
+        assert_eq!(version(&store), ready);
+        assert!(store.invalidate_window(8));
+        assert!(version(&store) > ready);
+        assert!(lookup(&mut store).is_none());
+        assert!(requests.try_recv().is_ok());
+        store.retain_windows(std::iter::empty());
+        assert_eq!(version(&store), 0);
+        assert!(store.transient.is_empty());
     }
 
     #[test]

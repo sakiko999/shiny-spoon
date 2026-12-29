@@ -1802,6 +1802,24 @@
     "evidence": "复现显示关闭 2 窗口却选中第 3 个。改为移出、失焦、捕获丢失及翻页取消按压，松开时重新枚举并校验原目标和窗口成员，逐个关闭前重查原进程和线程。允许焦点换序。Wine 下 60 项 Windows 单测与 Clippy 通过。仍待 Win11 交互及快速复用检查，系统消息发送与身份核验不具备原子性。"
   },
   {
+    "id": "ICON-004",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/icons.rs",
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/win_tracker.rs"
+    ],
+    "depends": [
+      "TASKBAR-006",
+      "ICON-003"
+    ],
+    "accept": "窗口两次枚举间被别的进程或线程复用同一句柄时，立即作废旧图标、失败状态及排队中的响应，强制触发占位符重绘与重查，保留用户图标。覆盖旧请求迟到及回收。",
+    "evidence": "窗口跟踪在相邻枚举检测到进程或线程变化时触发临时图标失效并强制重绘。Wine Windows 单测 61 项和全目标 Clippy 通过，覆盖挂起、失败、成功与旧响应。仍待 Win11 托管窗口复用及资源观察。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,
