@@ -1,0 +1,570 @@
+//! Taskbar pointer gestures, activation and context menus.
+
+use super::{
+    read_local_clock, App, PendingTaskbarPress, TaskbarPinDrag, TOOLTIP_DWELL_MS, VK_CONTROL_CODE,
+};
+use crate::apps::launch_target;
+use crate::scene::DrawerMode;
+use crate::shell_native;
+use crate::taskbar_ui::TaskbarUi;
+use crate::win_tracker;
+use crate::window::{
+    kill_timer, set_timer, sync_desktop_zorder, DesktopMode, MouseBtn, TIMER_TASKBAR_TOOLTIP,
+};
+use deck_core::edit::{pin_app_to_dock, reorder_dock_pin, unpin_from_dock_by_key};
+use deck_core::model::{make_id, AppItem};
+use deck_core::taskbar::{
+    build_chrome_context_menu, build_item_context_menu, SystemButton, TaskbarHit, TaskbarMenuCmd,
+};
+use std::time::Instant;
+use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+
+impl App {
+    fn taskbar_dip(&self, x: i32, y: i32) -> (f32, f32) {
+        let k = self
+            .taskbar_ui
+            .as_ref()
+            .map_or(self.scene.scale, TaskbarUi::scale);
+        (x as f32 / k, y as f32 / k)
+    }
+
+    pub(super) fn on_taskbar_move(&mut self, x: i32, y: i32) {
+        let (dx, dy) = self.taskbar_dip(x, y);
+        self.last_tb_cursor_dip = (dx, dy);
+        let motion = self.motion();
+
+        // Upgrade pending pinned-icon press to drag once pointer moves > 6 DIPs.
+        if self.tb_pin_drag.is_none() {
+            let start_drag = self.pending_tb_press.as_ref().and_then(|p| {
+                let pin_idx = p.pin_index?;
+                let key = p.entry_key.as_ref()?;
+                if (dx - p.start_dip.0).hypot(dy - p.start_dip.1) <= 6.0 {
+                    return None;
+                }
+                Some((pin_idx, key.clone()))
+            });
+            if let Some((pin_idx, key)) = start_drag {
+                if let Some(entry) = self.taskbar_entries.iter().find(|e| e.key == key).cloned() {
+                    if let Some(ref mut ui) = self.taskbar_ui {
+                        ui.begin_pin_drag(&entry, &mut self.icons, (dx, dy), motion);
+                    }
+                    self.tb_pin_drag = Some(TaskbarPinDrag {
+                        from_pin_idx: pin_idx,
+                        target_pin_idx: pin_idx,
+                        last_x: dx,
+                        last_time: Instant::now(),
+                    });
+                    kill_timer(self.host, TIMER_TASKBAR_TOOLTIP);
+                    self.pending_tb_tooltip = None;
+                    self.taskbar_dirty = true;
+                }
+            }
+        }
+
+        if let Some(ref mut drag) = self.tb_pin_drag {
+            let now = Instant::now();
+            let dt = now
+                .saturating_duration_since(drag.last_time)
+                .as_secs_f32()
+                .max(0.004);
+            let vx = (dx - drag.last_x) / dt;
+            drag.last_x = dx;
+            drag.last_time = now;
+            if let Some(ref mut ui) = self.taskbar_ui {
+                if let Some(slot_idx) =
+                    ui.update_pin_drag((dx, dy), vx, self.board.dock.len(), motion)
+                {
+                    drag.target_pin_idx = slot_idx;
+                }
+            }
+            return;
+        }
+
+        let hit = self
+            .taskbar_ui
+            .as_mut()
+            .and_then(|ui| ui.on_pointer_move(dx, dy, &self.taskbar_entries, motion));
+
+        if hit != self.taskbar_hovered {
+            self.taskbar_hovered = hit.clone();
+            let tooltip_worthy = hit.as_ref().is_some_and(|h| {
+                matches!(
+                    h,
+                    TaskbarHit::HomeButton
+                        | TaskbarHit::AppSlot { .. }
+                        | TaskbarHit::OverflowButton { .. }
+                        | TaskbarHit::SystemBtn(_)
+                )
+            });
+
+            if tooltip_worthy {
+                let already_shown = self
+                    .taskbar_ui
+                    .as_ref()
+                    .is_some_and(TaskbarUi::tooltip_visible);
+                let target = hit.unwrap();
+                if already_shown {
+                    kill_timer(self.host, TIMER_TASKBAR_TOOLTIP);
+                    self.pending_tb_tooltip = None;
+                    let clk = read_local_clock(self.use_24h);
+                    if let Some(ref mut ui) = self.taskbar_ui {
+                        ui.show_tooltip(&target, &self.taskbar_entries, &clk.date_long, motion);
+                    }
+                } else {
+                    self.pending_tb_tooltip = Some(target);
+                    set_timer(self.host, TIMER_TASKBAR_TOOLTIP, TOOLTIP_DWELL_MS);
+                }
+            } else {
+                kill_timer(self.host, TIMER_TASKBAR_TOOLTIP);
+                self.pending_tb_tooltip = None;
+                if let Some(ref mut ui) = self.taskbar_ui {
+                    ui.hide_tooltip(motion);
+                }
+            }
+        }
+        self.update_frame_timer();
+    }
+
+    pub(super) fn on_taskbar_leave(&mut self) {
+        kill_timer(self.host, TIMER_TASKBAR_TOOLTIP);
+        self.pending_tb_tooltip = None;
+        self.taskbar_hovered = None;
+        let motion = self.motion();
+        if let Some(ref mut ui) = self.taskbar_ui {
+            ui.on_pointer_leave(motion);
+        }
+        self.update_frame_timer();
+    }
+
+    pub(super) fn on_taskbar_capture_lost(&mut self) {
+        let motion = self.motion();
+        self.pending_tb_press = None;
+        if let Some(ref mut ui) = self.taskbar_ui {
+            ui.set_pressed(None, motion);
+        }
+        if self.tb_pin_drag.take().is_some() {
+            if let Some(ref mut ui) = self.taskbar_ui {
+                ui.end_pin_drag(motion);
+            }
+            self.taskbar_dirty = true;
+        }
+        self.update_frame_timer();
+    }
+
+    pub(super) fn on_taskbar_press(&mut self, btn: MouseBtn, x: i32, y: i32) {
+        let (dx, dy) = self.taskbar_dip(x, y);
+        self.last_tb_cursor_dip = (dx, dy);
+        let motion = self.motion();
+
+        kill_timer(self.host, TIMER_TASKBAR_TOOLTIP);
+        self.pending_tb_tooltip = None;
+        if let Some(ref mut ui) = self.taskbar_ui {
+            ui.hide_tooltip(motion);
+        }
+
+        // Handle open context menu first.
+        if self.taskbar_ui.as_ref().is_some_and(TaskbarUi::menu_open) {
+            let cmd = self
+                .taskbar_ui
+                .as_ref()
+                .and_then(|ui| ui.hit_menu((dx, dy)));
+            let regions = self
+                .taskbar_ui
+                .as_mut()
+                .map(|ui| ui.close_menu(motion))
+                .unwrap_or_default();
+            self.apply_taskbar_regions(&regions);
+            if let Some(c) = cmd {
+                self.execute_taskbar_menu_cmd(c);
+                return;
+            }
+            if btn == MouseBtn::Left {
+                return;
+            }
+        }
+
+        // Handle open overflow popup next.
+        if self
+            .taskbar_ui
+            .as_ref()
+            .is_some_and(TaskbarUi::overflow_open)
+        {
+            let key = self
+                .taskbar_ui
+                .as_ref()
+                .and_then(|ui| ui.hit_overflow((dx, dy)));
+            if let Some(k) = key {
+                let regions = self
+                    .taskbar_ui
+                    .as_mut()
+                    .map(|ui| ui.close_overflow(motion))
+                    .unwrap_or_default();
+                self.apply_taskbar_regions(&regions);
+                if btn == MouseBtn::Right {
+                    if let Some(entry) = self.taskbar_entries.iter().find(|e| e.key == k).cloned() {
+                        let items = build_item_context_menu(&entry);
+                        if let Some(ref mut ui) = self.taskbar_ui {
+                            let r = ui.open_menu(dx, items, motion);
+                            self.apply_taskbar_regions(&r);
+                        }
+                        if let Some(ref pair) = self.taskbar_pair {
+                            pair.activate_for_popup();
+                        }
+                    }
+                } else {
+                    self.activate_or_launch_taskbar_entry(&k, btn == MouseBtn::Middle);
+                }
+                return;
+            }
+            let regions = self
+                .taskbar_ui
+                .as_mut()
+                .map(|ui| ui.close_overflow(motion))
+                .unwrap_or_default();
+            self.apply_taskbar_regions(&regions);
+            if btn == MouseBtn::Left {
+                return;
+            }
+        }
+
+        let hit = self.taskbar_ui.as_ref().and_then(|ui| {
+            deck_core::taskbar::hit_test_taskbar(ui.layout(), &self.taskbar_entries, (dx, dy))
+        });
+
+        if btn == MouseBtn::Right {
+            let (anchor_x, items) = match &hit {
+                Some(TaskbarHit::AppSlot { index, key }) => {
+                    let ax = self
+                        .taskbar_ui
+                        .as_ref()
+                        .and_then(|ui| ui.layout().app_slots.get(*index))
+                        .map_or(dx, |r| r.cx());
+                    let menu = self
+                        .taskbar_entries
+                        .iter()
+                        .find(|e| &e.key == key)
+                        .map(build_item_context_menu)
+                        .unwrap_or_else(|| build_chrome_context_menu(self.edit_mode));
+                    (ax, menu)
+                }
+                _ => (dx, build_chrome_context_menu(self.edit_mode)),
+            };
+            let opened = if let Some(ref mut ui) = self.taskbar_ui {
+                let regions = ui.open_menu(anchor_x, items, motion);
+                let is_open = ui.menu_open();
+                self.apply_taskbar_regions(&regions);
+                is_open
+            } else {
+                false
+            };
+            if opened {
+                if let Some(ref pair) = self.taskbar_pair {
+                    pair.activate_for_popup();
+                }
+            }
+            self.update_frame_timer();
+            return;
+        }
+
+        if btn == MouseBtn::Middle {
+            match hit {
+                Some(TaskbarHit::HomeButton) => {
+                    if let Some(ref ui) = self.taskbar_ui {
+                        ui.trigger_home_hop(motion);
+                    }
+                    self.enter_overlay(true);
+                }
+                Some(TaskbarHit::AppSlot { key, .. }) => {
+                    self.activate_or_launch_taskbar_entry(&key, true);
+                }
+                _ => {}
+            }
+            return;
+        }
+
+        if btn != MouseBtn::Left {
+            return;
+        }
+
+        let Some(hit) = hit else {
+            return;
+        };
+
+        let is_main = matches!(
+            hit,
+            TaskbarHit::HomeButton
+                | TaskbarHit::AppSlot { .. }
+                | TaskbarHit::OverflowButton { .. }
+                | TaskbarHit::MainIslandChrome
+        );
+        if let Some(ref mut ui) = self.taskbar_ui {
+            ui.set_pressed(Some(&hit), motion);
+            ui.spawn_bloom(is_main, (dx, dy), motion);
+        }
+        let (pin_index, entry_key) = match &hit {
+            TaskbarHit::AppSlot { key, .. } => {
+                let pin_idx = self
+                    .taskbar_entries
+                    .iter()
+                    .find(|e| &e.key == key)
+                    .and_then(|e| e.pin_index);
+                (pin_idx, Some(key.clone()))
+            }
+            _ => (None, None),
+        };
+        self.pending_tb_press = Some(PendingTaskbarPress {
+            hit,
+            start_dip: (dx, dy),
+            pin_index,
+            entry_key,
+        });
+        self.update_frame_timer();
+    }
+
+    pub(super) fn on_taskbar_release(&mut self, btn: MouseBtn, _x: i32, _y: i32) {
+        if btn != MouseBtn::Left {
+            return;
+        }
+        let motion = self.motion();
+        if let Some(ref mut ui) = self.taskbar_ui {
+            ui.set_pressed(None, motion);
+        }
+
+        if let Some(drag) = self.tb_pin_drag.take() {
+            if let Some(ref mut ui) = self.taskbar_ui {
+                ui.end_pin_drag(motion);
+            }
+            self.pending_tb_press = None;
+            self.taskbar_dirty = true;
+            if drag.from_pin_idx != drag.target_pin_idx
+                && reorder_dock_pin(&mut self.board, drag.from_pin_idx, drag.target_pin_idx)
+            {
+                self.save();
+                self.refresh_windows();
+                self.dirty = true;
+            }
+            self.update_frame_timer();
+            return;
+        }
+
+        let Some(press) = self.pending_tb_press.take() else {
+            return;
+        };
+
+        match press.hit {
+            TaskbarHit::HomeButton => {
+                if let Some(ref ui) = self.taskbar_ui {
+                    ui.trigger_home_hop(motion);
+                }
+                let ctrl_held = unsafe { GetKeyState(VK_CONTROL_CODE) < 0 };
+                if ctrl_held {
+                    self.enter_overlay(true);
+                } else if self.desktop_mode == DesktopMode::Overlay {
+                    self.exit_overlay();
+                } else {
+                    let _ = shell_native::toggle_show_desktop();
+                    sync_desktop_zorder(self.desktop);
+                    self.schedule_zorder_guard();
+                    self.taskbar_dirty = true;
+                }
+            }
+            TaskbarHit::AppSlot { key, .. } => {
+                self.activate_or_launch_taskbar_entry(&key, false);
+            }
+            TaskbarHit::OverflowButton { .. } => {
+                let opened = if let Some(ref mut ui) = self.taskbar_ui {
+                    let regions =
+                        ui.toggle_overflow(&self.taskbar_entries, &mut self.icons, motion);
+                    let is_open = ui.overflow_open();
+                    self.apply_taskbar_regions(&regions);
+                    is_open
+                } else {
+                    false
+                };
+                if opened {
+                    if let Some(ref pair) = self.taskbar_pair {
+                        pair.activate_for_popup();
+                    }
+                }
+            }
+            TaskbarHit::SystemBtn(sb) => self.execute_system_button(sb),
+            TaskbarHit::MainIslandChrome | TaskbarHit::RightIslandChrome => {}
+        }
+        self.update_frame_timer();
+    }
+
+    pub(super) fn on_taskbar_wheel(&mut self, delta: i32) {
+        // Scroll cycles desktop pages when wheeling over the taskbar.
+        if delta < 0 && self.current_page + 1 < self.board.pages.len() {
+            self.current_page += 1;
+            self.dirty = true;
+        } else if delta > 0 && self.current_page > 0 {
+            self.current_page -= 1;
+            self.dirty = true;
+        }
+    }
+
+    fn execute_system_button(&mut self, btn: SystemButton) {
+        match btn {
+            SystemButton::EditDesktop => {
+                self.edit_mode = !self.edit_mode;
+                self.commit_active_title_edit();
+                if self.edit_mode {
+                    self.reveal_desktop_for_tool();
+                }
+                self.dirty = true;
+                self.taskbar_dirty = true;
+            }
+            SystemButton::BackgroundStudio => {
+                if matches!(self.drawer, Some(DrawerMode::BackgroundStudio)) {
+                    self.drawer = None;
+                } else {
+                    self.open_drawer(DrawerMode::BackgroundStudio);
+                    self.reveal_desktop_for_tool();
+                }
+                self.dirty = true;
+                self.taskbar_dirty = true;
+            }
+            SystemButton::Settings => {
+                if matches!(self.drawer, Some(DrawerMode::Settings)) {
+                    self.drawer = None;
+                } else {
+                    self.open_drawer(DrawerMode::Settings);
+                    self.reveal_desktop_for_tool();
+                }
+                self.dirty = true;
+                self.taskbar_dirty = true;
+            }
+            SystemButton::Clock => {
+                let clk = read_local_clock(self.use_24h);
+                let motion = self.motion();
+                if let Some(ref mut ui) = self.taskbar_ui {
+                    ui.show_tooltip(
+                        &TaskbarHit::SystemBtn(SystemButton::Clock),
+                        &self.taskbar_entries,
+                        &clk.date_long,
+                        motion,
+                    );
+                }
+            }
+            SystemButton::ShowDesktop => {
+                if self.desktop_mode == DesktopMode::Overlay {
+                    self.exit_overlay();
+                }
+                let _ = shell_native::toggle_show_desktop();
+                sync_desktop_zorder(self.desktop);
+                self.schedule_zorder_guard();
+            }
+        }
+    }
+
+    fn activate_or_launch_taskbar_entry(&mut self, key: &str, force_new_instance: bool) {
+        let Some(entry) = self.taskbar_entries.iter().find(|e| e.key == key).cloned() else {
+            return;
+        };
+        let motion = self.motion();
+
+        if force_new_instance || entry.windows.is_empty() {
+            if let Some(ref ui) = self.taskbar_ui {
+                ui.trigger_hop(key, motion);
+            }
+            launch_target(&entry.target, false);
+            if self.desktop_mode == DesktopMode::Overlay && self.board.settings.close_on_launch {
+                self.exit_overlay();
+            }
+            return;
+        }
+
+        if self.desktop_mode == DesktopMode::Overlay {
+            self.exit_overlay();
+        }
+
+        if entry.is_active {
+            if entry.windows.len() > 1 {
+                if let Some(ref ui) = self.taskbar_ui {
+                    ui.trigger_hop(key, motion);
+                }
+                win_tracker::activate_window(entry.windows[1].hwnd);
+            } else {
+                if let Some(ref ui) = self.taskbar_ui {
+                    ui.trigger_dip(key, motion);
+                }
+                win_tracker::minimize_window(entry.windows[0].hwnd);
+            }
+        } else {
+            if let Some(ref ui) = self.taskbar_ui {
+                ui.trigger_hop(key, motion);
+            }
+            win_tracker::activate_window(entry.windows[0].hwnd);
+        }
+    }
+
+    fn execute_taskbar_menu_cmd(&mut self, cmd: TaskbarMenuCmd) {
+        match cmd {
+            TaskbarMenuCmd::FocusWindow(h) => {
+                if self.desktop_mode == DesktopMode::Overlay {
+                    self.exit_overlay();
+                }
+                win_tracker::activate_window(h);
+            }
+            TaskbarMenuCmd::MinimizeWindow(h) => win_tracker::minimize_window(h),
+            TaskbarMenuCmd::LaunchNewInstance(key) => {
+                self.activate_or_launch_taskbar_entry(&key, true);
+            }
+            TaskbarMenuCmd::LaunchAsAdmin(key) => {
+                if let Some(entry) = self.taskbar_entries.iter().find(|e| e.key == key).cloned() {
+                    launch_target(&entry.target, true);
+                }
+            }
+            TaskbarMenuCmd::PinToTaskbar(key) => {
+                if let Some(entry) = self.taskbar_entries.iter().find(|e| e.key == key).cloned() {
+                    let item = AppItem {
+                        id: make_id("pin", &entry.target.dedup_key()),
+                        name: entry.name,
+                        target: entry.target,
+                        icon_path: entry.icon_path,
+                        accent_hex: None,
+                    };
+                    if pin_app_to_dock(&mut self.board, item) {
+                        self.save();
+                        self.refresh_windows();
+                        self.dirty = true;
+                        self.taskbar_dirty = true;
+                    }
+                }
+            }
+            TaskbarMenuCmd::UnpinFromTaskbar(key) => {
+                if unpin_from_dock_by_key(&mut self.board, &key) {
+                    self.save();
+                    self.refresh_windows();
+                    self.dirty = true;
+                    self.taskbar_dirty = true;
+                }
+            }
+            TaskbarMenuCmd::CloseWindow(h) => win_tracker::close_window(h),
+            TaskbarMenuCmd::CloseAllWindows(key) => {
+                if let Some(entry) = self.taskbar_entries.iter().find(|e| e.key == key).cloned() {
+                    for w in entry.windows {
+                        win_tracker::close_window(w.hwnd);
+                    }
+                }
+            }
+            TaskbarMenuCmd::ToggleEditDesktop => {
+                self.execute_system_button(SystemButton::EditDesktop);
+            }
+            TaskbarMenuCmd::OpenBackgroundStudio => {
+                self.open_drawer(DrawerMode::BackgroundStudio);
+                self.reveal_desktop_for_tool();
+            }
+            TaskbarMenuCmd::OpenSettings => {
+                self.open_drawer(DrawerMode::Settings);
+                self.reveal_desktop_for_tool();
+            }
+            TaskbarMenuCmd::ToggleShowDesktop => {
+                self.execute_system_button(SystemButton::ShowDesktop);
+            }
+            TaskbarMenuCmd::RestoreNativeShell => self.restore_and_quit(),
+            TaskbarMenuCmd::ExitSmoothDeck => self.should_quit = true,
+        }
+    }
+}

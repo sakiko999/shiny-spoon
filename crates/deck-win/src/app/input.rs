@@ -1,0 +1,322 @@
+//! Event dispatch, keyboard editing and file drops.
+
+use super::{read_local_clock, App, PressKind};
+use crate::apps::resolve_dropped_path;
+use crate::scene::{DrawerMode, HitAction};
+use crate::shell_native;
+use crate::win_util::{monitor_for_window, monitor_primary, startup_enabled};
+use crate::window::{
+    kill_timer, set_timer, sync_desktop_zorder, DesktopMode, WinEvent, TIMER_EDGE_FLIP,
+    TIMER_FRAME, TIMER_LONG_PRESS, TIMER_REHIDE_FOLLOWUP, TIMER_SHELL_CHECK, TIMER_TASKBAR_CLOCK,
+    TIMER_TASKBAR_TOOLTIP, TIMER_ZORDER_GUARD,
+};
+use deck_core::edit::{add_app, add_empty_page, rename_folder};
+use deck_core::model::CustomBgType;
+use std::path::PathBuf;
+use std::time::Instant;
+
+impl App {
+    pub(super) fn handle_event(&mut self, ev: WinEvent) {
+        match ev {
+            WinEvent::Hotkey | WinEvent::ToggleRequest | WinEvent::TrayLeftClick => {
+                self.toggle_overlay();
+            }
+            WinEvent::IpcQuit | WinEvent::Quit => self.should_quit = true,
+            WinEvent::TrayRightClick => {
+                self.tray
+                    .show_menu(&self.board.background.active, startup_enabled());
+            }
+            WinEvent::MenuCommand(cmd) => self.handle_tray_cmd(cmd),
+            WinEvent::IconsReady => {
+                if self.icons.poll() {
+                    self.dirty = true;
+                    self.taskbar_dirty = true;
+                }
+            }
+            WinEvent::TrackerWake => self.handle_tracker_events(),
+            WinEvent::ShellHook(code, target_hwnd) => self.handle_shell_hook(code, target_hwnd),
+            WinEvent::ExplorerRestarted => self.handle_explorer_restarted(),
+            WinEvent::AppBarPosChanged => self.check_work_area_strip(),
+            WinEvent::AppBarFullscreen(active) => {
+                self.appbar_fullscreen = active;
+                self.refresh_fullscreen_and_power();
+            }
+            WinEvent::SettingChanged => self.handle_settings_change(),
+            WinEvent::SessionLocked(locked) => {
+                self.session_locked = locked;
+                if !locked && self.desktop_mode == DesktopMode::Desktop {
+                    sync_desktop_zorder(self.desktop);
+                    self.schedule_zorder_guard();
+                }
+                self.refresh_fullscreen_and_power();
+            }
+            WinEvent::Move(x, y) => self.on_move(x, y),
+            WinEvent::Leave => {
+                let m = self.motion();
+                self.scene.set_hover(None, m);
+            }
+            WinEvent::Press(btn, x, y) => self.on_press(btn, x, y),
+            WinEvent::Release(btn, x, y) => self.on_release(btn, x, y),
+            WinEvent::Wheel(delta, horizontal) => self.on_wheel(delta, horizontal),
+            WinEvent::KeyDown(vk) => self.on_key(vk),
+            WinEvent::Char(ch) => self.on_char(ch),
+            WinEvent::DropFiles(paths) => self.on_drop_files(paths),
+            WinEvent::TaskbarMove(x, y) => self.on_taskbar_move(x, y),
+            WinEvent::TaskbarLeave => self.on_taskbar_leave(),
+            WinEvent::TaskbarPress(btn, x, y) => self.on_taskbar_press(btn, x, y),
+            WinEvent::TaskbarRelease(btn, x, y) => self.on_taskbar_release(btn, x, y),
+            WinEvent::TaskbarWheel(delta) => self.on_taskbar_wheel(delta),
+            WinEvent::TaskbarDismissPopovers => self.close_taskbar_popovers(),
+            WinEvent::TaskbarCaptureLost => self.on_taskbar_capture_lost(),
+            WinEvent::Timer(id) => self.on_timer(id),
+            WinEvent::DpiChanged | WinEvent::DisplayChanged => {
+                let m = monitor_primary();
+                let current = monitor_for_window(self.desktop);
+                let target = if m.id != 0 { m } else { current };
+                if target != self.monitor {
+                    self.rebuild_for_monitor(target);
+                }
+            }
+        }
+    }
+
+    pub(super) fn commit_active_title_edit(&mut self) {
+        if self.folder_editing_title {
+            if let Some((fp, fs)) = self.open_folder {
+                rename_folder(&mut self.board, fp, fs, &self.folder_title_draft);
+                self.save();
+            }
+            self.folder_editing_title = false;
+        }
+        if let Some((fp, fs)) = self.editing_folder_card.take() {
+            rename_folder(&mut self.board, fp, fs, &self.folder_title_draft);
+            self.save();
+        }
+    }
+
+    fn on_key(&mut self, vk: u16) {
+        match vk {
+            // VK_ESCAPE
+            0x1B => {
+                if self
+                    .taskbar_ui
+                    .as_ref()
+                    .is_some_and(|u| u.menu_open() || u.overflow_open())
+                {
+                    self.close_taskbar_popovers();
+                    return;
+                } else if self.context_menu.is_some() {
+                    self.context_menu = None;
+                } else if self.folder_editing_title || self.editing_folder_card.is_some() {
+                    self.folder_editing_title = false;
+                    self.editing_folder_card = None;
+                } else if !self.search_query.is_empty() {
+                    self.search_query.clear();
+                    self.search_focused = false;
+                    self.update_search();
+                } else if self.drawer.is_some() {
+                    self.drawer = None;
+                    self.taskbar_dirty = true;
+                } else if self.open_folder.is_some() {
+                    self.open_folder = None;
+                } else if self.edit_mode {
+                    self.edit_mode = false;
+                    self.taskbar_dirty = true;
+                } else if self.desktop_mode == DesktopMode::Overlay {
+                    self.exit_overlay();
+                    return;
+                } else {
+                    // Already on persistent Desktop with nothing modal open: keep Desktop visible.
+                    return;
+                }
+                self.dirty = true;
+            }
+            // VK_F2
+            0x71 => {
+                self.edit_mode = !self.edit_mode;
+                self.dirty = true;
+                self.taskbar_dirty = true;
+            }
+            // VK_RETURN
+            0x0D => {
+                if self.folder_editing_title || self.editing_folder_card.is_some() {
+                    self.commit_active_title_edit();
+                    self.dirty = true;
+                } else if matches!(self.drawer, Some(DrawerMode::EditItem { .. })) {
+                    self.execute_action(HitAction::SaveItemEdit);
+                } else if !self.search_query.trim().is_empty() {
+                    if let Some(res) = self.search_results.first().cloned() {
+                        self.launch_and_maybe_demote(&res.item);
+                    }
+                }
+            }
+            // VK_BACK
+            0x08 => {
+                if self.folder_editing_title || self.editing_folder_card.is_some() {
+                    self.folder_title_draft.pop();
+                    self.dirty = true;
+                } else if let Some(DrawerMode::EditItem { ref mut name, .. }) = self.drawer {
+                    name.pop();
+                    self.dirty = true;
+                } else if !self.search_query.is_empty() {
+                    self.search_query.pop();
+                    self.update_search();
+                    self.dirty = true;
+                }
+            }
+            // VK_LEFT / VK_RIGHT
+            0x25 if !self.is_typing() && self.current_page > 0 => {
+                self.current_page -= 1;
+                self.dirty = true;
+            }
+            0x27 if !self.is_typing() && self.current_page + 1 < self.board.pages.len() => {
+                self.current_page += 1;
+                self.dirty = true;
+            }
+            _ => {}
+        }
+    }
+
+    fn on_char(&mut self, ch: char) {
+        if ch.is_control() {
+            return;
+        }
+        if self.folder_editing_title || self.editing_folder_card.is_some() {
+            if self.folder_title_draft.chars().count() < 28 {
+                self.folder_title_draft.push(ch);
+                self.dirty = true;
+            }
+            return;
+        }
+        if let Some(DrawerMode::EditItem { ref mut name, .. }) = self.drawer {
+            if name.chars().count() < 40 {
+                name.push(ch);
+                self.dirty = true;
+            }
+            return;
+        }
+        if self.drawer.is_some() {
+            return;
+        }
+        self.search_focused = true;
+        self.search_query.push(ch);
+        self.update_search();
+        self.dirty = true;
+    }
+
+    fn on_drop_files(&mut self, paths: Vec<PathBuf>) {
+        if matches!(self.drawer, Some(DrawerMode::BackgroundStudio)) {
+            for p in &paths {
+                let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("");
+                if let Some(kind) = CustomBgType::from_extension(ext) {
+                    if self.import_custom_bg(p, kind) {
+                        return;
+                    }
+                }
+            }
+        }
+        let mut added = false;
+        for p in paths {
+            if let Some(item) = resolve_dropped_path(&p) {
+                add_app(&mut self.board, self.current_page, item);
+                added = true;
+            }
+        }
+        if added {
+            self.save();
+            self.dirty = true;
+        }
+    }
+
+    fn on_timer(&mut self, id: usize) {
+        match id {
+            TIMER_FRAME => {
+                let now = Instant::now();
+                self.scene.gc_fx(now);
+                if let Some(ref mut ui) = self.taskbar_ui {
+                    ui.gc_fx(now);
+                }
+                self.update_frame_timer();
+            }
+            TIMER_LONG_PRESS => {
+                kill_timer(self.host, TIMER_LONG_PRESS);
+                if let Some(ref p) = self.pending_press {
+                    if let PressKind::Item { loc, .. } = p.kind {
+                        self.edit_mode = true;
+                        self.taskbar_dirty = true;
+                        self.begin_drag(loc, p.start_dip);
+                    }
+                }
+            }
+            TIMER_EDGE_FLIP => {
+                kill_timer(self.host, TIMER_EDGE_FLIP);
+                if let Some(ref mut d) = self.dragging {
+                    if d.edge_dir < 0 && self.current_page > 0 {
+                        self.current_page -= 1;
+                        self.dirty = true;
+                    } else if d.edge_dir > 0 {
+                        if self.current_page + 1 >= self.board.pages.len() {
+                            add_empty_page(&mut self.board);
+                        }
+                        self.current_page += 1;
+                        self.dirty = true;
+                    }
+                    d.edge_dir = 0;
+                }
+            }
+            TIMER_ZORDER_GUARD => {
+                if self.desktop_mode == DesktopMode::Desktop {
+                    sync_desktop_zorder(self.desktop);
+                }
+                if self.zorder_followups_left > 1 && self.desktop_mode == DesktopMode::Desktop {
+                    self.zorder_followups_left -= 1;
+                    set_timer(self.host, TIMER_ZORDER_GUARD, 300);
+                } else {
+                    self.zorder_followups_left = 0;
+                    kill_timer(self.host, TIMER_ZORDER_GUARD);
+                }
+            }
+            TIMER_SHELL_CHECK => {
+                if self.desktop_mode == DesktopMode::Desktop {
+                    sync_desktop_zorder(self.desktop);
+                }
+                self.check_work_area_strip();
+                self.refresh_fullscreen_and_power();
+            }
+            TIMER_TASKBAR_CLOCK => {
+                self.taskbar_dirty = true;
+                self.arm_clock_timer();
+            }
+            TIMER_TASKBAR_TOOLTIP => {
+                kill_timer(self.host, TIMER_TASKBAR_TOOLTIP);
+                if let Some(target) = self.pending_tb_tooltip.take() {
+                    if self.taskbar_hovered.as_ref() == Some(&target) {
+                        let clk = read_local_clock(self.use_24h);
+                        let motion = self.motion();
+                        if let Some(ref mut ui) = self.taskbar_ui {
+                            ui.show_tooltip(&target, &self.taskbar_entries, &clk.date_long, motion);
+                        }
+                        self.update_frame_timer();
+                    }
+                }
+            }
+            TIMER_REHIDE_FOLLOWUP => {
+                kill_timer(self.host, TIMER_REHIDE_FOLLOWUP);
+                if !self.trial {
+                    if self.taskbar_ui.is_some() {
+                        shell_native::rehide_taskbar();
+                    }
+                    shell_native::rehide_desktop_icons();
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn is_typing(&self) -> bool {
+        self.folder_editing_title
+            || self.editing_folder_card.is_some()
+            || matches!(self.drawer, Some(DrawerMode::EditItem { .. }))
+            || !self.search_query.is_empty()
+    }
+}

@@ -350,14 +350,15 @@
     "id": "ARCH-001",
     "milestone": "0.4",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-win/src/app.rs",
       "crates/deck-win/src/app"
     ],
     "depends": [],
-    "accept": "提取输入路由，快捷键与拖拽行为保持一致"
+    "accept": "提取输入路由，快捷键与拖拽行为保持一致",
+    "evidence": "拆分 input、desktop_input 与 taskbar_input，逐一比较 64 个方法体保持一致。Windows 目标 Clippy 通过，待实机快捷键与拖拽验收。"
   },
   {
     "id": "ARCH-002",

@@ -1,0 +1,788 @@
+//! Desktop hit testing, drag-and-drop and pointer gestures.
+
+use super::{App, DragState, PendingPress, PressKind};
+use crate::scene::{ContextCmd, ContextMenuState, DrawerMode, HitAction};
+use crate::window::{kill_timer, set_timer, MouseBtn, TIMER_EDGE_FLIP, TIMER_LONG_PRESS};
+use deck_core::edit::{
+    cycle_folder_size, extract_from_folder, get_app, get_folder, insert_into_folder,
+    merge_into_folder, move_from_dock, move_slot, move_to_dock, pin_app_to_dock, remove_item,
+    reorder_in_folder,
+};
+use deck_core::layout::{pack_page_slots, resolve_drag_intent, DragIntent};
+use deck_core::model::{ItemLocation, Slot};
+use smooth_shapes::rect;
+use std::time::Instant;
+
+enum HitTarget {
+    Item {
+        loc: ItemLocation,
+        item_id: String,
+        on_delete_badge: bool,
+    },
+    FolderHeader {
+        page: usize,
+        slot: usize,
+        on_delete: bool,
+        on_resize: bool,
+    },
+    FolderOverflow {
+        page: usize,
+        slot: usize,
+    },
+    FolderEmpty {
+        page: usize,
+        slot: usize,
+    },
+}
+
+impl App {
+    fn dip(&self, x: i32, y: i32) -> (f32, f32) {
+        (x as f32 / self.scene.scale, y as f32 / self.scene.scale)
+    }
+
+    pub(super) fn on_move(&mut self, x: i32, y: i32) {
+        let (dx, dy) = self.dip(x, y);
+        self.last_cursor_dip = (dx, dy);
+        let (dw, dh) = self.monitor.dip_size_with_ui(self.board.settings.ui_scale);
+        let mx = (dx / dw).clamp(0.0, 1.0);
+        let my = (dy / dh).clamp(0.0, 1.0);
+        // Lock-free atomic parallax update — zero D2D repaint on mouse move!
+        self.scene.bg.set_mouse_norm(mx, my);
+
+        if self.dim_dragging {
+            if let Some(sr) = self.scene.dim_slider_rect {
+                let frac = ((dx - sr.x) / sr.w.max(1.0)).clamp(0.0, 1.0);
+                let next = frac * 0.78;
+                if (next - self.board.background.dim_opacity).abs() > 0.008 {
+                    self.board.background.dim_opacity = next;
+                    self.scene.bg.set_dim(next);
+                    self.dirty = true;
+                }
+            }
+            return;
+        }
+
+        // Upgrade pending press to drag when cursor moves > 6 DIPs
+        if self.dragging.is_none() {
+            let start_drag = self.pending_press.as_ref().and_then(|p| {
+                if (dx - p.start_dip.0).hypot(dy - p.start_dip.1) <= 6.0 {
+                    return None;
+                }
+                match p.kind {
+                    PressKind::Item {
+                        loc,
+                        on_delete_badge: false,
+                        ..
+                    } => Some(loc),
+                    PressKind::FolderHeader {
+                        page,
+                        slot,
+                        on_delete: false,
+                        on_resize: false,
+                    } => Some(ItemLocation::PageSlot { page, slot }),
+                    _ => None,
+                }
+            });
+            if let Some(loc) = start_drag {
+                self.begin_drag(loc, (dx, dy));
+            }
+        }
+
+        let m = self.motion();
+        if let Some(ref mut d) = self.dragging {
+            let now = Instant::now();
+            let dt = now
+                .saturating_duration_since(d.last_time)
+                .as_secs_f32()
+                .max(0.004);
+            let vx = (dx - d.last_x) / dt;
+            d.last_x = dx;
+            d.last_time = now;
+
+            self.scene.move_drag_visual((dx, dy), vx, m);
+
+            let intent = resolve_drag_intent(
+                &self.scene.layout,
+                &self.board,
+                d.is_folder,
+                Some(d.from),
+                self.open_folder,
+                self.current_page,
+                (dx, dy),
+            );
+            match intent {
+                DragIntent::EdgePageFlip { dir } => {
+                    if d.edge_dir != dir {
+                        d.edge_dir = dir;
+                        set_timer(self.host, TIMER_EDGE_FLIP, 520);
+                    }
+                    self.scene.set_merge_target(None, m);
+                }
+                DragIntent::MergeIntoSlot { page, slot }
+                | DragIntent::InsertIntoFolder { page, slot } => {
+                    d.edge_dir = 0;
+                    kill_timer(self.host, TIMER_EDGE_FLIP);
+                    let target_id = self
+                        .board
+                        .pages
+                        .get(page)
+                        .and_then(|p| p.slots.get(slot))
+                        .map(|s| s.id().to_string())
+                        .filter(|id| id != &d.item_id);
+                    self.scene.set_merge_target(target_id, m);
+                }
+                _ => {
+                    d.edge_dir = 0;
+                    kill_timer(self.host, TIMER_EDGE_FLIP);
+                    self.scene.set_merge_target(None, m);
+                }
+            }
+            return;
+        }
+
+        // Update hover scale feedback (pure compositor animation on icon_holder!)
+        let hover_id = match self.hit_test_board((dx, dy)) {
+            Some(HitTarget::Item { item_id, .. }) => Some(item_id),
+            _ => None,
+        };
+        self.scene.set_hover(hover_id, m);
+    }
+
+    pub(super) fn on_press(&mut self, btn: MouseBtn, x: i32, y: i32) {
+        self.close_taskbar_popovers();
+
+        let (dx, dy) = self.dip(x, y);
+        self.last_cursor_dip = (dx, dy);
+        let motion = self.motion();
+
+        // Context menu takes priority
+        if self.context_menu.is_some() {
+            if let Some(action) = self.hit_ui_action((dx, dy)) {
+                if matches!(action, HitAction::ContextAction(_)) {
+                    self.execute_action(action);
+                    return;
+                }
+            }
+            self.context_menu = None;
+            self.context_target = None;
+            self.dirty = true;
+            if btn == MouseBtn::Left {
+                return;
+            }
+        }
+
+        if btn == MouseBtn::Right {
+            match self.hit_test_board((dx, dy)) {
+                Some(HitTarget::Item { loc, .. }) => self.open_item_context_menu(loc, (dx, dy)),
+                Some(HitTarget::FolderHeader { page, slot, .. })
+                | Some(HitTarget::FolderEmpty { page, slot })
+                | Some(HitTarget::FolderOverflow { page, slot }) => {
+                    self.open_item_context_menu(ItemLocation::PageSlot { page, slot }, (dx, dy));
+                }
+                None => {
+                    self.context_target = None;
+                    self.context_menu = Some(ContextMenuState {
+                        origin_dip: (dx, dy),
+                        items: vec![
+                            ("New Folder Card".into(), ContextCmd::NewFolderCard, false),
+                            (
+                                "Smart Group into Folders".into(),
+                                ContextCmd::SmartGroupFolders,
+                                false,
+                            ),
+                            (
+                                if self.edit_mode {
+                                    "Exit Edit Mode".into()
+                                } else {
+                                    "Edit Layout".into()
+                                },
+                                ContextCmd::ToggleEditMode,
+                                false,
+                            ),
+                            ("New Page".into(), ContextCmd::NewPage, false),
+                            (
+                                "Background Studio...".into(),
+                                ContextCmd::OpenBgStudio,
+                                false,
+                            ),
+                            (
+                                "Rescan Installed Apps".into(),
+                                ContextCmd::RescanApps,
+                                false,
+                            ),
+                            ("Settings...".into(), ContextCmd::OpenSettings, false),
+                        ],
+                    });
+                    self.dirty = true;
+                }
+            }
+            return;
+        }
+
+        if btn != MouseBtn::Left {
+            return;
+        }
+
+        // Dim scrim slider
+        if let Some(sr) = self.scene.dim_slider_rect {
+            if sr.inset(-4.0, -6.0).contains(dx, dy) {
+                self.dim_dragging = true;
+                let frac = ((dx - sr.x) / sr.w.max(1.0)).clamp(0.0, 1.0);
+                self.board.background.dim_opacity = frac * 0.78;
+                self.scene.bg.set_dim(self.board.background.dim_opacity);
+                self.dirty = true;
+                return;
+            }
+        }
+
+        // Topmost UI hit zones (chrome, dots, folder modal title, drawer controls, menu)
+        if let Some(action) = self.hit_ui_action((dx, dy)) {
+            self.scene.spawn_bloom(
+                rect(dx - 28.0, dy - 28.0, 56.0, 56.0),
+                28.0,
+                (dx, dy),
+                motion,
+            );
+            self.update_frame_timer();
+            self.execute_action(action);
+            return;
+        }
+
+        // Inside drawer background swallows clicks
+        if self.drawer.is_some() && self.scene.layout.drawer_rect.contains(dx, dy) {
+            return;
+        }
+
+        // Clicking outside open folder modal closes it
+        if let Some((fp, fs)) = self.open_folder {
+            let count = get_folder(&self.board, fp, fs).map_or(0, |f| f.items.len());
+            let modal = self.scene.layout.folder_modal_rect(count);
+            if !modal.contains(dx, dy) {
+                self.commit_active_title_edit();
+                self.open_folder = None;
+                self.dirty = true;
+                return;
+            }
+        }
+
+        // Search results grid hit
+        if !self.search_query.trim().is_empty() {
+            for (i, _) in self.search_results.iter().take(24).enumerate() {
+                if self.scene.layout.search_tile_rect(i).contains(dx, dy) {
+                    self.pending_press = Some(PendingPress {
+                        kind: PressKind::SearchItem { idx: i },
+                        start_dip: (dx, dy),
+                    });
+                    return;
+                }
+            }
+            return;
+        }
+
+        // Commit inline card title edit if user clicked outside
+        if self.editing_folder_card.is_some() {
+            self.commit_active_title_edit();
+            self.dirty = true;
+        }
+
+        // Board / Dock / Folder Card hit testing
+        if let Some(target) = self.hit_test_board((dx, dy)) {
+            match target {
+                HitTarget::Item {
+                    loc,
+                    item_id,
+                    on_delete_badge,
+                } => {
+                    self.scene.set_pressed(&item_id, true, motion);
+                    self.pending_press = Some(PendingPress {
+                        kind: PressKind::Item {
+                            loc,
+                            item_id,
+                            on_delete_badge,
+                        },
+                        start_dip: (dx, dy),
+                    });
+                    if !self.edit_mode && !on_delete_badge {
+                        set_timer(self.host, TIMER_LONG_PRESS, 450);
+                    }
+                }
+                HitTarget::FolderHeader {
+                    page,
+                    slot,
+                    on_delete,
+                    on_resize,
+                } => {
+                    self.pending_press = Some(PendingPress {
+                        kind: PressKind::FolderHeader {
+                            page,
+                            slot,
+                            on_delete,
+                            on_resize,
+                        },
+                        start_dip: (dx, dy),
+                    });
+                }
+                HitTarget::FolderOverflow { page, slot } => {
+                    self.pending_press = Some(PendingPress {
+                        kind: PressKind::FolderOverflow { page, slot },
+                        start_dip: (dx, dy),
+                    });
+                }
+                HitTarget::FolderEmpty { page, slot } => {
+                    if self.edit_mode {
+                        self.pending_press = Some(PendingPress {
+                            kind: PressKind::FolderHeader {
+                                page,
+                                slot,
+                                on_delete: false,
+                                on_resize: false,
+                            },
+                            start_dip: (dx, dy),
+                        });
+                    }
+                }
+            }
+            return;
+        }
+
+        // Clicking empty desktop space dismisses an open drawer (never hides the Desktop!).
+        if self.drawer.is_some() {
+            self.drawer = None;
+            self.dirty = true;
+            self.taskbar_dirty = true;
+        }
+    }
+
+    pub(super) fn on_release(&mut self, btn: MouseBtn, x: i32, y: i32) {
+        if btn != MouseBtn::Left {
+            return;
+        }
+        kill_timer(self.host, TIMER_LONG_PRESS);
+        kill_timer(self.host, TIMER_EDGE_FLIP);
+
+        if self.dim_dragging {
+            self.dim_dragging = false;
+            self.save();
+            return;
+        }
+
+        let (dx, dy) = self.dip(x, y);
+        let motion = self.motion();
+
+        if let Some(drag) = self.dragging.take() {
+            self.scene.stop_drag_visual(motion);
+            self.scene.set_merge_target(None, motion);
+            let intent = resolve_drag_intent(
+                &self.scene.layout,
+                &self.board,
+                drag.is_folder,
+                Some(drag.from),
+                self.open_folder,
+                self.current_page,
+                (dx, dy),
+            );
+            self.commit_drag(drag, intent);
+            self.pending_press = None;
+            return;
+        }
+
+        let Some(p) = self.pending_press.take() else {
+            return;
+        };
+
+        match p.kind {
+            PressKind::SearchItem { idx } => {
+                if let Some(res) = self.search_results.get(idx).cloned() {
+                    self.launch_and_maybe_demote(&res.item);
+                }
+            }
+            PressKind::FolderOverflow { page, slot } => {
+                self.open_folder = Some((page, slot));
+                self.folder_editing_title = false;
+                self.dirty = true;
+            }
+            PressKind::FolderHeader {
+                page,
+                slot,
+                on_delete,
+                on_resize,
+            } => {
+                if self.edit_mode && on_delete {
+                    remove_item(&mut self.board, ItemLocation::PageSlot { page, slot });
+                    self.save();
+                    self.dirty = true;
+                } else if self.edit_mode && on_resize {
+                    if cycle_folder_size(&mut self.board, page, slot) {
+                        self.save();
+                        self.dirty = true;
+                    }
+                } else if self.edit_mode {
+                    if let Some(f) = get_folder(&self.board, page, slot) {
+                        self.editing_folder_card = Some((page, slot));
+                        self.folder_title_draft = f.name.clone();
+                        self.dirty = true;
+                    }
+                } else {
+                    self.open_folder = Some((page, slot));
+                    self.folder_editing_title = false;
+                    self.dirty = true;
+                }
+            }
+            PressKind::Item {
+                loc,
+                item_id,
+                on_delete_badge,
+            } => {
+                self.scene.set_pressed(&item_id, false, motion);
+                if self.edit_mode && on_delete_badge {
+                    self.scene.trigger_dip(&item_id, motion);
+                    remove_item(&mut self.board, loc);
+                    if let Some((fp, fs)) = self.open_folder {
+                        if get_folder(&self.board, fp, fs).is_none() {
+                            self.open_folder = None;
+                        }
+                    }
+                    self.save();
+                    self.refresh_windows();
+                    self.dirty = true;
+                    self.taskbar_dirty = true;
+                    return;
+                }
+                if self.edit_mode {
+                    return;
+                }
+                match loc {
+                    ItemLocation::PageSlot { page, slot } => {
+                        match self
+                            .board
+                            .pages
+                            .get(page)
+                            .and_then(|p| p.slots.get(slot))
+                            .cloned()
+                        {
+                            Some(Slot::Folder(_)) => {
+                                self.open_folder = Some((page, slot));
+                                self.folder_editing_title = false;
+                                self.dirty = true;
+                            }
+                            Some(Slot::App(app)) => {
+                                self.scene.trigger_hop(&app.id, motion);
+                                self.launch_and_maybe_demote(&app);
+                            }
+                            None => {}
+                        }
+                    }
+                    ItemLocation::FolderItem { page, folder, item } => {
+                        if let Some(app) =
+                            get_app(&self.board, ItemLocation::FolderItem { page, folder, item })
+                                .cloned()
+                        {
+                            self.scene.trigger_hop(&app.id, motion);
+                            self.launch_and_maybe_demote(&app);
+                        }
+                    }
+                    ItemLocation::Dock { index } => {
+                        if let Some(app) = self.board.dock.get(index).cloned() {
+                            self.scene.trigger_hop(&app.id, motion);
+                            self.launch_and_maybe_demote(&app);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn begin_drag(&mut self, loc: ItemLocation, cursor_dip: (f32, f32)) {
+        let Some(slot) = self.slot_copy_at(loc) else {
+            return;
+        };
+        let item_id = slot.id().to_string();
+        let is_folder = slot.is_folder();
+        let half = self.scene.layout.icon_size * 0.5;
+        let motion = self.motion();
+        self.scene
+            .start_drag_visual(&slot, &mut self.icons, (half, half), motion);
+        self.scene.move_drag_visual(cursor_dip, 0.0, motion);
+        self.dragging = Some(DragState {
+            from: loc,
+            item_id,
+            is_folder,
+            last_x: cursor_dip.0,
+            last_time: Instant::now(),
+            edge_dir: 0,
+        });
+        self.dirty = true;
+    }
+
+    pub(super) fn cancel_drag(&mut self) {
+        if self.dragging.take().is_some() {
+            let m = self.motion();
+            self.scene.stop_drag_visual(m);
+            self.scene.set_merge_target(None, m);
+            self.dirty = true;
+        }
+        self.pending_press = None;
+        self.dim_dragging = false;
+    }
+
+    fn commit_drag(&mut self, drag: DragState, intent: DragIntent) {
+        let motion = self.motion();
+        let mut changed = false;
+        let mut dock_changed = false;
+
+        match intent {
+            DragIntent::MergeIntoSlot { page, slot } => {
+                if merge_into_folder(&mut self.board, drag.from, page, slot, "Folder").is_some() {
+                    changed = true;
+                }
+            }
+            DragIntent::InsertIntoFolder { page, slot } => {
+                if insert_into_folder(&mut self.board, drag.from, page, slot).is_some() {
+                    changed = true;
+                }
+            }
+            DragIntent::DropToDock { index } => {
+                if !self.scene.show_dock {
+                    // Dragging an app down to the Glass Taskbar pins a copy without deleting from folder/page.
+                    if let Some(app) = get_app(&self.board, drag.from).cloned() {
+                        changed = pin_app_to_dock(&mut self.board, app);
+                        dock_changed = changed;
+                    }
+                } else {
+                    changed = move_to_dock(&mut self.board, drag.from, index);
+                    dock_changed = changed;
+                }
+            }
+            DragIntent::ReorderInPage { page, index } => match drag.from {
+                ItemLocation::PageSlot { page: fp, slot: fs } => {
+                    changed = move_slot(&mut self.board, fp, fs, page, index);
+                }
+                ItemLocation::Dock { index: di } => {
+                    changed = move_from_dock(&mut self.board, di, page, index);
+                    dock_changed = changed;
+                }
+                ItemLocation::FolderItem {
+                    page: fp,
+                    folder,
+                    item,
+                } => {
+                    changed = extract_from_folder(&mut self.board, fp, folder, item, page, index);
+                    self.open_folder = None;
+                }
+            },
+            DragIntent::ReorderInFolder { index } => {
+                if let ItemLocation::FolderItem { page, folder, item } = drag.from {
+                    changed = reorder_in_folder(&mut self.board, page, folder, item, index);
+                }
+            }
+            DragIntent::ExtractFromFolder { page, index } => {
+                if let ItemLocation::FolderItem {
+                    page: fp,
+                    folder,
+                    item,
+                } = drag.from
+                {
+                    changed = extract_from_folder(&mut self.board, fp, folder, item, page, index);
+                    self.open_folder = None;
+                }
+            }
+            DragIntent::EdgePageFlip { .. } => {}
+        }
+
+        if changed {
+            self.save();
+            self.scene.trigger_bounce(&drag.item_id, motion);
+            if dock_changed {
+                self.refresh_windows();
+                self.taskbar_dirty = true;
+            }
+        }
+        self.dirty = true;
+    }
+
+    pub(super) fn on_wheel(&mut self, delta: i32, _horizontal: bool) {
+        if self.drawer.is_some()
+            && self
+                .scene
+                .layout
+                .drawer_rect
+                .contains(self.last_cursor_dip.0, self.last_cursor_dip.1)
+        {
+            if let Some(DrawerMode::AddApp { ref mut scroll, .. }) = self.drawer {
+                let step: i32 = if delta > 0 { -2 } else { 2 };
+                let next = (*scroll as i32 + step).max(0) as usize;
+                *scroll = next.min(self.catalog.len().saturating_sub(1));
+                self.dirty = true;
+                return;
+            }
+            let step = if delta > 0 { -48.0 } else { 48.0 };
+            let next = (self.drawer_scroll + step).clamp(0.0, self.scene.drawer_max_scroll);
+            if (next - self.drawer_scroll).abs() > 0.5 {
+                self.drawer_scroll = next;
+                self.dirty = true;
+            }
+            return;
+        }
+        if self.open_folder.is_some() || !self.search_query.trim().is_empty() {
+            return;
+        }
+        if delta < 0 && self.current_page + 1 < self.board.pages.len() {
+            self.current_page += 1;
+            self.dirty = true;
+        } else if delta > 0 && self.current_page > 0 {
+            self.current_page -= 1;
+            self.dirty = true;
+        }
+    }
+
+    fn hit_ui_action(&self, pt: (f32, f32)) -> Option<HitAction> {
+        for hz in self.scene.hits.iter().rev() {
+            if hz.rect.contains(pt.0, pt.1) {
+                return Some(hz.action.clone());
+            }
+        }
+        None
+    }
+
+    fn hit_test_board(&self, pt: (f32, f32)) -> Option<HitTarget> {
+        let l = &self.scene.layout;
+
+        // Open folder modal takes top priority.
+        if let Some((fp, fs)) = self.open_folder {
+            if let Some(f) = get_folder(&self.board, fp, fs) {
+                let modal = l.folder_modal_rect(f.items.len());
+                for (i, item) in f.items.iter().enumerate() {
+                    let r = l.folder_item_rect(modal, i, f.items.len());
+                    if r.contains(pt.0, pt.1) {
+                        let icon_r = rect(
+                            r.cx() - l.icon_size * 0.5,
+                            r.y + 6.0,
+                            l.icon_size,
+                            l.icon_size,
+                        );
+                        let del_hit =
+                            (pt.0 - (icon_r.x + 8.0)).hypot(pt.1 - (icon_r.y + 8.0)) <= 12.0;
+                        return Some(HitTarget::Item {
+                            loc: ItemLocation::FolderItem {
+                                page: fp,
+                                folder: fs,
+                                item: i,
+                            },
+                            item_id: item.id.clone(),
+                            on_delete_badge: del_hit,
+                        });
+                    }
+                }
+            }
+            return None;
+        }
+
+        // In-desktop Dock items (only when Glass Taskbar is disabled).
+        if self.scene.show_dock {
+            for (i, item) in self.board.dock.iter().enumerate() {
+                let r = l.dock_slot_rect(i);
+                if r.inset(-4.0, -4.0).contains(pt.0, pt.1) {
+                    let del_hit = (pt.0 - (r.x + 8.0)).hypot(pt.1 - (r.y + 8.0)) <= 12.0;
+                    return Some(HitTarget::Item {
+                        loc: ItemLocation::Dock { index: i },
+                        item_id: item.id.clone(),
+                        on_delete_badge: del_hit,
+                    });
+                }
+            }
+        }
+
+        // Current page Bento-packed slots
+        let sz_badge_w = (48.0 * self.text_scale.sqrt()).round().clamp(48.0, 78.0);
+        if let Some(page) = self.board.pages.get(self.current_page) {
+            let placed = pack_page_slots(&page.slots, l.cols, l.rows);
+            for p in placed {
+                let slot = &page.slots[p.slot_idx];
+                match slot {
+                    Slot::Folder(folder) if folder.size.is_expanded() => {
+                        let card = l.card_rect(&p);
+                        if !card.contains(pt.0, pt.1) {
+                            continue;
+                        }
+                        let hdr = l.card_header_rect(card, folder.size);
+                        if hdr.contains(pt.0, pt.1) {
+                            let del_hit = self.edit_mode
+                                && (pt.0 - (card.x + 13.0)).hypot(pt.1 - hdr.cy()) <= 12.0;
+                            let resize_hit =
+                                self.edit_mode && pt.0 >= card.right() - sz_badge_w - 14.0;
+                            return Some(HitTarget::FolderHeader {
+                                page: self.current_page,
+                                slot: p.slot_idx,
+                                on_delete: del_hit,
+                                on_resize: resize_hit,
+                            });
+                        }
+
+                        // Direct inner child tiles
+                        let cap = folder.size.direct_capacity();
+                        let has_overflow = folder.items.len() > cap;
+                        let direct_count = if has_overflow {
+                            cap.saturating_sub(1)
+                        } else {
+                            folder.items.len()
+                        };
+                        for idx in 0..direct_count {
+                            let tr = l.card_inner_tile_rect(card, folder.size, idx);
+                            if tr.contains(pt.0, pt.1) {
+                                let icon_sz = l.card_inner_icon_size(card, folder.size);
+                                let ix = tr.cx() - icon_sz * 0.5;
+                                let iy = if l.card_inner_show_label(tr) {
+                                    tr.y + 4.0
+                                } else {
+                                    tr.cy() - icon_sz * 0.5
+                                };
+                                let del_hit = self.edit_mode
+                                    && (pt.0 - (ix + 6.0)).hypot(pt.1 - (iy + 6.0)) <= 10.0;
+                                return Some(HitTarget::Item {
+                                    loc: ItemLocation::FolderItem {
+                                        page: self.current_page,
+                                        folder: p.slot_idx,
+                                        item: idx,
+                                    },
+                                    item_id: folder.items[idx].id.clone(),
+                                    on_delete_badge: del_hit,
+                                });
+                            }
+                        }
+                        if has_overflow {
+                            let tr = l.card_inner_tile_rect(card, folder.size, direct_count);
+                            if tr.contains(pt.0, pt.1) {
+                                return Some(HitTarget::FolderOverflow {
+                                    page: self.current_page,
+                                    slot: p.slot_idx,
+                                });
+                            }
+                        }
+                        return Some(HitTarget::FolderEmpty {
+                            page: self.current_page,
+                            slot: p.slot_idx,
+                        });
+                    }
+                    _ => {
+                        let cell = l.placed_rect(&p);
+                        let tr = l.tile_rect_in(cell);
+                        if tr.contains(pt.0, pt.1) {
+                            let icon_r = l.slot_icon_rect_in(cell);
+                            let del_hit =
+                                (pt.0 - (icon_r.x + 8.0)).hypot(pt.1 - (icon_r.y + 8.0)) <= 12.0;
+                            return Some(HitTarget::Item {
+                                loc: ItemLocation::PageSlot {
+                                    page: self.current_page,
+                                    slot: p.slot_idx,
+                                },
+                                item_id: slot.id().to_string(),
+                                on_delete_badge: del_hit,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }
+}
