@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest.mock import patch
 
-from queue_tasks import QUEUE, install, pick, validate
+from queue_tasks import QUEUE, install, pick, queue_report, validate
 
 
 class QueueTests(unittest.TestCase):
@@ -63,3 +63,42 @@ class QueueTests(unittest.TestCase):
             self.assertEqual(test.read_bytes(), data)
             following = subprocess.check_output(cli + ["auto"], cwd=root)
             self.assertEqual(json.loads(following)["id"], self.b["id"])
+
+    def test_report_distinguishes_review_dependency_and_blocked_tasks(self):
+        review = dict(self.a, status="review", evidence="requires Windows")
+        waiting = dict(self.b, depends=[review["id"]])
+        blocked = dict(self.a, id="TEST-003", status="blocked", evidence="lab offline")
+        later = dict(self.b, id="TEST-004", milestone="0.4")
+        report = queue_report([review, waiting, blocked, later])
+        self.assertEqual(report["stage"], "M0")
+        self.assertEqual(report["counts"], {"done": 0, "ready": 1, "review": 1, "blocked": 1})
+        self.assertIsNone(report["next"])
+        self.assertIsNone(report["auto"])
+        self.assertEqual(report["reviewable"], [review["id"]])
+        self.assertEqual(report["waiting"], {waiting["id"]: [review["id"]]})
+        self.assertEqual(report["blocked"], {blocked["id"]: "lab offline"})
+        self.assertEqual(report["eligible"], [])
+        review["status"] = "done"
+        opened = queue_report([review, waiting, blocked, later])
+        self.assertEqual(opened["auto"], waiting["id"])
+        self.assertEqual(opened["eligible"], [waiting["id"]])
+
+    def test_report_matches_picker_and_handles_completed_roadmap(self):
+        for tasks in (self.tasks, [dict(self.a, risk="L3"), self.b], [dict(self.a, status="done")]):
+            data = queue_report(tasks)
+            for name, auto in (("next", False), ("auto", True)):
+                selected = pick(tasks, auto)
+                self.assertEqual(data[name], selected and selected["id"])
+        self.assertIsNone(queue_report([dict(self.a, status="done")])["stage"])
+
+    def test_report_is_read_only_and_never_offers_dependent_review(self):
+        import subprocess
+        import sys
+
+        x = dict(self.a, status="review", evidence="ok")
+        y = dict(self.b, status="review", evidence="also prepared", depends=[x["id"]])
+        self.assertEqual(queue_report([x, y])["reviewable"], [x["id"]])
+        before = QUEUE.read_bytes()
+        output = subprocess.check_output([sys.executable, "scripts/queue_tasks.py", "report", "--json"])
+        self.assertEqual(json.loads(output), queue_report(self.tasks))
+        self.assertEqual(QUEUE.read_bytes(), before)

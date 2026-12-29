@@ -866,6 +866,23 @@
     "evidence": "提取 scene/pages.rs 管理 Bento 卡片与相邻页，逐一比对 72 个方法体一致，交叉构建通过；固定 DPI 截图待验收。"
   },
   {
+    "id": "AGENT-009",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "done",
+    "risk": "L1",
+    "scope": [
+      "scripts/queue_tasks.py",
+      "scripts/test_queue.py",
+      "docs/MAINTENANCE.md"
+    ],
+    "depends": [
+      "AGENT-002"
+    ],
+    "accept": "新增只读排期报告，能解释当前阶段、可自动任务、独立可验收任务、阻塞原因与依赖，并验证真实清单的选择结果。",
+    "evidence": "只读 report 与 report --json 已接入，8 项维护测试通过，覆盖与真实选择器一致、已完成阶段、待审依赖及清单不变。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

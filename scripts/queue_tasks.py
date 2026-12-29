@@ -43,13 +43,67 @@ def allowed(task):
             bool(re.fullmatch(r"crates/deck-core/tests/[a-z0-9_]+\.rs", task["scope"][0])))
 
 
-def pick(tasks, auto=False):
-    pending = [t for t in tasks if t["status"] != "done"]
-    stage = min((t["milestone"] for t in pending), key=STAGES.index, default=None)
+def active_stage(tasks):
+    return min((t["milestone"] for t in tasks if t["status"] != "done"),
+               key=STAGES.index, default=None)
+
+
+def candidates(tasks):
+    stage = active_stage(tasks)
     done = {t["id"] for t in tasks if t["status"] == "done"}
-    candidates = [t for t in pending if t["milestone"] == stage and t["status"] == "ready"
-                  and set(t["depends"]) <= done and (not auto or allowed(t))]
-    return min(candidates, key=lambda t: t["priority"], default=None)
+    ready = [t for t in tasks if t["milestone"] == stage and t["status"] == "ready"
+             and set(t["depends"]) <= done]
+    return sorted(ready, key=lambda t: t["priority"])
+
+
+def pick(tasks, auto=False):
+    return next((t for t in candidates(tasks) if not auto or allowed(t)), None)
+
+
+def queue_report(tasks):
+    """Explain the same stage and dependency gates used by next and auto."""
+    stage = active_stage(tasks)
+    current = sorted((t for t in tasks if t["milestone"] == stage),
+                     key=lambda t: t["priority"])
+    done = {t["id"] for t in tasks if t["status"] == "done"}
+    waiting = {}
+    for task in current:
+        missing = [dep for dep in task["depends"] if dep not in done]
+        if missing:
+            waiting[task["id"]] = missing
+    eligible = candidates(tasks)
+    return {
+        "stage": stage,
+        "counts": {status: sum(t["status"] == status for t in current)
+                   for status in ("done", "ready", "review", "blocked")},
+        "next": eligible[0]["id"] if eligible else None,
+        "auto": next((t["id"] for t in eligible if allowed(t)), None),
+        "eligible": [t["id"] for t in eligible],
+        "reviewable": [t["id"] for t in current
+                       if t["status"] == "review" and t["id"] not in waiting],
+        "blocked": {t["id"]: t["evidence"] for t in current if t["status"] == "blocked"},
+        "waiting": waiting,
+    }
+
+
+def show_report(tasks, as_json):
+    report = queue_report(tasks)
+    if as_json:
+        print(json.dumps(report, ensure_ascii=True, indent=2))
+        return
+    if not report["stage"]:
+        print("All milestones complete.")
+        return
+    print("Milestone", report["stage"], "|",
+          "  ".join(f"{count} {status}" for status, count in report["counts"].items()))
+    print("Next supervised task", report["next"] or "-")
+    print("Next unattended test", report["auto"] or "-")
+    print("Eligible", ", ".join(report["eligible"]) or "-")
+    print("Ready for review", ", ".join(report["reviewable"]) or "-")
+    for key, evidence in report["blocked"].items():
+        print(key, "blocked by", evidence)
+    for key, missing in report["waiting"].items():
+        print(key, "waiting for", ", ".join(missing))
 
 
 def install(task, data):
@@ -66,7 +120,11 @@ def main(args):
     tasks = json.loads(QUEUE.read_text(encoding="utf8"))
     validate(tasks)
     command, *rest = args
-    if command == "list":
+    if command == "report":
+        if rest not in ([], ["--json"]):
+            raise ValueError("expected report [--json]")
+        show_report(tasks, bool(rest))
+    elif command == "list":
         for t in tasks:
             print(t["milestone"], t["id"], t["status"], t["risk"], t["accept"])
     elif command in ("next", "auto"):
