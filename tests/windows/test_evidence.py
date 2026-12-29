@@ -217,3 +217,38 @@ class ExtendedTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "stop"):
                     case.start()
                 self.assertEqual(start.call_args.args[0], [exe, "--try"])
+
+
+class InvalidEvidenceTests(unittest.TestCase):
+    def test_plausible_phase_sequences_still_need_consistent_measurements(self):
+        cases = [
+            ("active", lambda r: r["saved"].update(taskbar_hidden=1)),
+            ("active", lambda r: r["shell"].update(appbar=7)),
+            ("active", lambda r: r["shell"]["monitors"]["main"].update(work=[0, -5, 1920, 1032])),
+            ("active", lambda r: r["shell"]["monitors"]["left"].update(primary=0)),
+            ("active", lambda r: r["shell"]["monitors"]["left"].update(dpi=[192, 192])),
+            ("isolated", lambda r: r.update(hosts=[3.0])),
+            ("isolated", lambda r: r.update(processes=[3, 7])),
+            ("isolated", lambda r: r["shell"]["taskbars"].pop("left")),
+            ("idempotence-2", lambda r: r["shell"].update(icons=0)),
+            ("recovered-before-cleanup", lambda r: r["shell"]["taskbars"]["main"].update(visible=1)),
+        ]
+        for index, (phase, mutate) in enumerate(cases):
+            with self.subTest(index=index):
+                rows = events("quit")
+                # JSON records are independent even if two samples initially matched.
+                rows = json.loads(json.dumps(rows))
+                mutate(event(rows, phase))
+                with self.assertRaises(ValueError):
+                    check_case("quit", rows, "a" * 64)
+
+    def test_duplicate_fields_and_nonfinite_tokens_never_enter_review(self):
+        from evidence import review
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "observations.jsonl"
+            valid = "".join(json.dumps(row) + "\n" for row in events("quit"))
+            for bad in ['"version": 3,', '"PRIVATE": NaN,', '"PRIVATE": Infinity,']:
+                path.write_text(valid.replace("{", "{" + bad, 1), encoding="utf8")
+                report = review(path, "quit", "a" * 64)
+                self.assertFalse(report["ok"])
+                self.assertNotIn("PRIVATE", json.dumps(report))

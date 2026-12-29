@@ -1624,6 +1624,22 @@
     "evidence": "四组集成测试覆盖十个用例与默认性能记录、独立目录、换包、截断、缺失、预热和不同系统版本。Linux 和 Wine 中均通过 24 项工程脚本测试。无真实数据时实测返回 1，列出五组缺口，不改状态。待真实 Windows 记录。"
   },
   {
+    "id": "EVIDENCE-004",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "tests/windows/evidence.py",
+      "tests/windows/test_evidence.py"
+    ],
+    "depends": [
+      "EVIDENCE-003"
+    ],
+    "accept": "桌面复核拒绝布尔与数字混用、无效工作区、录制过程中无故改变的显示器或监护进程、重复字段和非标准 JSON 常量。失败摘要仅使用受控原因，不回显原始数据。",
+    "evidence": "旧复核器接受 11 个异常用例，已补布尔状态、数值、工作区、监护进程、任务栏和显示拓扑校验，以及重复字段与非标准常量拒绝。Linux 17 过 2 ABI 跳过，Wine Windows Python 19 过，工程脚本 24 过，待实机录制。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

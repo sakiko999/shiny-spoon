@@ -18,9 +18,37 @@ MAX_LOG = 1024 * 1024
 CRASH = ("early-crash", "stable-crash")
 
 
+class InvalidEvidence(ValueError):
+    """Only literal messages from the verifier are suitable for sharing."""
+
+
 def require(ok, message):
     if not ok:
-        raise ValueError(message)
+        raise InvalidEvidence(message)
+
+
+def unique_fields(pairs):
+    result = dict(pairs)
+    require(len(result) == len(pairs), "duplicate field")
+    return result
+
+
+def reject_constant(_):
+    raise InvalidEvidence("invalid number")
+
+
+def same_record(actual, expected):
+    # Python considers True == 1. The Windows record schema distinguishes
+    # flags, integer states and coordinates, including in nested maps.
+    if type(actual) is not type(expected):
+        return False
+    if isinstance(expected, dict):
+        return actual.keys() == expected.keys() and all(
+            same_record(actual[key], value) for key, value in expected.items())
+    if isinstance(expected, list):
+        return len(actual) == len(expected) and all(
+            same_record(a, b) for a, b in zip(actual, expected))
+    return actual == expected
 
 
 def phases(name):
@@ -41,42 +69,55 @@ def phases(name):
 
 def check_shell(shell):
     monitors, bars = shell["monitors"], shell["taskbars"]
-    require(type(shell["icons"]) is bool and type(shell["appbar"]) is int, "shell flags")
+    require(type(shell["icons"]) is bool and type(shell["appbar"]) is int
+            and 0 <= shell["appbar"] <= 3, "shell flags")
     require(sum(m["primary"] is True for m in monitors.values()) == 1, "primary monitor")
     for screen in monitors.values():
+        require(type(screen["primary"]) is bool, "primary monitor flag")
         for area in (screen["bounds"], screen["work"]):
             require(len(area) == 4 and all(type(v) is int for v in area)
                     and area[0] < area[2] and area[1] < area[3], "monitor rectangle")
+        bounds, work = screen["bounds"], screen["work"]
+        require(bounds[0] <= work[0] and bounds[1] <= work[1] and work[2] <= bounds[2]
+                and work[3] <= bounds[3], "work area outside monitor")
         require(len(screen["dpi"]) == 2 and all(type(v) is int and v > 0 for v in screen["dpi"]),
                 "monitor DPI")
     require(set(bars) <= set(monitors) and
             sum(b["kind"] == "Shell_TrayWnd" for b in bars.values()) == 1, "primary taskbar")
-    require(all(type(b["visible"]) is bool for b in bars.values()), "taskbar visibility")
+    require(all(type(b["visible"]) is bool and b["kind"] in (
+        "Shell_TrayWnd", "Shell_SecondaryTrayWnd") for b in bars.values()), "taskbar visibility")
 
 
-def check_active(row, before, trial, host):
+def check_active(row, before, trial, host, processes):
     pids = row["processes"]
-    require(row["hosts"] == [host] and host in pids and type(host) is int
+    require(same_record(row["hosts"], [host]) and host in pids and type(host) is int
             and all(type(pid) is int and pid > 0 for pid in pids)
             and len(pids) == len(set(pids)) == (1 if trial else 2), "unexpected host or processes")
+    require(set(pids) == set(processes), "host or watcher changed")
     require(row["journal"] is (not trial), "journal presence")
     check_shell(row["shell"])
     if trial:
         require(row["shell"] == before, "trial affected Explorer")
     else:
-        require(takeover_active(row["shell"]), "incomplete takeover")
+        shell = row["shell"]
+        require(takeover_active(shell), "incomplete takeover")
+        require(shell["monitors"].keys() == before["monitors"].keys()
+                and shell["taskbars"].keys() == before["taskbars"].keys()
+                and all(screen[key] == before["monitors"][device][key]
+                        for device, screen in shell["monitors"].items()
+                        for key in ("bounds", "primary", "dpi")), "unexpected display change")
 
 
 def check_transitions(name, log, before, host):
     if name == "session":
         for phase in ("before-restart", "after-restart", "after-unlock"):
             row = log[phase]
-            check_active(row, before, False, host)
+            check_active(row, before, False, host, log["active"]["processes"])
             require(type(row["explorer_pid"]) is int and row["explorer_pid"] > 0, "Explorer PID")
             tray = row["tray"]
             require(len(tray) == 4 and all(type(v) is int for v in tray)
                     and tray[0] < tray[2] and tray[1] < tray[3], "missing tray rectangle")
-            require(row["saved"] == expected_journal(before), "journal replaced during session")
+            require(same_record(row["saved"], expected_journal(before)), "journal replaced during session")
         require(log["before-restart"]["explorer_pid"] != log["after-restart"]["explorer_pid"],
                 "no Explorer restart observed")
     elif name == "display":
@@ -93,7 +134,7 @@ def check_transitions(name, log, before, host):
                 require(shell == before, "trial changed desktop")
     elif name == "conflict":
         warning = log["warning-before-takeover"]
-        require(warning["shell"] == before and warning["journal"] is False,
+        require(same_record(warning["shell"], before) and warning["journal"] is False,
                 "warning after takeover")
 
 
@@ -120,8 +161,8 @@ def check_case(name, rows, digest):
     host = log["active"]["hosts"][0] if log["active"]["hosts"] else None
     for phase in ("active", "isolated", "stable"):
         if phase in log:
-            check_active(log[phase], before, trial, host)
-    require(log["active"]["saved"] == (None if trial else expected_journal(before)),
+            check_active(log[phase], before, trial, host, log["active"]["processes"])
+    require(same_record(log["active"]["saved"], None if trial else expected_journal(before)),
             "journal does not match the initial desktop")
     check_transitions(name, log, before, host)
     if "fault" in log:
@@ -135,6 +176,7 @@ def check_case(name, rows, digest):
             "unexpected exit code")
     for phase in ("recovered-before-cleanup", "idempotence-1", "idempotence-2"):
         row = log[phase]
+        check_shell(row["shell"])
         require(row["hosts"] == row["processes"] == [] and row["journal"] is False
                 and clean_exit(before, row), f"incomplete recovery at {phase}")
     return start["build"]
@@ -147,17 +189,18 @@ def review(path, name, digest):
             data = stream.read(MAX_LOG + 1)
         if len(data) > MAX_LOG:
             return dict(ok=False, reason="oversized observations")
-        rows = [json.loads(line) for line in data.decode("utf8").splitlines()]
+        rows = [json.loads(line, object_pairs_hook=unique_fields, parse_constant=reject_constant)
+                for line in data.decode("utf8").splitlines()]
     except FileNotFoundError:
         return dict(ok=False, reason="missing observations")
     except (OSError, ValueError, RecursionError):
         return dict(ok=False, reason="unreadable observations")
     try:
         return dict(ok=True, build=check_case(name, rows, digest), run=rows[0]["run"])
-    except (AttributeError, IndexError, KeyError, TypeError, OverflowError, RecursionError):
-        return dict(ok=False, reason="invalid observation structure")
-    except ValueError as error:
+    except InvalidEvidence as error:
         return dict(ok=False, reason=str(error))
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError, RecursionError):
+        return dict(ok=False, reason="invalid observation structure")
 
 
 def audit(exe, root, suite="recovery"):
