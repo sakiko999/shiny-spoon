@@ -142,3 +142,78 @@ class EvidenceTests(unittest.TestCase):
             text = (case.home / "observations.jsonl").read_text(encoding="utf8")
             rows = [json.loads(line) for line in text.splitlines()]
             self.assertEqual(check_case("trial", rows, fingerprint(exe)), 22631)
+
+
+def extended(name):
+    rows = events("trial" if name == "display" else "quit")
+    base = rows[0]["shell"]
+    rows[0]["case"] = name
+    extra = []
+    if name == "session":
+        for i, phase in enumerate(("before-restart", "after-restart", "after-unlock")):
+            if i == 2:
+                extra.append(dict(phase="locked"))
+            extra.append(dict(deepcopy(rows[1]), phase=phase, explorer_pid=21 if i else 19,
+                              tray=[0, 0, 10, 10]))
+    elif name == "display":
+        disconnected = deepcopy(base)
+        del disconnected["monitors"]["main"]
+        disconnected["monitors"]["left"]["primary"] = True
+        disconnected["taskbars"] = {"left": base["taskbars"]["main"]}
+        for phase, shell in (("initial", base), ("disconnected", disconnected), ("reconnected", base)):
+            screen = next(m for m in shell["monitors"].values() if m["primary"])
+            windows = {name: dict(bounds=screen[area], dpi=screen["dpi"][0]) for name, area in (
+                ("Desktop", "bounds"), ("TaskbarShow", "work"), ("TaskbarInput", "work"))}
+            extra.append(dict(phase=phase, shell=shell, windows=windows))
+    elif name == "shortcut":
+        extra = [dict(phase="shortcut-claimed"), dict(phase="shortcut-released")]
+    elif name == "conflict":
+        rows.insert(1, dict(phase="warning-before-takeover", shell=base, journal=False))
+        rows.append(dict(phase="owner-released"))
+    rows[3:3] = extra
+    return [dict(row, seconds=i) for i, row in enumerate(rows)]
+
+
+class ExtendedTests(unittest.TestCase):
+    def test_each_suite_demands_its_own_steps(self):
+        for name in ("session", "shortcut", "conflict", "display"):
+            rows = extended(name)
+            with self.subTest(name=name):
+                self.assertEqual(check_case(name, rows, "a" * 64), 22631)
+                for i in range(len(rows)):
+                    with self.assertRaises(ValueError):
+                        check_case(name, rows[:i]+rows[i+1:], "a" * 64)
+
+    def test_measurements_are_rechecked_instead_of_trusting_phase_names(self):
+        for name, phase, changes in (
+            ("session", "after-restart", dict(explorer_pid=19)),
+            ("session", "after-unlock", dict(tray=[0, 0, 0, 10])),
+            ("session", "after-unlock", dict(saved={})),
+            ("session", "after-unlock", dict(journal=False)),
+            ("display", "active", dict(journal=True)),
+            ("display", "disconnected", dict(shell=fixture())),
+            ("display", "reconnected", dict(windows=event(extended("display"), "disconnected")["windows"])),
+            ("conflict", "warning-before-takeover", dict(journal=True)),
+        ):
+            rows = extended(name)
+            event(rows, phase).update(changes)
+            with self.subTest(name=name, phase=phase), self.assertRaises(ValueError):
+                check_case(name, rows, "a" * 64)
+
+    def test_display_launcher_cannot_take_over_the_shell(self):
+        from display import DisplayCase
+        with TemporaryDirectory() as folder, patch("recovery.snapshot", return_value=fixture()):
+            root = Path(folder)
+            exe = root / "smoothdeck.exe"
+            exe.write_bytes(b"mocked")
+            case = DisplayCase(root, "display", exe)
+            with (
+                patch("recovery.hosts", return_value={}),
+                patch("recovery.processes", return_value=[]),
+                patch("recovery.sys.getwindowsversion", create=True, return_value=Mock(build=22631)),
+                patch("recovery.subprocess.Popen") as start,
+                patch.object(case, "ready", side_effect=RuntimeError("stop")),
+            ):
+                with self.assertRaisesRegex(RuntimeError, "stop"):
+                    case.start()
+                self.assertEqual(start.call_args.args[0], [exe, "--try"])

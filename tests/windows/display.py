@@ -40,6 +40,9 @@ def aligned(screen, positions):
 
 
 class DisplayCase(Case):
+    # Display-only runs must never require or enable shell takeover.
+    trial = True
+
     def observe_layout(self, phase, changed):
         def settled():
             if self.app.poll() is not None or self.journal.exists():
@@ -76,7 +79,7 @@ class DisplayCase(Case):
 
 if __name__ == "__main__":
     directory, binary = parse_args(__doc__, trial_only=True)
-    case = DisplayCase(directory, "trial", binary)
+    case = DisplayCase(directory, "display", binary)
     if len({m["dpi"][0] for m in case.before["monitors"].values()}) < 2:
         raise SystemExit("NOT RUN: two active displays with different DPI required")
     case.run()

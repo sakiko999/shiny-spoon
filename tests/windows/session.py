@@ -78,8 +78,12 @@ class SessionCase(Case):
                 return None
 
         observed = wait_until(restored, 45, "Desktop, glass taskbar or tray did not return")
-        self.record(phase, explorer_pid=explorer_pid(), **observed)
-        if json.loads(self.journal.read_bytes()) != expected_journal(self.before):
+        saved = json.loads(self.journal.read_bytes())
+        pid = explorer_pid()
+        if not pid:
+            raise RuntimeError("Could not identify Explorer after transition")
+        self.record(phase, explorer_pid=pid, saved=saved, **observed)
+        if saved != expected_journal(self.before):
             raise RuntimeError("Restart replaced the pre-takeover snapshot")
 
     def exercise(self):

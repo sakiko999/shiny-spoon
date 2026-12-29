@@ -87,6 +87,10 @@ class Case:
         self.app = None
         self.started = time.monotonic()
 
+    @property
+    def trial(self):
+        return self.name == "trial"
+
     def record(self, phase, **values):
         event = dict(phase=phase, seconds=round(time.monotonic() - self.started, 3), **values)
         with (self.home / "observations.jsonl").open("a", encoding="utf8") as output:
@@ -109,7 +113,7 @@ class Case:
         observation = self.observe()
         if observation["hosts"] != [self.app.pid] or self.app.pid not in observation["processes"]:
             raise RuntimeError("Lost exclusive test host or process")
-        if self.name == "trial":
+        if self.trial:
             if (observation["shell"] != self.before or observation["journal"]
                     or observation["processes"] != [self.app.pid]):
                 raise RuntimeError("Trial changed Explorer or spawned a watcher")
@@ -125,12 +129,12 @@ class Case:
         self.started = time.monotonic()
         self.record("before", version=1, case=self.name, run=self.home.parent.name, sha256=self.digest,
                     shell=self.before, build=sys.getwindowsversion().build)
-        options = ["--try"] if self.name == "trial" else []
+        options = ["--try"] if self.trial else []
         self.app = subprocess.Popen([self.exe, *options], env=self.env)
         active = wait_until(self.ready, 40, "App did not reach a stable desktop")
-        saved = None if self.name == "trial" else json.loads(self.journal.read_bytes())
+        saved = None if self.trial else json.loads(self.journal.read_bytes())
         self.record("active", saved=saved, **active)
-        if self.name != "trial" and saved != expected_journal(self.before):
+        if not self.trial and saved != expected_journal(self.before):
             raise RuntimeError("Journal does not describe the original Explorer state")
         # A command from another isolated profile must not quit our instance.
         other = dict(self.env, SMOOTHDECK_HOME=str(self.home / "other"))
@@ -142,7 +146,7 @@ class Case:
 
     def exercise(self):
         if self.name in ("trial", "quit", "restore"):
-            if self.name == "trial":
+            if self.trial:
                 for _ in range(10):
                     time.sleep(0.3)
                     if not self.ready():
@@ -202,7 +206,7 @@ class Case:
                 if self.app.poll() is None:
                     self.app.terminate()
                     self.app.wait(timeout=10)
-        if self.journal.exists() and self.name != "trial":
+        if self.journal.exists() and not self.trial:
             self.cli("--restore")
 
     def run(self):

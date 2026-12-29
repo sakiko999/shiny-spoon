@@ -101,3 +101,13 @@ python tests/windows/evidence.py target/release/smoothdeck.exe C:\VMLogs\recover
 输出为 JSON。退出码 0 表示所有六份记录均完整，来自同一轮测试和同一 Windows 构建，且与 EXE 的 SHA-256、接管前快照、退出方式、清理前恢复和两次幂等检查一致。失败、缺失、旧版、串用或不完整的记录会使命令返回非零。摘要只列场景名、构建号、摘要值和判定结果。原始记录仍含本机会话信息，请保留在受控位置。
 
 复核只能发现记录中的缺漏和矛盾，无法证明记录来源可信，也不会变更任务状态。保留虚拟机快照说明和二进制来源。手工补写通过标记无效。
+
+其他三组使用同一个复核入口，每次传入对应脚本打印的证据根目录。
+
+~~~powershell
+python tests/windows/evidence.py target/release/smoothdeck.exe C:\VMLogs\session-run --suite session
+python tests/windows/evidence.py target/release/smoothdeck.exe C:\VMLogs\shortcut-run --suite shortcut
+python tests/windows/evidence.py target/release/smoothdeck.exe C:\VMLogs\display-run --suite display
+~~~
+
+会话组还会比对 Explorer PID、托盘矩形和重建后的原始日志。快捷键组要求记录独立退出、释放、冲突时接管前警告、原占用方最终释放。显示器组使用 display 子目录，核对断屏前后的窗口位置、缩放和主屏工作区。只有对应的组通过才会返回 0。跨组汇总时还要比对 SHA-256。快捷键的实际按键及外设操作仍需要现场见证。

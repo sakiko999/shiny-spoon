@@ -475,6 +475,30 @@
     "evidence": "新增试用模式双屏断开与重新接入观察脚本，核对真实 DPI、桌面、玻璃任务栏和点击窗口物理范围。Linux 与 Wine 合成测试通过，待混合 DPI VM。"
   },
   {
+    "id": "EVIDENCE-002",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "tests/windows/recovery.py",
+      "tests/windows/display.py",
+      "tests/windows/session.py",
+      "tests/windows/shortcut.py",
+      "tests/windows/evidence.py",
+      "tests/windows/test_evidence.py",
+      "tests/windows/README.md"
+    ],
+    "depends": [
+      "EVIDENCE-001",
+      "SHELL-003",
+      "SHELL-004",
+      "DISPLAY-001"
+    ],
+    "accept": "复核 Explorer 重启、锁屏解锁、备用退出键及冲突、多屏 DPI 拔插的独立证据。区分试用和正式模式。单独报告每组记录，图形与接管仍只在手动授权 VM 中执行。",
+    "evidence": "session、shortcut、display 的分组复核和试用启动参数检查均已接入。Windows Python 在 Wine 下 17 项判定通过，Linux 15 项通过、2 项 ABI 跳过。缺失日志命令返回非零，实机证据待采集。"
+  },
+  {
     "id": "DISPLAY-003",
     "milestone": "0.4",
     "priority": 1,

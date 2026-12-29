@@ -52,9 +52,11 @@ class ShortcutCase(Case):
         with test_shortcut() as acquired:
             if acquired:
                 raise RuntimeError("App did not register the recovery shortcut")
+        self.record("shortcut-claimed")
         print("Press Ctrl+Alt+Shift+Q within 60 seconds. Do not use the tray.", flush=True)
         wait_until(lambda: self.app.poll() is not None, 60, "Shortcut did not exit the app")
         assert_shortcut_free()
+        self.record("shortcut-released")
 
 
 class ConflictCase(Case):
@@ -62,10 +64,11 @@ class ConflictCase(Case):
 
     def ready(self):
         if not self.warned and warning_present(self.app.pid):
-            if snapshot() != self.before or self.journal.exists():
+            shell = snapshot()
+            if shell != self.before or self.journal.exists():
                 raise RuntimeError("Warning must appear before takeover")
             self.warned = True
-            self.record("warning-before-takeover")
+            self.record("warning-before-takeover", shell=shell, journal=False)
             print("Warning verified. Dismiss it now.", flush=True)
         return super().ready()
 
@@ -83,8 +86,10 @@ def main():
         if not acquired:
             raise RuntimeError("Cannot establish controlled conflict")
         print("Wait for the terminal to confirm the warning before dismissing it.", flush=True)
-        ConflictCase(root, "conflict", exe).run()
+        case = ConflictCase(root, "conflict", exe)
+        case.run()
     assert_shortcut_free()
+    case.record("owner-released")
 
 
 if __name__ == "__main__":
