@@ -1,3 +1,4 @@
+pub mod assets;
 pub mod edit;
 pub mod layout;
 pub mod model;

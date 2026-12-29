@@ -914,6 +914,21 @@
     "evidence": "原解析器接受 NaN、极小坐标法线错误、极大值溢出已用 3 个失败样本复现。修复后 4 项 obj_geometry、Linux 核心与 Windows GNU 全目标 Clippy 通过。待实际 GPU 上传验证。"
   },
   {
+    "id": "ASSET-002",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/assets.rs",
+      "crates/deck-core/src/lib.rs",
+      "crates/deck-core/tests/background_changes.rs"
+    ],
+    "depends": [],
+    "accept": "自定义背景先独占复制，再尝试应用和保存。复制、初始化或布局保存失败时保留原背景、原文件和库，清理本次副本；既有背景文件保留供备份恢复。",
+    "evidence": "新增 7 项背景变更测试和 1 项复制中断单元测试。模拟同名文件、无效类型、预览失败、磁盘写入失败、旧背景无法重载、备份恢复引用。Linux 核心 99 项与 Windows GNU 全目标 Clippy 通过，待 Windows 文件锁验证。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,
