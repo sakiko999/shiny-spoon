@@ -277,6 +277,20 @@
     "evidence": "只移动测试模块；cargo test -p deck-core --lib 与 Windows GNU Clippy --all-targets 通过。"
   },
   {
+    "id": "QA-005",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "scripts/verify.py",
+      "docs/ENGINEERING.md"
+    ],
+    "depends": [],
+    "accept": "统一入口执行无桌面副作用的 Windows 验收判定与 Windows 端单元测试，保留全部已有检查。",
+    "evidence": "统一入口通过 Linux 检查和 Windows GNU release 构建。Wine 下 deck-win 2 项、验收脚本 4 项通过；待 Windows MSVC 运行。"
+  },
+  {
     "id": "SHELL-003",
     "milestone": "0.4",
     "priority": 0,

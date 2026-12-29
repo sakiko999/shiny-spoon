@@ -11,9 +11,11 @@
 
 从仓库根目录运行 `python scripts/verify.py`（Linux 可用 python3）。Python 3.11+、rustup、固定工具链见 rust-toolchain.toml。Linux 需 gcc-mingw-w64-x86-64 和 `rustup target add x86_64-pc-windows-gnu`，Windows 需 Visual Studio C++ Build Tools 与 Windows SDK。首次执行 `cargo fetch --locked`，离线可设置 CARGO_NET_OFFLINE=true。
 
-入口检查排期和调度测试、rustfmt、核心测试、Clippy 和 release 构建。Windows 还运行 --version。普通 CI 禁止接管桌面。Windows GNU 交叉编译不能证明 MSVC 或图形行为。涉及发布、存储和恢复的变更要求双平台通过并注明未覆盖的失效场景。
+入口检查排期和调度测试、桌面验收脚本的只读判定测试、rustfmt、核心测试、全目标 Clippy 和 release 构建。Windows 还运行 deck-win 单元测试和 --version。普通 CI 禁止接管桌面。Windows GNU 交叉编译不能证明 MSVC 或图形行为。涉及发布、存储和恢复的变更要求双平台通过并注明未覆盖的失效场景。
 
 ## Windows 11 验收
+
+[验收手册](../tests/windows/README.md)提供独立试用、接管、异常终止、重复恢复和证据收集步骤。
 
 仅使用可回滚、无私人数据和令牌的交互式虚拟机。记录系统构建、Explorer 会话、显示器、DPI、图标可见性、任务栏自动隐藏与工作区矩形。设置 SMOOTHDECK_HOME 到本次测试独立目录。先 --try、--quit 核对无接管，再测试正式启动、异常退出和 Explorer 重启。检查日志生命周期、任务栏、工作区与桌面图标。重复 --restore 后应幂等。失败先保存脱敏证据，再回滚快照。缺少 Explorer 或交互会话时标记未执行。
 
