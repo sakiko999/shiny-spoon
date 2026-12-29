@@ -146,7 +146,7 @@
     "id": "STORAGE-004",
     "milestone": "0.4",
     "priority": 0,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-core/src/model.rs",
@@ -155,7 +155,8 @@
     "depends": [
       "STORAGE-002"
     ],
-    "accept": "历史样本升级后固定项和分组保持不变，重复迁移幂等"
+    "accept": "历史样本升级后固定项和分组保持不变，重复迁移幂等",
+    "evidence": "迁移样本依据 eb3c53b，先复现版本号未升级。两个测试验证 1×1、显式尺寸、固定项、历史备份及重复迁移。待 Windows 原生验收。"
   },
   {
     "id": "STORAGE-005",

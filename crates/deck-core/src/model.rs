@@ -20,6 +20,36 @@ pub struct Board {
     pub custom_backgrounds: Vec<CustomBackground>,
 }
 
+impl Board {
+    /// Use the input document to distinguish absent v1 fields from explicit
+    /// choices written by builds that retained the old version number.
+    pub(crate) fn migrate_layout(&mut self, source: &serde_json::Value) {
+        if self.version == 1 {
+            let settings = &source["settings"];
+            if settings.get("cols").is_none() {
+                self.settings.cols = 6;
+            }
+            if settings.get("icon_size").is_none() {
+                self.settings.icon_size = 68.;
+            }
+            for (page_idx, page) in self.pages.iter_mut().enumerate() {
+                for (slot_idx, slot) in page.slots.iter_mut().enumerate() {
+                    if let Slot::Folder(folder) = slot {
+                        // Every folder occupied exactly one cell in v1.
+                        if source["pages"][page_idx]["slots"][slot_idx]
+                            .get("size")
+                            .is_none()
+                        {
+                            folder.size = FolderSize::Compact;
+                        }
+                    }
+                }
+            }
+            self.version = 2;
+        }
+    }
+}
+
 fn default_version() -> u32 {
     BOARD_VERSION
 }

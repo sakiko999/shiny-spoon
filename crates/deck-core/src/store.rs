@@ -65,6 +65,7 @@ fn decode_board(bytes: &[u8]) -> io::Result<Board> {
             format!("unsupported layout version {}", board.version),
         ));
     }
+    board.migrate_layout(&document);
     board.settings.sanitize();
     if board.pages.is_empty() {
         board.pages.push(crate::model::Page::new("page-1"));
