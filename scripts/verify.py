@@ -23,5 +23,10 @@ if os.name == "nt":
 target = [] if os.name == "nt" else ["--target", "x86_64-pc-windows-gnu"]
 run("cargo", "clippy", "--locked", "--workspace", "--all-targets", *target, "--", "-D", "warnings")
 run("cargo", "build", "--locked", "--release", "-p", "deck-win", *target)
+build = Path(os.environ.get("CARGO_TARGET_DIR", "target"))
+if target:
+    build /= target[-1]
+exe = str(build / "release" / "smoothdeck.exe")
+run(sys.executable, "scripts/check_release.py", exe)
 if os.name == "nt":
-    run("target/release/smoothdeck.exe", "--version")
+    run(exe, "--version")

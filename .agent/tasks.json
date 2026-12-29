@@ -916,6 +916,24 @@
     "evidence": "12 项维护测试在 Linux 和 Wine 下的 Windows Python 3.11 通过，包括替换错误、外部修改、已有文件、无效清单和候选目录。强制终止时仍需核对两个文件，见维护手册。"
   },
   {
+    "id": "QA-007",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "scripts/verify.py",
+      "scripts/check_release.py",
+      "scripts/test_release.py",
+      "docs/ENGINEERING.md"
+    ],
+    "depends": [
+      "QA-005"
+    ],
+    "accept": "验证发布 EXE 内嵌的 PerMonitorV2、长路径、asInvoker 与版本资源。检查必须读取实际资源，拒绝缺失或与工作区版本不符的构建。",
+    "evidence": "15 项脚本测试、统一验证及实际 GNU EXE 检查通过。Wine 下用 Windows API 验证同一 EXE，两个入口均拒绝移除资源表的副本。另验 LLVM 生成的 MSVC 目标资源，待 Windows 原生链接。"
+  },
+  {
     "id": "ASSET-001",
     "milestone": "0.4",
     "priority": 1,

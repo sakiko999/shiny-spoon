@@ -13,6 +13,12 @@
 
 入口检查排期和调度测试、桌面验收脚本的只读判定测试、rustfmt、核心测试、全目标 Clippy 和 release 构建。Windows 还运行 deck-win 单元测试和 --version。普通 CI 禁止接管桌面。Windows GNU 交叉编译不能证明 MSVC 或图形行为。涉及发布、存储和恢复的变更要求双平台通过并注明未覆盖的失效场景。
 
+构建后通过 `scripts/check_release.py` 读取 EXE 的资源表。Windows 用只读资源映射，Linux 用 MinGW binutils 的 `x86_64-w64-mingw32-windres` 提取。两者都校验嵌入清单中的 PerMonitorV2、长路径支持、asInvoker 与 uiAccess，以及文件名、产品名和工作区版本。即使编译脚本仅警告资源编译失败，缺失资源的产物也无法通过检查。可在仓库根目录对已有文件单独运行检查。
+
+```powershell
+python scripts/check_release.py target/release/smoothdeck.exe
+```
+
 ## Windows 11 验收
 
 [验收手册](../tests/windows/README.md)提供独立试用、接管、异常终止、重复恢复和证据收集步骤。
