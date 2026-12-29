@@ -983,6 +983,26 @@
     "evidence": "文件选择、拖入、画质、视差和移除均接入变更流程，复制或应用失败会提示，背景面板只处理首个支持的素材。Windows GNU 全目标 Clippy 和 Wine 下 29 项 deck-win 测试通过。待 Windows 图形、文件锁及异步视频验收。"
   },
   {
+    "id": "ASSET-004",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/obj.rs",
+      "crates/deck-core/src/assets.rs",
+      "crates/deck-core/tests/background_changes.rs",
+      "crates/deck-core/tests/obj_geometry.rs",
+      "crates/deck-win/src/background.rs",
+      "README.md"
+    ],
+    "depends": [
+      "ASSET-003"
+    ],
+    "accept": "自定义 OBJ 和着色器在导入与重新加载时限制资源占用，超限保留原背景与布局。OBJ 逐个顶点构建扇形三角面，限制展开顶点总数，D3D 缓冲区大小不截断。",
+    "evidence": "先复现超大着色器被送给预览，修复后 103 项核心测试与 Windows GNU 全目标 Clippy 通过。测试覆盖大小边界、复制时增长、保存后改写、累计顶点限制和跨面索引。实际 D3D 帧待验收。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

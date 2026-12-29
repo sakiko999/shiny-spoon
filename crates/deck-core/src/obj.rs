@@ -16,6 +16,12 @@ pub struct Mesh {
 
 impl Mesh {
     pub fn parse(source: &str) -> Result<Self, String> {
+        // Limit each stream independently. A small file can repeat the
+        // same position millions of times in a single face.
+        Self::parse_bounded(source, 1 << 20)
+    }
+
+    fn parse_bounded(source: &str, max: usize) -> Result<Self, String> {
         let mut positions: Vec<[f32; 3]> = Vec::new();
         let mut normals: Vec<[f32; 3]> = Vec::new();
         let mut raw_vertices: Vec<Vertex3D> = Vec::new();
@@ -31,26 +37,35 @@ impl Mesh {
             let Some(head) = parts.next() else {
                 continue;
             };
+            let check = |count: usize, label: &str| {
+                if count >= max {
+                    Err(format!("line {}: OBJ exceeds {max} {label}", line_no + 1))
+                } else {
+                    Ok(())
+                }
+            };
             match head {
                 "v" => {
                     let x = parse_f32(parts.next(), line_no, "v.x")?;
                     let y = parse_f32(parts.next(), line_no, "v.y")?;
                     let z = parse_f32(parts.next(), line_no, "v.z")?;
+                    check(positions.len(), "positions")?;
                     positions.push([x, y, z]);
                 }
                 "vn" => {
                     let x = parse_f32(parts.next(), line_no, "vn.x")?;
                     let y = parse_f32(parts.next(), line_no, "vn.y")?;
                     let z = parse_f32(parts.next(), line_no, "vn.z")?;
+                    check(normals.len(), "normals")?;
                     normals.push(normalize([x, y, z].map(f64::from)));
                 }
                 "f" => {
-                    let face_tokens: Vec<&str> = parts.collect();
-                    if face_tokens.len() < 3 {
+                    if parts.clone().nth(2).is_none() {
                         continue;
                     }
-                    let mut face_indices = Vec::with_capacity(face_tokens.len());
-                    for tok in face_tokens {
+                    let first = raw_vertices.len() as u32;
+                    for tok in parts {
+                        check(raw_vertices.len(), "expanded vertices")?;
                         let (vi, ni) =
                             parse_face_token(tok, positions.len(), normals.len(), line_no)?;
                         let pos = positions[vi];
@@ -63,14 +78,10 @@ impl Mesh {
                         };
                         let idx = raw_vertices.len() as u32;
                         raw_vertices.push(Vertex3D { pos, normal });
-                        face_indices.push(idx);
-                    }
-                    // Fan triangulation for triangles, quads, and convex polygons.
-                    for i in 1..(face_indices.len() - 1) {
-                        let (a, b, c) = (face_indices[0], face_indices[i], face_indices[i + 1]);
-                        indices.push(a);
-                        indices.push(b);
-                        indices.push(c);
+                        // Each vertex after the first two closes a triangle.
+                        if idx >= first + 2 {
+                            indices.extend([first, idx - 1, idx]);
+                        }
                     }
                 }
                 _ => {}
@@ -200,5 +211,26 @@ fn normalize(v: [f64; 3]) -> [f32; 3] {
         v.map(|x| (x / len) as f32)
     } else {
         [0.0, 1.0, 0.0]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Mesh;
+
+    #[test]
+    fn limits_apply_to_each_stream_across_all_faces() {
+        let base = "v 0 0 0\nv 1 0 0\nv 0 1 0\n";
+        let at_limit = format!("{base}vn 1 0 0\nvn 0 1 0\nvn 0 0 1\nf 1 2 3");
+        assert!(Mesh::parse_bounded(&at_limit, 3).is_ok());
+        for (extra, field) in [
+            ("\nv 1 1 1", "positions"),
+            ("\nvn 1 1 1", "normals"),
+            (" 1", "expanded vertices"),
+            ("\nf 1 2 3", "expanded vertices"),
+        ] {
+            let err = Mesh::parse_bounded(&format!("{at_limit}{extra}"), 3).unwrap_err();
+            assert!(err.contains(field), "{err}");
+        }
     }
 }

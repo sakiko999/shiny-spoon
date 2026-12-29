@@ -61,3 +61,12 @@ fn degenerate_data_is_finite_and_bad_indices_are_diagnostic() {
         assert!(error.contains("line 2:"), "{error}");
     }
 }
+
+#[test]
+fn fan_indices_are_local_to_each_face_and_ignore_incomplete_faces() {
+    let src = "v 0 0 0\nv 2 0 0\nv 2 2 0\nv 1 3 0\nv 0 2 0\nf 1 2\nf 1 2 3 4 5\nf -5 -4 -3\n";
+    let mesh = Mesh::parse(src).unwrap();
+    assert_eq!(mesh.indices, [0, 1, 2, 0, 2, 3, 0, 3, 4, 5, 6, 7]);
+    assert_eq!(mesh.vertices.len(), 8);
+    assert!(mesh.vertices.iter().all(|v| v.normal == [0., 0., 1.]));
+}

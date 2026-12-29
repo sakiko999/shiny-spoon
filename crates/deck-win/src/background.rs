@@ -1,7 +1,8 @@
 use crate::apps::load_image_wic;
 use crate::shaders;
 use crate::win_util::{file_uri, transparency_enabled};
-use deck_core::model::{BackgroundConfig, BackgroundKind, BgQuality, BuiltinPreset};
+use deck_core::assets::read_background_text;
+use deck_core::model::{BackgroundConfig, BackgroundKind, BgQuality, BuiltinPreset, CustomBgType};
 use deck_core::obj::{Mesh, Vertex3D};
 use smooth_compose::effect::Effect;
 use smooth_compose::glass::ui_color;
@@ -607,7 +608,8 @@ fn create_model_pipeline(
         let input_layout = input_layout.ok_or("input_layout None")?;
 
         let vb_desc = D3D11_BUFFER_DESC {
-            ByteWidth: (mesh.vertices.len() * std::mem::size_of::<Vertex3D>()) as u32,
+            ByteWidth: u32::try_from(std::mem::size_of_val(mesh.vertices.as_slice()))
+                .map_err(|_| "Too many vertices for a D3D buffer.")?,
             Usage: D3D11_USAGE_IMMUTABLE,
             BindFlags: D3D11_BIND_VERTEX_BUFFER.0 as u32,
             ..Default::default()
@@ -623,7 +625,8 @@ fn create_model_pipeline(
         let vb = vb.ok_or("vb None")?;
 
         let ib_desc = D3D11_BUFFER_DESC {
-            ByteWidth: (mesh.indices.len() * std::mem::size_of::<u32>()) as u32,
+            ByteWidth: u32::try_from(std::mem::size_of_val(mesh.indices.as_slice()))
+                .map_err(|_| "Too many indices for a D3D buffer.")?,
             Usage: D3D11_USAGE_IMMUTABLE,
             BindFlags: D3D11_BIND_INDEX_BUFFER.0 as u32,
             ..Default::default()
@@ -695,7 +698,8 @@ fn create_model_pipeline(
             input_layout,
             vb,
             ib,
-            index_count: mesh.indices.len() as u32,
+            index_count: u32::try_from(mesh.indices.len())
+                .map_err(|_| "Too many model indices.")?,
             cb,
             dsv,
             _depth_tex: depth_tex,
@@ -1140,7 +1144,7 @@ impl BackgroundEngine {
     }
 
     fn install_custom_shader(&mut self, path: &str, quality: BgQuality) -> Result<(), String> {
-        let source = std::fs::read_to_string(path)
+        let source = read_background_text(path.as_ref(), CustomBgType::Shader)
             .map_err(|e| format!("Failed to read shader '{path}': {e}"))?;
         let (rw, rh, fps) = compute_render_size(self.width_px, self.height_px, quality, false);
         let (core, visual) = GpuCore::create(
@@ -1159,7 +1163,7 @@ impl BackgroundEngine {
     }
 
     fn install_model3d(&mut self, path: &str, quality: BgQuality) -> Result<(), String> {
-        let text = std::fs::read_to_string(path)
+        let text = read_background_text(path.as_ref(), CustomBgType::Model3D)
             .map_err(|e| format!("Failed to read 3D OBJ '{path}': {e}"))?;
         let mesh = Mesh::parse(&text)?;
         let (rw, rh, fps) = compute_render_size(self.width_px, self.height_px, quality, false);

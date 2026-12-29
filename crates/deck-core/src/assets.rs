@@ -9,6 +9,53 @@ use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+const MIB: u64 = 1024 * 1024;
+
+fn source_limit(kind: CustomBgType) -> Option<u64> {
+    match kind {
+        CustomBgType::Model3D => Some(32 * MIB),
+        CustomBgType::Shader => Some(MIB),
+        CustomBgType::Image | CustomBgType::Video => None,
+    }
+}
+
+fn too_large(limit: u64) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("Background source exceeds {} MiB.", limit / MIB),
+    )
+}
+
+fn open_source(path: &Path, limit: u64) -> io::Result<File> {
+    let file = File::open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Background source must be a regular file.",
+        ));
+    }
+    if meta.len() > limit {
+        return Err(too_large(limit));
+    }
+    Ok(file)
+}
+
+/// Check the saved copy too. Files can grow after import or while being read.
+pub fn read_background_text(path: &Path, kind: CustomBgType) -> io::Result<String> {
+    let limit = source_limit(kind).ok_or_else(|| {
+        io::Error::new(io::ErrorKind::InvalidInput, "Expected a text background.")
+    })?;
+    let mut bytes = Vec::new();
+    open_source(path, limit)?
+        .take(limit + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > limit {
+        return Err(too_large(limit));
+    }
+    String::from_utf8(bytes).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.utf8_error()))
+}
+
 pub enum BackgroundChange<'a> {
     Import {
         source: &'a Path,
@@ -37,6 +84,7 @@ fn copy_new(
     dir: &Path,
     stem: &str,
     extension: &str,
+    limit: u64,
 ) -> Result<PathBuf, String> {
     for i in 0..1024 {
         let path = dir.join(format!("{stem}-{i}.{extension}"));
@@ -45,7 +93,11 @@ fn copy_new(
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(error) => return Err(error.to_string()),
         };
-        let result = io::copy(reader, &mut file).and_then(|size| {
+        let mut bounded = reader.take(limit.saturating_add(1));
+        let result = io::copy(&mut bounded, &mut file).and_then(|size| {
+            if size > limit {
+                return Err(too_large(limit));
+            }
             if size == 0 {
                 return Err(io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -70,16 +122,14 @@ fn stage(source: &Path, dir: &Path, kind: CustomBgType) -> Result<CustomBackgrou
     if CustomBgType::from_extension(extension) != Some(kind) {
         return Err(format!("Expected a supported {} file.", kind.label()));
     }
-    let mut reader = File::open(source).map_err(|e| e.to_string())?;
-    if !reader.metadata().map_err(|e| e.to_string())?.is_file() {
-        return Err("Background source must be a regular file.".into());
-    }
+    let limit = source_limit(kind).unwrap_or(u64::MAX);
+    let mut reader = open_source(source, limit).map_err(|e| e.to_string())?;
     fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let path = copy_new(&mut reader, dir, &format!("bg-{stamp}"), extension)?;
+    let path = copy_new(&mut reader, dir, &format!("bg-{stamp}"), extension, limit)?;
     let Some(path) = path.to_str() else {
         return Err(discard(
             &path,
@@ -190,10 +240,17 @@ mod tests {
         let existing = dir.join("bg-0.png");
         fs::write(&existing, b"keep").unwrap();
         let mut reader = Cursor::new(b"partial").chain(Failed);
-        let error = copy_new(&mut reader, &dir, "bg", "png").unwrap_err();
+        let error = copy_new(&mut reader, &dir, "bg", "png", u64::MAX).unwrap_err();
         assert!(error.contains("interrupted"));
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
-        let next = copy_new(&mut Cursor::new(b"next"), &dir, "bg", "png").unwrap();
+        // A source that grows mid-copy must not leave an oversized file or
+        // keep copying indefinitely. Only one extra byte is read.
+        let mut growing = Cursor::new([1u8; 32]);
+        let err = copy_new(&mut growing, &dir, "bg", "obj", 8).unwrap_err();
+        assert!(err.contains("exceeds"), "{err}");
+        assert_eq!(growing.position(), 9);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        let next = copy_new(&mut Cursor::new(b"next"), &dir, "bg", "png", u64::MAX).unwrap();
         assert_eq!(fs::read(existing).unwrap(), b"keep");
         assert_eq!(fs::read(next).unwrap(), b"next");
         fs::remove_dir_all(dir).unwrap();

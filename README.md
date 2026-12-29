@@ -106,6 +106,12 @@ selection in the layout and prompts SmoothDeck to reload it. A missing original
 can still require a fallback. Some video codecs report errors only after playback
 starts, outside this initial check.
 
+Use UTF-8 for shader and OBJ sources. Imports and subsequent loads accept
+up to 1 MiB of shader source or 32 MiB of OBJ text. Each OBJ may contain up to
+1,048,576 positions, 1,048,576 normals and 1,048,576 face vertex references.
+Each repeated reference counts separately. Simplify the model before importing
+if it exceeds these limits. These text limits do not apply to images or video.
+
 Removing a library entry keeps its file so earlier layout backups can still use
 it. Include the `backgrounds` directory when backing up a profile. Keep the paths
 in saved layouts in mind when moving a profile between computers.

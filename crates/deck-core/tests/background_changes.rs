@@ -233,3 +233,54 @@ fn removing_an_inactive_copy_does_not_restart_playback() {
     assert_eq!(b.background, active);
     assert_eq!(b.custom_backgrounds.len(), 1);
 }
+
+#[test]
+fn oversized_text_sources_never_reach_preview_or_replace_the_profile() {
+    let f = Fixture::new();
+    for (ext, kind, mb) in [
+        ("hlsl", CustomBgType::Shader, 1),
+        ("obj", CustomBgType::Model3D, 32),
+    ] {
+        let source = f.root.join(format!("too-big.{ext}"));
+        let size = mb * 1024 * 1024 + 1;
+        fs::File::create(&source).unwrap().set_len(size).unwrap();
+        let mut board = Board::default();
+        let before = board.clone();
+        let error = change_background(
+            &mut board,
+            &f.library,
+            BackgroundChange::Import {
+                source: &source,
+                kind,
+            },
+            |_, _| panic!("previewed {ext} before checking the size"),
+            |_| panic!("saved {ext} before checking the size"),
+        )
+        .unwrap_err();
+        assert!(error.contains(&format!("{mb} MiB")), "{error}");
+        assert_eq!(fs::metadata(&source).unwrap().len(), size);
+        assert_eq!(board, before);
+        assert!(!f.library.exists() || fs::read_dir(&f.library).unwrap().next().is_none());
+    }
+}
+
+#[test]
+fn reloading_an_existing_text_copy_rechecks_size_and_encoding() {
+    use deck_core::assets::read_background_text;
+    let f = Fixture::new();
+    let file = f.root.join("existing.hlsl");
+    let read = || read_background_text(&file, CustomBgType::Shader);
+    let text = "a".repeat(1024 * 1024);
+    fs::write(&file, &text).unwrap();
+    assert_eq!(read().unwrap(), text);
+    fs::OpenOptions::new()
+        .write(true)
+        .open(&file)
+        .unwrap()
+        .set_len(1024 * 1024 + 1)
+        .unwrap();
+    assert!(read().unwrap_err().to_string().contains("1 MiB"));
+    fs::write(&file, [0xff, 0xfe, 0x12]).unwrap();
+    assert_eq!(read().unwrap_err().kind(), std::io::ErrorKind::InvalidData);
+    assert!(read_background_text(&file, CustomBgType::Video).is_err());
+}
