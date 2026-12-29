@@ -1550,6 +1550,22 @@
     "evidence": "旧版三项测试复现迟到的图标被接受、断开后待处理项不消失及尺寸溢出。改为按请求序号收件，唤醒失败时由已有定时器补收。Wine 48 项 Windows 单测、GNU Clippy 通过，含五项图标测试。待 Win11 图标提取、换图和消息队列压力验证。"
   },
   {
+    "id": "ICON-002",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/apps.rs",
+      "crates/deck-win/src/icons.rs"
+    ],
+    "depends": [
+      "ICON-001"
+    ],
+    "accept": "Win32 图标或图像读写前统一校验尺寸、行宽和 BGRA 长度，拒绝越界或不完整图像。覆盖零宽、极端尺寸、短缓冲、非方图与正常上限。",
+    "evidence": "统一校验 WIC 行宽与像素长度，原生图标最大边 1024、当前背景输出最大边 2560，GetDIBits 必须读完整，保留旧式蒙版处理并减少一次读取。Wine 50 项 Windows 单测和 GNU Clippy 通过，含边界、透明通道与截短数据测试。待原生 GDI 和 WIC 实测。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

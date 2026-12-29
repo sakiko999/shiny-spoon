@@ -198,8 +198,7 @@ impl IconStore {
             }
             self.pending.remove(&resp.cache_key);
             if let Some(px) = resp.pixels {
-                let bytes = px.w.checked_mul(px.h).and_then(|n| n.checked_mul(4));
-                if px.w > 0 && px.h > 0 && bytes.is_some_and(|n| px.bgra.len() == n as usize) {
+                if px.icon_stride().is_some() {
                     self.cache
                         .insert(resp.cache_key.clone(), Bitmap::new(px.w, px.h, px.bgra));
                     self.next_ver += 1;

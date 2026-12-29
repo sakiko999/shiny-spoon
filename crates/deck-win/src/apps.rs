@@ -40,6 +40,26 @@ pub struct Pixels {
     pub bgra: Vec<u8>,
 }
 
+// WIC backgrounds are scaled to 2560. Shell icons can be returned larger
+// than requested (SIIGBF_BIGGERSIZEOK), so allow up to 4 MiB per native icon.
+const MAX_IMAGE_EDGE: u32 = 2560;
+const MAX_ICON_EDGE: u32 = 1024;
+
+fn bgra_layout(width: u32, height: u32, limit: u32) -> Option<(u32, usize)> {
+    if width == 0 || height == 0 || width.max(height) > limit {
+        return None;
+    }
+    let stride = width.checked_mul(4)?;
+    Some((stride, stride.checked_mul(height)? as usize))
+}
+
+impl Pixels {
+    pub(crate) fn icon_stride(&self) -> Option<u32> {
+        let (stride, len) = bgra_layout(self.w, self.h, MAX_ICON_EDGE)?;
+        (len == self.bgra.len()).then_some(stride)
+    }
+}
+
 fn prop_string(item: &IShellItem2, key: &PROPERTYKEY) -> String {
     unsafe { item.GetString(key).map(take_pwstr).unwrap_or_default() }
 }
@@ -164,22 +184,22 @@ pub fn load_image_wic(path: &str, max_dim: u32) -> Option<Pixels> {
             WICBitmapPaletteTypeCustom,
         )
         .ok()?;
-        let mut bgra = vec![0u8; (w * h * 4) as usize];
-        conv.CopyPixels(std::ptr::null(), w * 4, &mut bgra).ok()?;
+        let (stride, bytes) = bgra_layout(w, h, MAX_IMAGE_EDGE)?;
+        let mut bgra = vec![0u8; bytes];
+        conv.CopyPixels(std::ptr::null(), stride, &mut bgra).ok()?;
         Some(Pixels { w, h, bgra })
     }
 }
 
 pub fn save_png_wic(path: &Path, px: &Pixels) -> bool {
+    let Some(stride) = px.icon_stride() else {
+        return false;
+    };
     unsafe {
         let Ok(f) = wic() else { return false };
-        let Ok(bmp) = f.CreateBitmapFromMemory(
-            px.w,
-            px.h,
-            &GUID_WICPixelFormat32bppPBGRA,
-            px.w * 4,
-            &px.bgra,
-        ) else {
+        let Ok(bmp) =
+            f.CreateBitmapFromMemory(px.w, px.h, &GUID_WICPixelFormat32bppPBGRA, stride, &px.bgra)
+        else {
             return false;
         };
         let Ok(conv) = f.CreateFormatConverter() else {
@@ -266,13 +286,13 @@ fn shell_item_icon(parsing_name: &str, size_px: u32) -> Option<Pixels> {
                 SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK,
             )
             .ok()?;
-        let px = hbitmap_to_pbgra(hbmp);
+        let px = hbitmap_to_pbgra(hbmp, false);
         let _ = DeleteObject(hbmp.into());
         px
     }
 }
 
-fn hbitmap_to_pbgra(hbmp: HBITMAP) -> Option<Pixels> {
+fn hbitmap_to_pbgra(hbmp: HBITMAP, require_alpha: bool) -> Option<Pixels> {
     unsafe {
         let mut obj = windows::Win32::Graphics::Gdi::BITMAP::default();
         let ret = windows::Win32::Graphics::Gdi::GetObjectW(
@@ -285,6 +305,7 @@ fn hbitmap_to_pbgra(hbmp: HBITMAP) -> Option<Pixels> {
         }
         let w = obj.bmWidth as u32;
         let h = obj.bmHeight as u32;
+        let (_, bytes) = bgra_layout(w, h, MAX_ICON_EDGE)?;
         let mut bmi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
@@ -297,8 +318,11 @@ fn hbitmap_to_pbgra(hbmp: HBITMAP) -> Option<Pixels> {
             },
             ..Default::default()
         };
-        let mut buf = vec![0u8; (w * h * 4) as usize];
+        let mut buf = vec![0u8; bytes];
         let hdc = GetDC(None);
+        if hdc.is_invalid() {
+            return None;
+        }
         let lines = GetDIBits(
             hdc,
             hbmp,
@@ -309,26 +333,35 @@ fn hbitmap_to_pbgra(hbmp: HBITMAP) -> Option<Pixels> {
             DIB_RGB_COLORS,
         );
         ReleaseDC(None, hdc);
-        if lines == 0 {
+        if lines != h as i32 {
             return None;
         }
-        // Check if alpha channel is all zero (legacy RGB bitmap); if so force opaque.
-        let any_alpha = buf.as_chunks::<4>().0.iter().any(|p| p[3] != 0);
-        if !any_alpha {
-            for p in buf.as_chunks_mut::<4>().0 {
-                p[3] = 255;
-            }
-        } else {
-            // Ensure premultiplied BGRA for Direct2D.
-            for p in buf.as_chunks_mut::<4>().0 {
-                let a = p[3] as u16;
-                p[0] = ((p[0] as u16 * a + 127) / 255) as u8;
-                p[1] = ((p[1] as u16 * a + 127) / 255) as u8;
-                p[2] = ((p[2] as u16 * a + 127) / 255) as u8;
+        convert_icon_pixels(w, h, buf, require_alpha)
+    }
+}
+
+fn convert_icon_pixels(w: u32, h: u32, bgra: Vec<u8>, require_alpha: bool) -> Option<Pixels> {
+    let mut pixels = Pixels { w, h, bgra };
+    pixels.icon_stride()?;
+    let bgra = pixels.bgra.as_chunks_mut::<4>().0;
+    if !bgra.iter().any(|p| p[3] != 0) {
+        // All-zero alpha means a legacy bitmap. An HICON still needs its
+        // separate AND mask, while a shell RGB thumbnail is opaque.
+        if require_alpha {
+            return None;
+        }
+        for p in bgra {
+            p[3] = 255;
+        }
+    } else {
+        for p in bgra {
+            let alpha = u16::from(p[3]);
+            for channel in &mut p[..3] {
+                *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
             }
         }
-        Some(Pixels { w, h, bgra: buf })
     }
+    Some(pixels)
 }
 
 /// Extracts a live window's icon via `WM_GETICON` (`ICON_BIG` / `ICON_SMALL2` / `ICON_SMALL`)
@@ -387,10 +420,8 @@ fn hicon_to_pbgra(hicon: HICON, size_px: u32) -> Option<Pixels> {
             );
             if got > 0 && obj.bmWidth > 0 && obj.bmHeight > 0 {
                 color_dim = obj.bmWidth.max(obj.bmHeight);
-                if obj.bmBitsPixel == 32
-                    && hbitmap_has_alpha(info.hbmColor, obj.bmWidth as u32, obj.bmHeight as u32)
-                {
-                    hbitmap_to_pbgra(info.hbmColor)
+                if obj.bmBitsPixel == 32 {
+                    hbitmap_to_pbgra(info.hbmColor, true)
                 } else {
                     None
                 }
@@ -419,7 +450,7 @@ fn hicon_to_pbgra(hicon: HICON, size_px: u32) -> Option<Pixels> {
         };
         let on_black = render_hicon_dib(hicon, sz, 0x00)?;
         let on_white = render_hicon_dib(hicon, sz, 0xff)?;
-        let mut bgra = vec![0u8; (sz * sz * 4) as usize];
+        let mut bgra = vec![0u8; on_black.len()];
         for ((dst, b), w) in bgra
             .as_chunks_mut::<4>()
             .0
@@ -444,36 +475,13 @@ fn hicon_to_pbgra(hicon: HICON, size_px: u32) -> Option<Pixels> {
     }
 }
 
-unsafe fn hbitmap_has_alpha(hbmp: HBITMAP, w: u32, h: u32) -> bool {
-    let mut bmi = BITMAPINFO {
-        bmiHeader: BITMAPINFOHEADER {
-            biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-            biWidth: w as i32,
-            biHeight: -(h as i32),
-            biPlanes: 1,
-            biBitCount: 32,
-            biCompression: BI_RGB.0,
-            ..Default::default()
-        },
-        ..Default::default()
-    };
-    let mut buf = vec![0u8; (w * h * 4) as usize];
-    let hdc = GetDC(None);
-    let lines = GetDIBits(
-        hdc,
-        hbmp,
-        0,
-        h,
-        Some(buf.as_mut_ptr() as *mut _),
-        &mut bmi,
-        DIB_RGB_COLORS,
-    );
-    ReleaseDC(None, hdc);
-    lines != 0 && buf.as_chunks::<4>().0.iter().any(|p| p[3] != 0)
-}
-
 unsafe fn render_hicon_dib(hicon: HICON, sz: i32, bg_fill: u8) -> Option<Vec<u8>> {
+    let edge = u32::try_from(sz).ok()?;
+    let (_, byte_len) = bgra_layout(edge, edge, MAX_ICON_EDGE)?;
     let hdc_screen = GetDC(None);
+    if hdc_screen.is_invalid() {
+        return None;
+    }
     let mem_dc = CreateCompatibleDC(Some(hdc_screen));
     ReleaseDC(None, hdc_screen);
     if mem_dc.is_invalid() {
@@ -501,7 +509,6 @@ unsafe fn render_hicon_dib(hicon: HICON, sz: i32, bg_fill: u8) -> Option<Vec<u8>
         let _ = DeleteDC(mem_dc);
         return None;
     }
-    let byte_len = (sz * sz * 4) as usize;
     std::ptr::write_bytes(bits as *mut u8, bg_fill, byte_len);
     let old = SelectObject(mem_dc, dib.into());
     let drawn = DrawIconEx(mem_dc, 0, 0, hicon, sz, sz, 0, None, DI_NORMAL).is_ok();
@@ -679,4 +686,49 @@ pub fn launch_app(owner: isize, target: &AppTarget, as_admin: bool) -> bool {
 /// Launches an `AppTarget` with no owner window (used by Taskbar new-instance / run-as-admin actions).
 pub fn launch_target(target: &AppTarget, as_admin: bool) -> bool {
     launch_app(0, target, as_admin)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pixels_need_a_complete_bounded_buffer_before_native_reads_and_writes() {
+        for (w, h) in [(0, 1), (1, 0), (1025, 1), (1, 1025), (u32::MAX, u32::MAX)] {
+            assert_eq!(bgra_layout(w, h, MAX_ICON_EDGE), None);
+        }
+        assert_eq!(bgra_layout(u32::MAX, 1, u32::MAX), None);
+        assert_eq!(bgra_layout(65536, 65536, u32::MAX), None);
+        assert_eq!(
+            bgra_layout(1024, 1024, MAX_ICON_EDGE),
+            Some((4096, 4 * 1024 * 1024))
+        );
+        assert_eq!(
+            bgra_layout(2560, 1440, MAX_IMAGE_EDGE),
+            Some((10240, 14745600))
+        );
+        assert_eq!(bgra_layout(11, 3, MAX_ICON_EDGE), Some((44, 132)));
+        for size in [0, 131, 132, 133] {
+            let px = Pixels {
+                w: 11,
+                h: 3,
+                bgra: vec![0; size],
+            };
+            assert_eq!(px.icon_stride(), (size == 132).then_some(44));
+        }
+    }
+
+    #[test]
+    fn bitmap_alpha_is_converted_once_and_legacy_window_masks_keep_their_fallback() {
+        let legacy = vec![100, 155, 44, 0];
+        assert!(convert_icon_pixels(1, 1, legacy.clone(), true).is_none());
+        let opaque = convert_icon_pixels(1, 1, legacy, false).unwrap();
+        assert_eq!(opaque.bgra, [100, 155, 44, 255]);
+        for require_alpha in [false, true] {
+            let raw = vec![100, 200, 255, 128, 100, 20, 10, 0];
+            let alpha = convert_icon_pixels(2, 1, raw, require_alpha).unwrap();
+            assert_eq!(alpha.bgra, [50, 100, 128, 128, 0, 0, 0, 0]);
+            assert!(convert_icon_pixels(2, 1, vec![1, 2, 3, 4], require_alpha).is_none());
+        }
+    }
 }
