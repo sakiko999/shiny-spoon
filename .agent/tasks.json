@@ -276,13 +276,14 @@
     "id": "QA-004",
     "milestone": "0.4",
     "priority": 1,
-    "status": "ready",
+    "status": "done",
     "risk": "L1",
     "scope": [
       "crates/deck-core/tests/taskbar_pipeline.rs"
     ],
     "depends": [],
-    "accept": "新增无桌面测试，使用合成窗口串联 merge_taskbar_entries、compute_taskbar_layout 和 hit_test_taskbar。检查固定项去重、窗口关闭和窄屏溢出后可见按钮中心命中正确目标，空白处不误触应用"
+    "accept": "新增无桌面测试，使用合成窗口串联 merge_taskbar_entries、compute_taskbar_layout 和 hit_test_taskbar。检查固定项去重、窗口关闭和窄屏溢出后可见按钮中心命中正确目标，空白处不误触应用",
+    "evidence": "crates/deck-core/tests/taskbar_pipeline.rs"
   },
   {
     "id": "PERF-001",

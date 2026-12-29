@@ -1,0 +1,134 @@
+use deck_core::taskbar::{
+    compute_taskbar_layout, hit_test_taskbar, merge_taskbar_entries, ClockMetrics, RunIndicator,
+    RunningWindow, TaskbarEntry, TaskbarHit,
+};
+use deck_core::{AppItem, AppTarget};
+
+fn window(id: isize, exe: &str) -> RunningWindow {
+    RunningWindow {
+        hwnd: id,
+        title: format!("Document {id}"),
+        exe_path: format!(r"C:\Tools\{exe}.exe"),
+        aumid: None,
+        is_active: false,
+        is_minimized: false,
+        is_flashing: false,
+        monitor_idx: 0,
+    }
+}
+
+fn pin() -> AppItem {
+    AppItem {
+        id: "editor-pin".into(),
+        name: "My editor".into(),
+        target: AppTarget::Executable {
+            path: "c:/tools/EDITOR.EXE".into(),
+            args: String::new(),
+            workdir: String::new(),
+        },
+        icon_path: None,
+        accent_hex: None,
+    }
+}
+
+fn check_hits(entries: &[TaskbarEntry], width: f32, scale: f32) -> usize {
+    let metrics = ClockMetrics::estimated(scale, 10, 8);
+    let layout = compute_taskbar_layout(width, 768., scale, entries, metrics);
+    let hit = |x, y| hit_test_taskbar(&layout, entries, (x, y));
+    let center = layout.main_island.cy();
+    let visible = layout.visible_app_count;
+    assert_eq!(layout.app_slots.len(), visible);
+    assert!(layout.main_island.right() < layout.right_island.x);
+    for (index, slot) in layout.app_slots.iter().enumerate() {
+        let expected = TaskbarHit::AppSlot {
+            index,
+            key: entries[index].key.clone(),
+        };
+        assert_eq!(hit(slot.cx(), slot.cy()), Some(expected.clone()));
+        assert_eq!(hit(slot.cx(), layout.screen_h - 1.), Some(expected));
+        assert_eq!(hit(slot.cx(), slot.y - 1.), None);
+    }
+    assert_eq!(
+        hit(layout.home_btn.cx(), center),
+        Some(TaskbarHit::HomeButton)
+    );
+    for x in [layout.home_divider_x, layout.pin_divider_x]
+        .into_iter()
+        .flatten()
+    {
+        assert_eq!(hit(x, center), Some(TaskbarHit::MainIslandChrome));
+    }
+    let gap = (layout.main_island.right() + layout.right_island.x) / 2.;
+    assert_eq!(hit(gap, center), None);
+    assert_eq!(hit(0., layout.screen_h - 1.), None);
+    if visible < entries.len() {
+        let overflow = layout.overflow_btn.expect("missing overflow control");
+        assert_eq!(
+            hit(overflow.cx(), overflow.cy()),
+            Some(TaskbarHit::OverflowButton {
+                hidden_count: entries.len() - visible
+            })
+        );
+    } else {
+        assert!(layout.overflow_btn.is_none());
+    }
+    visible
+}
+
+#[test]
+fn pinned_app_and_running_group_survive_focus_changes_and_partial_closure() {
+    let pin = [pin()];
+    let mut windows = vec![
+        window(11, "Editor"),
+        window(12, "editor"),
+        window(13, "viewer"),
+        window(14, "client"),
+    ];
+    windows[1].is_active = true;
+    let initial = merge_taskbar_entries(&pin, &windows, &[]);
+    assert_eq!(initial.len(), 3);
+    assert_eq!(initial[0].key, "editor-pin");
+    assert_eq!(initial[0].windows.len(), 2);
+    assert_eq!(initial[0].primary_hwnd(), Some(12));
+    assert_eq!(initial[0].indicator(), RunIndicator::Active);
+    assert_eq!(check_hits(&initial, 1280., 1.), 3);
+    let order: Vec<_> = initial[1..].iter().map(|e| e.key.clone()).collect();
+
+    windows.remove(1);
+    windows.reverse();
+    windows[0].is_active = true;
+    let updated = merge_taskbar_entries(&pin, &windows, &order);
+    assert_eq!(updated.len(), 3);
+    assert_eq!(updated[0].primary_hwnd(), Some(11));
+    assert_eq!(updated[0].indicator(), RunIndicator::Running);
+    assert_eq!(updated[1].primary_hwnd(), Some(13));
+    assert_eq!(updated[2].primary_hwnd(), Some(14));
+    assert_eq!(updated[2].indicator(), RunIndicator::Active);
+    assert_eq!(check_hits(&updated, 1280., 1.), 3);
+
+    let closed = merge_taskbar_entries(&pin, &[], &order);
+    assert_eq!(closed.len(), 1);
+    assert_eq!(closed[0].key, "editor-pin");
+    assert_eq!(closed[0].indicator(), RunIndicator::None);
+    assert_eq!(check_hits(&closed, 640., 2.25), 1);
+}
+
+#[test]
+fn overflow_recomputes_visible_targets_after_applications_close() {
+    let windows: Vec<_> = (1..=24)
+        .map(|id| window(id, &format!("tool{id}")))
+        .collect();
+    let entries = merge_taskbar_entries(&[pin()], &windows, &[]);
+    assert_eq!(entries.len(), 25);
+    let order: Vec<_> = entries[1..].iter().map(|e| e.key.clone()).collect();
+    for scale in [1., 1.5, 2.25] {
+        for width in [640., 800., 960., 1280.] {
+            let visible = check_hits(&entries, width, scale);
+            assert!((1..entries.len()).contains(&visible));
+            let remaining = merge_taskbar_entries(&[pin()], &windows[23..], &order);
+            assert_eq!(remaining.len(), 2);
+            assert_eq!(remaining[1].primary_hwnd(), Some(24));
+            assert_eq!(check_hits(&remaining, width, scale), 2);
+        }
+    }
+}
