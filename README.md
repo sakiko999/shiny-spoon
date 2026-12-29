@@ -111,6 +111,14 @@ visibility and taskbar recovery.
 - **5 Resizable Folder Sizes** (`1×1 Compact`, `2×1 Strip`, `2×2 Card`, `3×2 Wide`, `4×2 Large`) with `+N more` overflow modal.
 - **Cross-Folder Drag & Drop**: Drag apps across folders, extract to loose icons (folders auto-dissolve at 1 item), merge two icons into a `2×2` card, drag to the bottom zone or right-click **"Pin to Taskbar"** to copy-pin without removing from Bento folders, or drag to left/right screen edges to flip pages.
 
+### Shortcuts and search
+
+Search and pinning treat Windows paths with different casing or separators
+as the same location. Two shortcuts to one executable stay distinct when
+their arguments or working directories differ. HTTP and HTTPS links retain
+case-sensitive paths, queries and fragments. The original launch parameters
+stay unchanged in your layout.
+
 ### Background Studio & Performance Architecture
 - **Live Glass & Animated Scenes**: **Transparent Glass** (`FrostedGlass`), **Deep Desktop Blur** (`LiveDesktopBlur`), 4 built-in HLSL/3D scenes (`Aurora Silk`, `Liquid Nebula`, `Cyber Grid 3D`, `Crystal Warp 3D`) with `Eco` / `Balanced` / `High` quality presets, plus custom image, video (`MediaPlayerSurface`), `.obj` 3D model, and `.hlsl` shader uploads copied to `%LOCALAPPDATA%\SmoothDeck\backgrounds\`.
 - **Off-Thread VSync GPU Renderer**: Shaders render on a dedicated `"smoothdeck-gpu"` thread paced by `DwmFlush()`. Animated backgrounds and video pause on battery power, in remote or disconnected sessions, while locked, and when covered by a fullscreen application. Playback resumes only when every pause condition clears.

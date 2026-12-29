@@ -486,13 +486,21 @@ pub fn pin_app_to_dock(board: &mut Board, item: AppItem) -> bool {
 /// Remove a pinned app from `board.dock` by its `id` or `dedup_key()`, leaving Desktop slots intact.
 pub fn unpin_from_dock_by_key(board: &mut Board, key_or_id: &str) -> bool {
     let lower = key_or_id.to_lowercase();
-    let Some(idx) = board
-        .dock
-        .iter()
-        .position(|a| a.id == key_or_id || a.dedup_key() == lower)
-    else {
+    let mut found = board.dock.iter().enumerate().filter(|(_, a)| {
+        let key = a.dedup_key();
+        a.id == key_or_id
+            || key == key_or_id
+            || (key.starts_with("exe:") || key.starts_with("dir:") || key.starts_with("aumid:"))
+                && key == lower
+    });
+    let Some((idx, _)) = found.next() else {
         return false;
     };
+    // Older profiles can have duplicate IDs or IDs equal to another item's
+    // key. A caller without an exact pin location must not pick arbitrarily.
+    if found.next().is_some() {
+        return false;
+    }
     board.dock.remove(idx);
     true
 }

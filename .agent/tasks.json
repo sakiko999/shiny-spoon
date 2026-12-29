@@ -878,6 +878,24 @@
     "evidence": "先复现 8 项仅 5 个不同命令标识。按重复、空和保留前缀分别处理运行时键，7 项任务栏管线测试通过，含完整重复、拖动后解析、过期菜单和普通项稳定性。Windows GNU Clippy 通过，待界面验收。"
   },
   {
+    "id": "TARGET-001",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/model.rs",
+      "crates/deck-core/src/edit.rs",
+      "crates/deck-core/tests/target_identity.rs",
+      "README.md"
+    ],
+    "depends": [
+      "QA-003"
+    ],
+    "accept": "启动目标去重保留命令行大小写、工作目录与 URL 路径或查询差异，仍合并等价 Windows 路径、网页域名和 AUMID。搜索、固定与取消固定不误合并或误删不同目标。",
+    "evidence": "先复现 12 个不同入口仅返回 5 项及重复 ID 误删。3 项专用测试与 112 项核心测试通过，覆盖去重、搜索、固定、取消固定和别名，Windows GNU Clippy 通过。待实际启动参数及 URI 回归验收。"
+  },
+  {
     "id": "INPUT-001",
     "milestone": "0.4",
     "priority": 1,

@@ -152,19 +152,51 @@ pub enum AppTarget {
     },
 }
 
+fn path_key(path: &str) -> String {
+    path.replace('/', "\\").to_lowercase()
+}
+
+fn url_key(url: &str) -> String {
+    let url = url.trim();
+    // Only the web scheme and host are case-insensitive. Preserve the
+    // exact path, query, fragment, user info and custom protocol payloads.
+    let Some((scheme, rest)) = url.split_once("://") else {
+        return url.to_owned();
+    };
+    if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
+        return url.to_owned();
+    }
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, resource) = rest.split_at(end);
+    let host_start = authority.rfind('@').map_or(0, |index| index + 1);
+    let (user, host) = authority.split_at(host_start);
+    format!(
+        "{}://{user}{}{resource}",
+        scheme.to_ascii_lowercase(),
+        host.to_ascii_lowercase()
+    )
+}
+
 impl AppTarget {
     pub fn dedup_key(&self) -> String {
         match self {
             AppTarget::ShellApp { aumid } => format!("aumid:{}", aumid.to_lowercase()),
-            AppTarget::Executable { path, args, .. } => {
-                if args.is_empty() {
-                    format!("exe:{}", path.to_lowercase())
+            AppTarget::Executable {
+                path,
+                args,
+                workdir,
+            } => {
+                let path = path_key(path);
+                if args.is_empty() && workdir.is_empty() {
+                    format!("exe:{path}")
                 } else {
-                    format!("exe:{}|{}", path.to_lowercase(), args.to_lowercase())
+                    // Length prefixes keep separators inside arguments unambiguous.
+                    let dir = path_key(workdir);
+                    format!("launch:{}:{path}{}:{dir}{args}", path.len(), dir.len())
                 }
             }
-            AppTarget::Url { url } => format!("url:{}", url.trim().to_lowercase()),
-            AppTarget::FolderPath { path } => format!("dir:{}", path.to_lowercase()),
+            AppTarget::Url { url } => format!("url:{}", url_key(url)),
+            AppTarget::FolderPath { path } => format!("dir:{}", path_key(path)),
         }
     }
 
