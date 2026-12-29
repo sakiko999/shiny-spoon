@@ -1498,6 +1498,23 @@
     "evidence": "两项旧行为回归均失败后修复，Linux 存储与诊断 20 项、Wine 23 项全过。首次启动、首次保存前均核对独立编号副本，排除当前会话自己的副本，含 Windows 大小写和文件占用场景。待原生 Windows 启动提示核验。"
   },
   {
+    "id": "PERF-004",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "scripts/check_benchmark.py",
+      "scripts/test_benchmark.py",
+      "docs/performance/README.md"
+    ],
+    "depends": [
+      "PERF-001"
+    ],
+    "accept": "离线核验 samples.json 是否来自目标程序，逐轮检查完整性并独立复算 P95 和汇总。可对同测量协议、系统和硬件的两组样本报告差值，对不匹配和缺失证据清楚拒绝，不执行待测文件或凭合成样本设阈值。",
+    "evidence": "合成的五轮 200 条样本与 PowerShell 七项汇总逐一相等。五组 Python 用例及 Wine 中 20 项工程脚本测试通过，拒绝错误程序、残缺样本、异常数值及控制条件不一致。真实数据、硬件和基线结果待 PERF-001。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,
