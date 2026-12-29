@@ -2,10 +2,12 @@
 //! The watcher must open the parent process and shell lease and signal
 //! readiness before any Explorer window may be hidden.
 
-use crate::shell_native;
+use crate::{shell_native, win_util};
 use std::io;
 use std::os::windows::process::CommandExt;
+use std::path::Path;
 use std::process::{Child, Command};
+use std::sync::LazyLock;
 use std::time::Duration;
 use windows::core::{w, Owned, HSTRING, PCWSTR};
 use windows::Win32::Foundation::{
@@ -84,23 +86,47 @@ pub fn attach_parent_console() {
     }
 }
 
-fn profile_suffix() -> String {
-    let Some(custom) = std::env::var_os("SMOOTHDECK_HOME") else {
-        return String::new();
-    };
-    let path = std::path::absolute(&custom).unwrap_or_else(|_| custom.into());
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
-    for b in path
+/// Canonicalize the deepest existing ancestor so an alias of a new profile
+/// has the same identity before and after its first save. Do not put a
+/// verbatim path prefix into the IPC name or the stored background paths.
+fn profile_key(path: &Path) -> String {
+    let full = std::path::absolute(path).unwrap_or_else(|_| path.to_owned());
+    let resolved = full
+        .ancestors()
+        .find_map(|parent| {
+            let path = parent.canonicalize().ok()?;
+            Some(path.join(full.strip_prefix(parent).ok()?))
+        })
+        .unwrap_or(full);
+    let path = resolved
         .to_string_lossy()
         .trim_end_matches(['/', '\\'])
         .replace('/', "\\")
-        .to_lowercase()
-        .bytes()
-    {
+        .to_lowercase();
+    if let Some(unc) = path.strip_prefix(r"\\?\unc\") {
+        return format!(r"\\{unc}");
+    }
+    path.strip_prefix(r"\\?\").unwrap_or(&path).to_owned()
+}
+
+fn suffix_for(path: &Path, default: &Path) -> String {
+    let key = profile_key(path);
+    if key == profile_key(default) {
+        // Preserve the unsuffixed name used by existing default instances.
+        return String::new();
+    }
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in key.bytes() {
         h ^= b as u64;
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
     format!("-{h:016x}")
+}
+
+fn profile_suffix() -> &'static str {
+    static SUFFIX: LazyLock<String> =
+        LazyLock::new(|| suffix_for(win_util::profile_dir(), &win_util::default_data_dir()));
+    &SUFFIX
 }
 
 fn instance_mutex_name() -> HSTRING {
@@ -229,6 +255,27 @@ mod tests {
             Ok(CliCommand::Run { trial: true })
         );
         assert_eq!(parse_cli(&["--restore".into()]), Ok(CliCommand::Restore));
+    }
+
+    #[test]
+    fn explicit_default_and_aliases_share_the_original_profile_identity() {
+        let root = std::env::temp_dir().join(format!("deck-identity-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let default = root.join("SmoothDeck");
+        let custom = root.join("自定义");
+        let alias = root.join(r".\nested\..\SMOOTHDECK\");
+        assert_eq!(suffix_for(&alias, &default), "");
+        assert!(!default.exists());
+        let before = suffix_for(&custom, &default);
+        assert!(!before.is_empty());
+        std::fs::create_dir(&custom).unwrap();
+        std::fs::create_dir(&default).unwrap();
+        assert_eq!(suffix_for(&alias, &default), "");
+        assert_eq!(suffix_for(&default.canonicalize().unwrap(), &default), "");
+        assert_eq!(suffix_for(&custom, &default), before);
+        assert_eq!(suffix_for(&root.join("自定义/."), &default), before);
+        assert_ne!(suffix_for(&root.join("other"), &default), before);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

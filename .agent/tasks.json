@@ -233,6 +233,24 @@
     "evidence": "verify.py、Wine 命令行错误与幂等恢复用例通过。用 Win32 探针确认实际 --guard/--watch 信号、首段退出与独占句柄留存。实机回归待验。"
   },
   {
+    "id": "SHELL-009",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L4",
+    "scope": [
+      "crates/deck-win/src/guard.rs",
+      "crates/deck-win/src/win_util.rs",
+      "tests/windows/README.md",
+      "README.md"
+    ],
+    "depends": [
+      "SHELL-006"
+    ],
+    "accept": "默认目录与其显式路径、相对路径及目录别名共享同一实例锁和宿主标题。不同自定义目录相互独立，保持原默认互斥体兼容，状态及恢复命令使用同一目录。",
+    "evidence": "旧版 --recover-layout 在默认锁被占用时仍可从显式路径改写布局。Wine 下新版发布 EXE 拒绝默认、显式、相对、大小写别名，独立配置及解锁后可恢复。33 项 Windows 单测与全目标 Clippy 通过，待 NTFS 联接及 Explorer 实测。"
+  },
+  {
     "id": "QA-002",
     "milestone": "0.4",
     "priority": 0,

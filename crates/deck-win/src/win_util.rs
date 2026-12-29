@@ -1,6 +1,7 @@
 use smooth_shapes::color::{rgb, Color};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use windows::core::{w, HSTRING, PWSTR};
 use windows::Win32::Foundation::{COLORREF, HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::{
@@ -133,11 +134,29 @@ fn monitor_info_from_hmonitor(mon: HMONITOR, fallback: Option<HWND>) -> Option<M
     MonitorInfo::measured(mon.0 as isize, info.rcMonitor, info.rcWork, dpi)
 }
 
-pub fn data_dir() -> PathBuf {
-    let base = std::env::var_os("SMOOTHDECK_HOME")
+pub fn default_data_dir() -> PathBuf {
+    std::env::var_os("LOCALAPPDATA")
+        .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .or_else(|| std::env::var_os("LOCALAPPDATA").map(|p| PathBuf::from(p).join("SmoothDeck")))
-        .unwrap_or_else(|| std::env::temp_dir().join("SmoothDeck"));
+        .unwrap_or_else(std::env::temp_dir)
+        .join("SmoothDeck")
+}
+
+/// Resolve a relative override once, before the first profile lock or dialog.
+/// Looking up an instance should not create any files.
+pub fn profile_dir() -> &'static Path {
+    static ROOT: LazyLock<PathBuf> = LazyLock::new(|| {
+        let path = std::env::var_os("SMOOTHDECK_HOME")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(default_data_dir);
+        std::path::absolute(&path).unwrap_or(path)
+    });
+    &ROOT
+}
+
+pub fn data_dir() -> PathBuf {
+    let base = profile_dir().to_path_buf();
     let _ = fs::create_dir_all(base.join("icons"));
     let _ = fs::create_dir_all(base.join("backgrounds"));
     base

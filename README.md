@@ -64,6 +64,11 @@ journal leaves Explorer unchanged.
 
 SmoothDeck keeps the previous three layouts next to `%LOCALAPPDATA%\SmoothDeck\board.json`
 (or in `SMOOTHDECK_HOME` when set). The newest snapshot is `board.json.1.bak`.
+An explicit path to the default directory uses the default instance lock.
+Relative paths are resolved at startup. Use the same absolute directory for
+recovery commands from another working directory. Close all running instances
+before changing versions or moving a profile.
+
 Unchanged saves do not rotate backups. If an older layout overflows its
 grid, startup moves the overflow to following pages in order and keeps the
 original layout in the backup history. Legacy v1 folders keep their original
