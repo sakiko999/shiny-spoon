@@ -328,6 +328,25 @@
     "evidence": "定时重试失败注册，解锁和 Explorer 重启后重新校验。Windows GNU 全目标 Clippy 与 Wine 通知图标失败、恢复测试通过，实机待验。"
   },
   {
+    "id": "SHELL-008",
+    "milestone": "0.4",
+    "priority": 0,
+    "status": "review",
+    "risk": "L4",
+    "scope": [
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/window.rs",
+      "crates/deck-win/src/guard.rs",
+      "crates/deck-win/src/hotkey.rs",
+      "README.md"
+    ],
+    "depends": [
+      "SHELL-006"
+    ],
+    "accept": "独立注册并路由退出快捷键，注册失败保留系统占用，切换失败保留旧快捷键，退出释放。帮助列出备用退出命令。",
+    "evidence": "Ctrl+Alt+Shift+Q 独立触发退出，冲突提示命令行退路。全目标 Clippy 与 Wine 注册冲突、原键保留测试通过。真实热键待 VM。"
+  },
+  {
     "id": "SHELL-004",
     "milestone": "0.4",
     "priority": 0,

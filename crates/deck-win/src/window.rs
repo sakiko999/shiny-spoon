@@ -1,7 +1,7 @@
 //! Win32 window registration, Desktop Z-order management, system broadcast host,
 //! and unified UI event queue for SmoothDeck.
 
-use crate::hotkey::HOTKEY_ID;
+use crate::hotkey::{ALTERNATE_ID, EXIT_HOTKEY_ID, HOTKEY_ID};
 use crate::shell_native::{self, DesktopAnchor};
 use crate::taskbar_host::{self, TaskbarWindowPair};
 use crate::tray::WM_TRAY;
@@ -507,9 +507,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
             }
             DefWindowProcW(h, msg, w, l)
         }
-        WM_HOTKEY => {
-            if w.0 as i32 == HOTKEY_ID {
-                push_event(WinEvent::Hotkey);
+        WM_HOTKEY if is_host => {
+            match w.0 as i32 {
+                HOTKEY_ID | ALTERNATE_ID => push_event(WinEvent::Hotkey),
+                EXIT_HOTKEY_ID if LIVE_SHELL.get() => push_event(WinEvent::Quit),
+                _ => {}
             }
             LRESULT(0)
         }

@@ -252,9 +252,15 @@ impl App {
         };
 
         let mut hotkey = HotkeyManager::new(host);
-        let _ = hotkey.register(board.settings.hotkey);
-
-        let tip = format!("SmoothDeck ({})", format_hotkey(board.settings.hotkey));
+        if !trial {
+            if let Err(error) = hotkey.register_exit() {
+                crate::report_error(&format!("{error}\n\nThe existing key binding is unchanged. To exit without the tray, run smoothdeck.exe --quit. If Explorer recovery remains pending, run smoothdeck.exe --restore."));
+            }
+        }
+        let tip = match hotkey.register(board.settings.hotkey) {
+            Ok(()) => format!("SmoothDeck ({})", format_hotkey(board.settings.hotkey)),
+            Err(_) => "SmoothDeck (overlay shortcut unavailable)".to_owned(),
+        };
         let tray = TrayIcon::new(host, &tip);
 
         let mut tracker = WindowTracker::new();
@@ -1232,13 +1238,15 @@ impl App {
                 self.dirty = true;
             }
             HitAction::SetHotkey(hk) => {
-                if self.hotkey.register(hk).is_ok() {
-                    self.board.settings.hotkey = hk;
-                    self.tray
-                        .set_tooltip(&format!("SmoothDeck ({})", format_hotkey(hk)));
-                    self.save();
-                    self.dirty = true;
+                if let Err(error) = self.hotkey.register(hk) {
+                    crate::report_error(&error);
+                    return;
                 }
+                self.board.settings.hotkey = hk;
+                self.tray
+                    .set_tooltip(&format!("SmoothDeck ({})", format_hotkey(hk)));
+                self.save();
+                self.dirty = true;
             }
             HitAction::SetGrid(c, r) => {
                 self.board.settings.cols = c;

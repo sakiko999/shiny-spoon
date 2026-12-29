@@ -73,7 +73,8 @@ pub fn usage_text() -> &'static str {
        --recover-layout  Recover a missing or corrupt board from local backups\n\
        --quit      Gracefully exit the running SmoothDeck instance\n\
        --version   Print version information\n\
-       --help      Show this help message"
+       --help      Show this help message\n\
+     Ctrl+Alt+Shift+Q exits normal mode and restores Explorer."
 }
 
 /// Attaches stdout/stderr to the launching terminal when running as a GUI-subsystem binary.

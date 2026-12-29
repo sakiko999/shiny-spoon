@@ -36,6 +36,11 @@ checks actual visibility and the auto-hide flag before clearing the relevant
 part of the journal. An unavailable Explorer or a stopped watcher may still
 require manual recovery.
 
+If the tray is unavailable, press **Ctrl + Alt + Shift + Q** to quit and
+restore Explorer in normal mode. This shortcut is independent of the overlay
+shortcut. If another application has claimed it, SmoothDeck leaves that
+binding intact and shows a warning. Use `smoothdeck.exe --quit` instead.
+
 Run `smoothdeck.exe --restore` from a terminal using the same
 `SMOOTHDECK_HOME` as the original instance. This asks that instance to
 close first. A nonzero exit code means recovery could not be confirmed.
@@ -94,6 +99,7 @@ visibility and taskbar recovery.
 | Input | Action |
 |---|---|
 | `Alt + Space` (default) / Tray Left-Click | Toggle SmoothDeck Overlay ↔ persistent Desktop |
+| `Ctrl + Alt + Shift + Q` | Exit normal mode and restore Explorer |
 | `Win + D` / Taskbar Home or Show Desktop | Show Desktop (reveals SmoothDeck Bento Desktop above `Progman`) |
 | Middle-Click or `Ctrl` + Click Taskbar Home | Summon Overlay and focus Spotlight Search |
 | Right-Click Taskbar Icon / Bar Chrome | Window actions (Focus, Minimize, New Instance, Pin/Unpin, Close) or SmoothDeck menu |
