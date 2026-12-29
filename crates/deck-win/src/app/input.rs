@@ -475,12 +475,18 @@ mod tests {
 
     #[test]
     fn drawers_own_navigation_escape_and_editing_keys() {
-        let edit = DrawerMode::EditItem {
-            loc: deck_core::ItemLocation::Dock { index: 0 },
-            name: "名称".into(),
-            target_summary: String::new(),
-            icon_path: None,
-        };
+        let mut board = deck_core::Board::default();
+        let (page, slot) = deck_core::edit::create_empty_folder(
+            &mut board,
+            0,
+            "名称",
+            deck_core::FolderSize::Medium,
+        );
+        let edit =
+            DrawerMode::edit(&board, deck_core::ItemLocation::PageSlot { page, slot }).unwrap();
+        assert!(
+            matches!(&edit,DrawerMode::EditItem {can_change_icon:false,name,..} if name=="名称")
+        );
         let catalog = DrawerMode::AddApp { page: 1 };
         for mode in [
             &DrawerMode::Settings,

@@ -11,6 +11,7 @@ use crate::background::BackgroundEngine;
 use crate::icons::{monogram_colors, IconStore};
 use crate::text::{snap_dip, LabelSpec, LabelTone, TextEngine, TextSurface, TwoPartLabelSpec};
 use crate::win_util::MonitorInfo;
+use deck_core::edit::{get_app, get_folder, EditTarget};
 use deck_core::layout::{
     pack_page_slots, DrawerMetrics, ScreenLayout, ScreenLayoutOptions, Typography,
 };
@@ -55,11 +56,42 @@ pub enum DrawerMode {
     },
     Settings,
     EditItem {
-        loc: ItemLocation,
+        target: Box<EditTarget>,
+        can_change_icon: bool,
         name: String,
         target_summary: String,
         icon_path: Option<String>,
     },
+}
+
+impl DrawerMode {
+    pub fn edit(board: &Board, loc: ItemLocation) -> Option<Self> {
+        let target = Box::new(EditTarget::capture(board, loc)?);
+        if let Some(app) = get_app(board, loc) {
+            Some(Self::EditItem {
+                target,
+                can_change_icon: true,
+                name: app.name.clone(),
+                target_summary: app.target.display_summary(),
+                icon_path: app.icon_path.clone(),
+            })
+        } else if let ItemLocation::PageSlot { page, slot } = loc {
+            let folder = get_folder(board, page, slot)?;
+            Some(Self::EditItem {
+                target,
+                can_change_icon: false,
+                name: folder.name.clone(),
+                target_summary: format!(
+                    "Folder ({}, {} items)",
+                    folder.size.label(),
+                    folder.items.len()
+                ),
+                icon_path: None,
+            })
+        } else {
+            None
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -2631,9 +2663,11 @@ impl Scene {
                 name,
                 target_summary,
                 icon_path,
+                can_change_icon,
                 ..
             } => {
                 dh.mix_u64(4);
+                dh.mix_bool(*can_change_icon);
                 dh.mix_str(name);
                 dh.mix_str(target_summary);
                 dh.mix_str(icon_path.as_deref().unwrap_or(""));
@@ -3205,6 +3239,7 @@ impl Scene {
                 DrawerMode::EditItem {
                     name,
                     target_summary,
+                    can_change_icon,
                     ..
                 } => {
                     paint_section(p, &mut y, "Display Name");
@@ -3258,23 +3293,24 @@ impl Scene {
                     );
                     y += th + 12.0;
 
-                    let pick_r = rect(pad, y, inner_w, dm.btn_h);
-                    p.fill(pick_r, 10.0, pal.card);
-                    p.stroke(pick_r, 10.0, 1.0, pal.line);
-                    p.text(
-                        "Choose Custom Icon (.png / .ico)",
-                        pick_r,
-                        TextStyle {
-                            size: t.drawer_btn_size,
-                            weight: 600,
-                            align: Align::Center,
-                            color: pal.text,
-                            wrap: false,
-                        },
-                    );
-                    push_hit(&mut local_hits, pick_r, HitAction::PickCustomIcon);
-                    y += dm.btn_h + 12.0;
-
+                    if *can_change_icon {
+                        let pick_r = rect(pad, y, inner_w, dm.btn_h);
+                        p.fill(pick_r, 10.0, pal.card);
+                        p.stroke(pick_r, 10.0, 1.0, pal.line);
+                        p.text(
+                            "Choose Custom Icon (.png / .ico)",
+                            pick_r,
+                            TextStyle {
+                                size: t.drawer_btn_size,
+                                weight: 600,
+                                align: Align::Center,
+                                color: pal.text,
+                                wrap: false,
+                            },
+                        );
+                        push_hit(&mut local_hits, pick_r, HitAction::PickCustomIcon);
+                        y += dm.btn_h + 12.0;
+                    }
                     let bw = (inner_w - 10.0) * 0.5;
                     let save_r = rect(pad, y, bw, dm.btn_h);
                     p.fill(save_r, 10.0, pal.accent);

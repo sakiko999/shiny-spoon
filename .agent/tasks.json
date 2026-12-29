@@ -1426,6 +1426,23 @@
     "evidence": "重排两个同名同 ID 的固定项后，旧操作实测改名、删除均落到 B。新 EditTarget 拒绝变化后的目标。四组核心测试覆盖固定项、单卡、文件夹、子项、重排、空名及图标更新，Windows GNU Clippy 通过。待 Windows 编辑面板验收。"
   },
   {
+    "id": "EDIT-002",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/scene.rs",
+      "crates/deck-win/src/app/input.rs"
+    ],
+    "depends": [
+      "EDIT-001"
+    ],
+    "accept": "编辑面板统一保存及删除时校验原始目标，内容已变化时停止并提示重开。空名保留草稿，文件夹不展示无效图标入口，成功后刷新窗口和搜索结果。",
+    "evidence": "编辑入口持有快照，保存及移除都走目标校验。编辑器空名不关闭，文件夹不提供图标选择。Wine 40 项单测与 Windows GNU Clippy 通过，含重排后编辑、错误索引及文件夹类型检查。待原生键鼠与图标绘制验收。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,

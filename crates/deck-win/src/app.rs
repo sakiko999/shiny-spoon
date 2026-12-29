@@ -35,7 +35,7 @@ use deck_core::assets::{change_background, BackgroundChange};
 use deck_core::edit::{
     add_apps, add_empty_page, change_grid, create_empty_folder, get_app, get_folder,
     pin_app_to_dock, populate_initial_board, reflow_pages, regroup_board_into_folders, remove_item,
-    rename_item, resize_folder,
+    resize_folder, EditError,
 };
 use deck_core::layout::SearchMove;
 use deck_core::model::{
@@ -1490,6 +1490,15 @@ impl App {
             }
             HitAction::RestoreNativeShell => self.restore_and_quit(),
             HitAction::PickCustomIcon => {
+                if !matches!(
+                    self.drawer,
+                    Some(DrawerMode::EditItem {
+                        can_change_icon: true,
+                        ..
+                    })
+                ) {
+                    return;
+                }
                 if let Some(p) = open_file_dialog(
                     self.desktop,
                     "Choose Custom Icon",
@@ -1504,61 +1513,46 @@ impl App {
                     self.dirty = true;
                 }
             }
-            HitAction::SaveItemEdit => {
-                if let Some(DrawerMode::EditItem {
-                    loc,
+            HitAction::SaveItemEdit | HitAction::DeleteEditingItem => {
+                let Some(DrawerMode::EditItem {
+                    target,
                     name,
                     icon_path,
                     ..
-                }) = self.drawer.take()
-                {
-                    rename_item(&mut self.board, loc, &name);
-                    match loc {
-                        ItemLocation::PageSlot { page, slot } => {
-                            if let Some(Slot::App(a)) = self
-                                .board
-                                .pages
-                                .get_mut(page)
-                                .and_then(|p| p.slots.get_mut(slot))
-                            {
-                                a.icon_path = icon_path;
-                                self.icons.invalidate(a);
-                            }
-                        }
-                        ItemLocation::FolderItem { page, folder, item } => {
-                            if let Some(Slot::Folder(f)) = self
-                                .board
-                                .pages
-                                .get_mut(page)
-                                .and_then(|p| p.slots.get_mut(folder))
-                            {
-                                if let Some(a) = f.items.get_mut(item) {
-                                    a.icon_path = icon_path;
-                                    self.icons.invalidate(a);
-                                }
-                            }
-                        }
-                        ItemLocation::Dock { index } => {
-                            if let Some(a) = self.board.dock.get_mut(index) {
-                                a.icon_path = icon_path;
-                                self.icons.invalidate(a);
-                            }
-                        }
+                }) = &self.drawer
+                else {
+                    return;
+                };
+                let result = if action == HitAction::DeleteEditingItem {
+                    target
+                        .remove(&mut self.board)
+                        .then_some(None)
+                        .ok_or(EditError::Changed)
+                } else {
+                    target
+                        .save(&mut self.board, name, icon_path.clone())
+                        .map(Some)
+                };
+                match result {
+                    Err(EditError::EmptyName) => {
+                        crate::report_error("Enter a display name before saving.");
+                        return;
                     }
-                    self.save();
-                    self.refresh_windows();
-                    self.taskbar_dirty = true;
+                    Err(EditError::Changed) => {
+                        crate::report_error("The selected entry changed or moved. Reopen the editor from the entry you want to change.");
+                    }
+                    Ok(updated) => {
+                        if let Some(app) = updated.and_then(|loc| get_app(&self.board, loc)) {
+                            self.icons.invalidate(app);
+                        }
+                        self.save();
+                        self.update_search();
+                        self.refresh_windows();
+                    }
                 }
+                self.drawer = None;
                 self.dirty = true;
-            }
-            HitAction::DeleteEditingItem => {
-                if let Some(DrawerMode::EditItem { loc, .. }) = self.drawer.take() {
-                    remove_item(&mut self.board, loc);
-                    self.save();
-                    self.refresh_windows();
-                    self.taskbar_dirty = true;
-                }
-                self.dirty = true;
+                self.taskbar_dirty = true;
             }
             HitAction::FocusItemName => {}
             HitAction::StepCatalog(delta) => self.step_catalog(delta),
@@ -1615,28 +1609,8 @@ impl App {
                 }
             }
             ContextCmd::EditItem => {
-                if let Some(loc) = target {
-                    if let Some(app) = get_app(&self.board, loc).cloned() {
-                        self.open_drawer(DrawerMode::EditItem {
-                            loc,
-                            name: app.name,
-                            target_summary: app.target.display_summary(),
-                            icon_path: app.icon_path,
-                        });
-                    } else if let ItemLocation::PageSlot { page, slot } = loc {
-                        if let Some(f) = get_folder(&self.board, page, slot) {
-                            self.open_drawer(DrawerMode::EditItem {
-                                loc,
-                                name: f.name.clone(),
-                                target_summary: format!(
-                                    "Folder ({}, {} items)",
-                                    f.size.label(),
-                                    f.items.len()
-                                ),
-                                icon_path: None,
-                            });
-                        }
-                    }
+                if let Some(editor) = target.and_then(|loc| DrawerMode::edit(&self.board, loc)) {
+                    self.open_drawer(editor);
                 }
             }
             ContextCmd::SetFolderSize(sz) => {
@@ -2030,5 +2004,45 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn edit_drawer_keeps_the_original_entry_after_a_taskbar_reorder() {
+        let mut board = Board::default();
+        for key in ["A", "B"] {
+            board.dock.push(AppItem {
+                id: "duplicate".into(),
+                name: "Same".into(),
+                target: deck_core::AppTarget::ShellApp { aumid: key.into() },
+                icon_path: Some("custom.ico".into()),
+                accent_hex: None,
+            });
+        }
+        let loc = ItemLocation::Dock { index: 0 };
+        let mut editor = DrawerMode::edit(&board, loc).unwrap();
+        let DrawerMode::EditItem {
+            target,
+            name,
+            icon_path,
+            can_change_icon,
+            ..
+        } = &mut editor
+        else {
+            panic!("wrong drawer")
+        };
+        assert!(*can_change_icon);
+        assert_eq!(name, "Same");
+        assert_eq!(icon_path.as_deref(), Some("custom.ico"));
+        *name = "Changed".into();
+        *icon_path = Some("new.png".into());
+        board.dock.swap(0, 1);
+        let before = board.clone();
+        assert_eq!(
+            target.save(&mut board, name, icon_path.clone()),
+            Err(EditError::Changed)
+        );
+        assert!(!target.remove(&mut board));
+        assert_eq!(board, before);
+        assert!(DrawerMode::edit(&board, ItemLocation::Dock { index: 2 }).is_none());
     }
 }
