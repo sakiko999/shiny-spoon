@@ -1311,7 +1311,7 @@
     "id": "QA-011",
     "milestone": "0.4",
     "priority": 2,
-    "status": "ready",
+    "status": "done",
     "risk": "L1",
     "scope": [
       "crates/deck-core/tests/folder_cycle_invariants.rs"
@@ -1319,7 +1319,8 @@
     "depends": [
       "QA-001"
     ],
-    "accept": "对不同网格和五种文件夹尺寸循环放缩，含重复应用 ID 和满页前后邻居。按目标的多重集和顺序核对无漏项，重读后无多余布局变动。"
+    "accept": "对不同网格和五种文件夹尺寸循环放缩，含重复应用 ID 和满页前后邻居。按目标的多重集和顺序核对无漏项，重读后无多余布局变动。",
+    "evidence": "crates/deck-core/tests/folder_cycle_invariants.rs"
   },
   {
     "id": "QA-012",
