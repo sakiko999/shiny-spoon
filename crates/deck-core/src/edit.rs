@@ -1053,3 +1053,184 @@ pub fn populate_initial_board(board: &mut Board, discovered: Vec<AppItem>) {
     }
     prune_empty_pages(board);
 }
+
+/// Transient history of layout edits only. Hotkeys, theme, playback and
+/// startup settings have independent side effects and never travel in time.
+pub struct EditHistory {
+    states: VecDeque<(Box<[u8]>, usize)>,
+    cursor: usize,
+}
+
+impl EditHistory {
+    const MAX_BYTES: usize = 8 * 1024 * 1024;
+    const MAX_STATES: usize = 33;
+
+    pub fn new(board: &Board) -> Self {
+        let mut history = Self {
+            states: VecDeque::new(),
+            cursor: 0,
+        };
+        history.record(board, 0);
+        history
+    }
+
+    fn capture(board: &Board) -> Option<Box<[u8]>> {
+        let snapshot = (
+            &board.pages,
+            &board.dock,
+            board.settings.cols,
+            board.settings.rows,
+        );
+        let data = serde_json::to_vec(&snapshot).ok()?;
+        (data.len() <= Self::MAX_BYTES).then(|| data.into_boxed_slice())
+    }
+
+    /// Call once per completed gesture. A no-op save must preserve redo.
+    pub fn record(&mut self, board: &Board, page: usize) {
+        let Some(snapshot) = Self::capture(board) else {
+            self.states.clear();
+            self.cursor = 0;
+            return;
+        };
+        let page = page.min(board.pages.len().saturating_sub(1));
+        if let Some((current, view)) = self.states.get_mut(self.cursor) {
+            if *current == snapshot {
+                *view = page;
+                return;
+            }
+        }
+        self.states.truncate(self.cursor + 1);
+        self.states.push_back((snapshot, page));
+        let mut bytes: usize = self.states.iter().map(|state| state.0.len()).sum();
+        while self.states.len() > Self::MAX_STATES || bytes > Self::MAX_BYTES {
+            bytes -= self.states.pop_front().unwrap().0.len();
+        }
+        self.cursor = self.states.len() - 1;
+    }
+
+    fn restore(&mut self, board: &mut Board, index: usize) -> Option<usize> {
+        let (bytes, page) = self.states.get(index)?;
+        if Self::capture(board)? != self.states.get(self.cursor)?.0 {
+            return None;
+        }
+        let (pages, dock, cols, rows) = serde_json::from_slice(bytes).ok()?;
+        board.pages = pages;
+        board.dock = dock;
+        board.settings.cols = cols;
+        board.settings.rows = rows;
+        self.cursor = index;
+        Some(*page)
+    }
+
+    pub fn undo(&mut self, board: &mut Board) -> Option<usize> {
+        self.restore(board, self.cursor.checked_sub(1)?)
+    }
+
+    pub fn redo(&mut self, board: &mut Board) -> Option<usize> {
+        self.restore(board, self.cursor + 1)
+    }
+}
+
+#[cfg(test)]
+mod history_tests {
+    use super::*;
+    use crate::{AppTarget, ThemeMode};
+
+    fn app(name: &str) -> AppItem {
+        AppItem {
+            id: "reused".into(),
+            name: name.into(),
+            target: AppTarget::ShellApp { aumid: name.into() },
+            icon_path: None,
+            accent_hex: None,
+        }
+    }
+
+    #[test]
+    fn undo_and_redo_preserve_exact_positions_after_merge_move_and_split() {
+        let mut board = Board::default();
+        board.pages[0].slots = ["One", "Two", "Three"]
+            .map(|name| Slot::App(app(name)))
+            .into();
+        let mut history = EditHistory::new(&board);
+        let mut states = vec![board.clone()];
+        let (p, f) = merge_into_folder(
+            &mut board,
+            ItemLocation::PageSlot { page: 0, slot: 1 },
+            0,
+            0,
+            "组",
+        )
+        .unwrap();
+        history.record(&board, p);
+        states.push(board.clone());
+        assert!(extract_from_folder(&mut board, p, f, 0, 0, 2));
+        history.record(&board, 0);
+        states.push(board.clone());
+        assert!(move_to_dock(
+            &mut board,
+            ItemLocation::PageSlot { page: 0, slot: 0 },
+            0
+        ));
+        history.record(&board, 0);
+        states.push(board.clone());
+        let next = add_empty_page(&mut board);
+        change_grid(&mut board, next, 5, 4);
+        history.record(&board, next);
+        states.push(board.clone());
+        for state in states.iter().rev().skip(1) {
+            assert!(history.undo(&mut board).is_some());
+            assert_eq!(&board, state);
+            history.record(&board, 0);
+        }
+        assert_eq!(history.undo(&mut board), None);
+        for state in states.iter().skip(1) {
+            assert!(history.redo(&mut board).is_some());
+            assert_eq!(&board, state);
+        }
+        assert_eq!(history.redo(&mut board), None);
+    }
+
+    #[test]
+    fn history_does_not_roll_back_appearance_or_overwrite_unknown_changes() {
+        let mut board = Board::default();
+        let mut h = EditHistory::new(&board);
+        board.dock.push(app("First"));
+        h.record(&board, 0);
+        board.settings.theme = ThemeMode::Light;
+        board.background.dim_opacity = 0.6;
+        h.record(&board, 0);
+        assert_eq!(h.undo(&mut board), Some(0));
+        assert!(board.dock.is_empty());
+        assert_eq!(board.settings.theme, ThemeMode::Light);
+        assert_eq!(board.background.dim_opacity, 0.6);
+        board.dock.push(app("Branch"));
+        h.record(&board, 0);
+        assert_eq!(h.redo(&mut board), None);
+        board.dock.push(app("Unknown"));
+        let before = board.clone();
+        assert_eq!(h.undo(&mut board), None);
+        assert_eq!(board, before);
+    }
+
+    #[test]
+    fn history_is_bounded_and_never_jumps_across_an_oversized_state() {
+        let mut board = Board::default();
+        let mut h = EditHistory::new(&board);
+        for i in 0..100 {
+            board.pages[0].id = i.to_string();
+            h.record(&board, 999);
+        }
+        let mut n = 0;
+        while h.undo(&mut board).is_some() {
+            n += 1;
+        }
+        assert_eq!(n, 32);
+        board.pages[0].id = "a".repeat(EditHistory::MAX_BYTES + 1);
+        h.record(&board, 0);
+        board.pages[0].id = "small".into();
+        h.record(&board, 0);
+        assert_eq!(h.undo(&mut board), None);
+        assert_eq!(h.redo(&mut board), None);
+    }
+}

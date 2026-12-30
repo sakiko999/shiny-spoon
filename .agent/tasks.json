@@ -2023,13 +2023,14 @@
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-core/src/edit.rs"
     ],
     "depends": [],
-    "accept": "移动、合并、拆分可撤销重做"
+    "accept": "移动、合并、拆分可撤销重做",
+    "evidence": "在 Linux 与 Wine 下用重复 ID、跨位置移动、合并、拆分、网格和分支回退验证，三组测试通过。最多 32 次回退，快照总量 8 MiB，超限时放弃历史以防跨越未记录的改动。待桌面体验复核。"
   },
   {
     "id": "UX-009",
