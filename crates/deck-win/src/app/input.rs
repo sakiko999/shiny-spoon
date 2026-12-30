@@ -1,7 +1,6 @@
 //! Event dispatch, keyboard editing and file drops.
 
 use super::{read_local_clock, App, PressKind};
-use crate::apps::resolve_dropped_path;
 use crate::scene::{DrawerMode, HitAction};
 use crate::shell_native;
 use crate::win_util::startup_enabled;
@@ -391,7 +390,7 @@ impl App {
             }
             return;
         }
-        self.add_desktop_apps(paths.iter().filter_map(|p| resolve_dropped_path(p)));
+        self.import_shortcuts(&paths);
     }
 
     fn on_timer(&mut self, id: usize) {

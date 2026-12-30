@@ -527,6 +527,15 @@ pub struct ImportReport {
     pub invalid: usize,
 }
 
+impl ImportReport {
+    pub fn summary(&self) -> Option<String> {
+        let (added, duplicates, invalid) = (self.items.len(), self.duplicates, self.invalid);
+        (added > 1 || duplicates > 0 || invalid > 0).then(|| {
+            format!("Added {added}   •   Already present {duplicates}   •   Invalid {invalid}")
+        })
+    }
+}
+
 /// The board is borrowed read-only. The caller saves all accepted targets once.
 pub fn import_paths(board: &deck_core::Board, paths: &[std::path::PathBuf]) -> ImportReport {
     let mut known = deck_core::edit::all_board_keys(board);
@@ -964,5 +973,35 @@ mod import_tests {
             assert!(resolve_dropped_path(&original).is_none());
             CoUninitialize();
         }
+    }
+}
+
+#[cfg(test)]
+mod import_summary_tests {
+    use super::*;
+    #[test]
+    fn a_single_success_is_quiet_but_failures_and_duplicates_are_reported() {
+        let mut report = ImportReport::default();
+        assert_eq!(report.summary(), None);
+        report.invalid = 1;
+        assert_eq!(
+            report.summary().unwrap(),
+            "Added 0   •   Already present 0   •   Invalid 1"
+        );
+        report.duplicates = 3;
+        assert!(report.summary().unwrap().contains("Already present 3"));
+        report.items.push(AppItem {
+            id: "a".into(),
+            name: "x".into(),
+            target: AppTarget::ShellApp { aumid: "x".into() },
+            icon_path: None,
+            accent_hex: None,
+        });
+        assert!(report.summary().unwrap().contains("Added 1"));
+        report.invalid = 0;
+        report.duplicates = 0;
+        assert_eq!(report.summary(), None);
+        report.items.push(report.items[0].clone());
+        assert!(report.summary().unwrap().contains("Added 2"));
     }
 }

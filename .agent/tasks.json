@@ -2259,7 +2259,7 @@
     "id": "UX-012",
     "milestone": "0.5",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-win/src/app.rs",
@@ -2269,7 +2269,8 @@
     "depends": [
       "UX-006"
     ],
-    "accept": "接入多文件拖入导入报告，一次提交有效项，展示重复和失败计数，保留背景工作室入口。"
+    "accept": "接入多文件拖入导入报告，一次提交有效项，展示重复和失败计数，保留背景工作室入口。",
+    "evidence": "Wine 通过导入报告、重复项及背景导入测试。对话框和拖放使用同一路径，只批量或异常时显示计数，背景工作室单独处理。"
   },
   {
     "id": "UX-013",
@@ -2303,6 +2304,22 @@
     ],
     "accept": "所有落点预览跟随实际释放判定，切页、取消和捕获丢失清空。",
     "evidence": "Wine 通过落点、重复固定、文件夹、跨页和捕获丢失回归。仅目标改变时模拟，松手重新命中，取消或翻页清理。实机动画待验收。"
+  },
+  {
+    "id": "UX-015",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/window.rs",
+      "crates/deck-win/src/app/input.rs",
+      "crates/deck-win/src/apps.rs"
+    ],
+    "depends": [
+      "UX-006"
+    ],
+    "accept": "按文件数量和总路径长度限制原生投递，一次拒绝畸形或过大输入，避免对不完整路径执行导入。"
   },
   {
     "id": "SPACE-001",

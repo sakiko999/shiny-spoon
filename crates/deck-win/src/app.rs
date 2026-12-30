@@ -6,7 +6,7 @@ mod input;
 mod navigation;
 mod taskbar_input;
 
-use crate::apps::{discover_installed_apps, launch_app, resolve_dropped_path};
+use crate::apps::{discover_installed_apps, import_paths, launch_app};
 use crate::hotkey::HotkeyManager;
 use crate::icons::IconStore;
 use crate::power::BackgroundPolicy;
@@ -1382,6 +1382,31 @@ impl App {
         }
     }
 
+    fn import_shortcuts(&mut self, paths: &[std::path::PathBuf]) {
+        use windows::core::{w, HSTRING};
+        use windows::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONINFORMATION};
+        let report = import_paths(&self.board, paths);
+        let summary = report.summary();
+        let invalid = report.invalid > 0;
+        self.add_desktop_apps(report.items);
+        if let Some(mut message) = summary {
+            if invalid {
+                message.push_str("\n\nCheck that files and shortcut targets exist. Internet shortcuts require HTTP or HTTPS.");
+            }
+            if self.save_warned {
+                message.push_str("\n\nYour current changes are not saved to the layout file.");
+            }
+            unsafe {
+                let _ = MessageBoxW(
+                    Some(crate::win_util::hwnd(self.desktop)),
+                    &HSTRING::from(message),
+                    w!("SmoothDeck • Import"),
+                    MB_ICONINFORMATION,
+                );
+            }
+        }
+    }
+
     fn add_desktop_apps(&mut self, items: impl IntoIterator<Item = AppItem>) {
         let mut batch = items.into_iter().peekable();
         if batch.peek().is_none() {
@@ -1489,9 +1514,7 @@ impl App {
                         ("All Files", "*.*"),
                     ],
                 ) {
-                    if let Some(item) = resolve_dropped_path(&path) {
-                        self.add_desktop_apps([item]);
-                    }
+                    self.import_shortcuts(&[path]);
                 }
             }
             HitAction::NewFolderCard => {
