@@ -84,6 +84,9 @@ impl App {
     }
 
     pub(super) fn handle_event(&mut self, ev: WinEvent) {
+        if self.route_overview(&ev) {
+            return;
+        }
         if matches!(
             &ev,
             WinEvent::Press(..)
@@ -602,5 +605,199 @@ mod history_shortcut_tests {
         assert_eq!(history_shortcut(0x59, true, false, false), Some(true));
         assert_eq!(history_shortcut(0x59, true, false, true), None);
         assert_eq!(history_shortcut(0x58, true, false, false), None);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OverviewAction {
+    Preview(usize),
+    Select(usize),
+    Cancel,
+    Ignore,
+}
+
+fn overview_action(
+    grid: &crate::scene::OverviewLayout,
+    selected: usize,
+    event: &WinEvent,
+) -> OverviewAction {
+    use OverviewAction::*;
+    let end = grid.count.saturating_sub(1);
+    let advance = |by: isize| Preview(selected.saturating_add_signed(by).min(end));
+    match event {
+        WinEvent::KeyDown(0x1b | 0x72 | 0x08) => Cancel,
+        WinEvent::KeyDown(0x0d) => Select(selected),
+        WinEvent::KeyDown(0x25) => advance(-1),
+        WinEvent::KeyDown(0x27 | 0x09) => advance(1),
+        WinEvent::KeyDown(0x26) => advance(-(grid.cols as isize)),
+        WinEvent::KeyDown(0x28) => advance(grid.cols as isize),
+        WinEvent::KeyDown(0x21) => advance(-(grid.capacity as isize)),
+        WinEvent::KeyDown(0x22) => advance(grid.capacity as isize),
+        WinEvent::KeyDown(0x24) => Preview(0),
+        WinEvent::KeyDown(0x23) => Preview(end),
+        WinEvent::Wheel(delta, _) if *delta != 0 => advance(-(delta.signum() as isize)),
+        // Accept digits on WM_CHAR, never on keydown. Otherwise the following
+        // WM_CHAR would type the chosen page number into desktop search.
+        WinEvent::Char(c @ '1'..='9') => {
+            let index = (*c as u8 - b'1') as usize;
+            if index < grid.count {
+                Select(index)
+            } else {
+                Ignore
+            }
+        }
+        _ => Ignore,
+    }
+}
+
+impl App {
+    fn finish_overview(&mut self, page: Option<usize>) {
+        self.overview = None;
+        self.overview_press = None;
+        if let Some(page) = page.filter(|p| *p < self.board.pages.len()) {
+            if page != self.current_page {
+                self.current_page = page;
+                self.focus_first_tile();
+            }
+        }
+        self.dirty = true;
+    }
+
+    fn route_overview(&mut self, event: &WinEvent) -> bool {
+        use crate::scene::{OverviewHit, OverviewLayout};
+        use crate::window::MouseBtn;
+        let Some(selected) = self.overview else {
+            let trigger = matches!(
+                event,
+                WinEvent::KeyDown(0x72) | WinEvent::Press(MouseBtn::Middle, ..)
+            );
+            if !trigger
+                || self.session_locked
+                || self.board.pages.is_empty()
+                || self.is_typing()
+                || self.drawer.is_some()
+                || self.open_folder.is_some()
+                || self.context_menu.is_some()
+                || self.dragging.is_some()
+                || self.dim_drag_origin.is_some()
+                || self.pending_press.is_some()
+                || self.taskbar_list_open()
+                || self.tb_pin_drag.is_some()
+                || self.pending_tb_press.is_some()
+            {
+                return false;
+            }
+            self.overview = Some(self.current_page);
+            self.overview_press = None;
+            self.scene.set_hover(None, self.motion());
+            self.dirty = true;
+            return true;
+        };
+        let grid = OverviewLayout::new(&self.scene.layout, self.board.pages.len(), selected);
+        let hit =
+            |x: i32, y: i32| grid.hit(x as f32 / self.scene.scale, y as f32 / self.scene.scale);
+        let action = match event {
+            WinEvent::Press(MouseBtn::Left, x, y) => {
+                self.overview_press = hit(*x, *y);
+                return true;
+            }
+            WinEvent::Release(MouseBtn::Left, x, y) => {
+                let target = self
+                    .overview_press
+                    .take()
+                    .filter(|t| Some(*t) == hit(*x, *y));
+                match target {
+                    Some(OverviewHit::Page(page)) => OverviewAction::Select(page),
+                    Some(OverviewHit::Previous) => {
+                        OverviewAction::Preview(grid.first.saturating_sub(grid.capacity))
+                    }
+                    Some(OverviewHit::Next) => OverviewAction::Preview(grid.first + grid.capacity),
+                    Some(OverviewHit::Close) => OverviewAction::Cancel,
+                    None => OverviewAction::Ignore,
+                }
+            }
+            WinEvent::Press(..) => OverviewAction::Cancel,
+            WinEvent::Move(..) | WinEvent::Leave | WinEvent::Release(..) => return true,
+            WinEvent::KeyDown(_) | WinEvent::Char(_) | WinEvent::Wheel(..) => {
+                overview_action(&grid, selected, event)
+            }
+            WinEvent::TaskbarPress(..)
+            | WinEvent::TaskbarWheel(_)
+            | WinEvent::DesktopCaptureLost
+            | WinEvent::Hotkey
+            | WinEvent::ToggleRequest
+            | WinEvent::TrayLeftClick
+            | WinEvent::TrayRightClick
+            | WinEvent::MenuCommand(_)
+            | WinEvent::SessionLocked(true)
+            | WinEvent::SettingChanged
+            | WinEvent::DpiChanged
+            | WinEvent::DisplayChanged
+            | WinEvent::Deactivated
+            | WinEvent::DropFiles(_)
+            | WinEvent::AppBarFullscreen(true) => {
+                self.finish_overview(None);
+                return false;
+            }
+            _ => return false,
+        };
+        match action {
+            OverviewAction::Cancel => self.finish_overview(None),
+            OverviewAction::Select(page) => self.finish_overview(Some(page)),
+            OverviewAction::Preview(page) => {
+                self.overview_press = None;
+                self.overview = Some(page.min(grid.count.saturating_sub(1)));
+                self.dirty |= page != selected;
+            }
+            OverviewAction::Ignore => {}
+        }
+        true
+    }
+}
+
+#[cfg(test)]
+mod overview_input_tests {
+    use super::*;
+    use crate::scene::OverviewLayout;
+    use deck_core::layout::ScreenLayout;
+    use OverviewAction::*;
+
+    #[test]
+    fn overview_does_not_commit_on_keydown_or_cancel() {
+        let grid = OverviewLayout::new(&ScreenLayout::compute(1366., 768., 6, 4, 64., 0, 3), 3, 0);
+        assert_eq!(overview_action(&grid, 0, &WinEvent::KeyDown(0x33)), Ignore);
+        assert_eq!(overview_action(&grid, 0, &WinEvent::Char('3')), Select(2));
+        assert_eq!(overview_action(&grid, 0, &WinEvent::Char('4')), Ignore);
+        assert_eq!(
+            overview_action(&grid, 0, &WinEvent::KeyDown(0x27)),
+            Preview(1)
+        );
+        assert_eq!(overview_action(&grid, 1, &WinEvent::KeyDown(0x1b)), Cancel);
+        assert_eq!(
+            overview_action(&grid, 2, &WinEvent::KeyDown(0x0d)),
+            Select(2)
+        );
+        assert_eq!(
+            overview_action(&grid, 2, &WinEvent::Wheel(-120, false)),
+            Preview(2)
+        );
+    }
+
+    #[test]
+    fn overview_tail_group_keeps_every_page_reachable() {
+        let layout = ScreenLayout::compute(1280., 720., 6, 4, 64., 0, 31);
+        let mut selected = 0;
+        for _ in 0..32 {
+            let grid = OverviewLayout::new(&layout, 31, selected);
+            if let Preview(n) = overview_action(&grid, selected, &WinEvent::KeyDown(0x22)) {
+                selected = n
+            }
+        }
+        assert_eq!(selected, 30);
+        let grid = OverviewLayout::new(&layout, 31, selected);
+        assert_eq!(
+            overview_action(&grid, selected, &WinEvent::KeyDown(0x24)),
+            Preview(0)
+        );
     }
 }

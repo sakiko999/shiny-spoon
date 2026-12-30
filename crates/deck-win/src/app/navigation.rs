@@ -164,6 +164,10 @@ impl App {
         self.dirty = true;
     }
 
+    pub(super) fn focus_first_tile(&mut self) {
+        self.set_focus(self.visible_targets().first().map(|v| v.0));
+    }
+
     pub(super) fn navigation_key(&mut self, vk: u16) -> bool {
         if self.session_locked || !matches!(vk, 0x08 | 0x09 | 0x0d | 0x1b | 0x21..=0x28 | 0x5d) {
             return false;

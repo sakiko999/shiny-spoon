@@ -2279,7 +2279,7 @@
     "id": "UX-013",
     "milestone": "0.5",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L2",
     "scope": [
       "crates/deck-win/src/app",
@@ -2289,7 +2289,8 @@
     "depends": [
       "UX-007"
     ],
-    "accept": "为总览接入键盘、点击和失焦处理。对比三页直达和分页路径，关闭后恢复焦点。"
+    "accept": "为总览接入键盘、点击和失焦处理。对比三页直达和分页路径，关闭后恢复焦点。",
+    "evidence": "Wine 通过 F3 总览几何、键盘取消、数字键防串入和尾组可达性回归，Esc 保留原页和键盘选中项。实测清单见 tests/windows/overview.md。"
   },
   {
     "id": "UX-014",

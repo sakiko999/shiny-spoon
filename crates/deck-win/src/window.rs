@@ -812,6 +812,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
             if TEXT_INPUT.with_borrow(|input| input.composing) {
                 return DefWindowProcW(h, msg, w, l);
             }
+            // Function-key toggles should not repeat while the key is held.
+            if w.0 == 0x72 && (msg == WM_SYSKEYDOWN || l.0 & (1 << 30) != 0) {
+                return DefWindowProcW(h, msg, w, l);
+            }
             push_event(WinEvent::KeyDown(w.0 as u16));
             LRESULT(0)
         }
