@@ -813,8 +813,11 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
             if TEXT_INPUT.with_borrow(|input| input.composing) {
                 return DefWindowProcW(h, msg, w, l);
             }
-            // Function-key toggles should not repeat while the key is held.
-            if w.0 == 0x72 && (msg == WM_SYSKEYDOWN || l.0 & (1 << 30) != 0) {
+            // A held Return must not open a card search and launch its first
+            // result. Space still delivers WM_CHAR while editing ordinary text.
+            if (matches!(w.0, 0x72 | 0x75) && msg == WM_SYSKEYDOWN)
+                || (matches!(w.0, 0x72 | 0x75 | 0x0d | 0x20) && l.0 & (1 << 30) != 0)
+            {
                 return DefWindowProcW(h, msg, w, l);
             }
             push_event(WinEvent::KeyDown(w.0 as u16));
@@ -982,6 +985,24 @@ mod tests {
         assert!(matches!(next_event(), Some(WinEvent::Char('🧭'))));
         assert!(next_event().is_none());
         DESKTOP_HWND.set(0);
+    }
+
+    #[test]
+    fn modal_keys_do_not_repeat_or_handle_alt_function_keys() {
+        DESKTOP_HWND.set(42);
+        unsafe {
+            for key in [0x72, 0x75, 0x0d, 0x20] {
+                wnd_proc(hwnd(42), WM_KEYDOWN, WPARAM(key), LPARAM(1 << 30));
+            }
+            for key in [0x72, 0x75] {
+                wnd_proc(hwnd(42), WM_SYSKEYDOWN, WPARAM(key), LPARAM(0));
+            }
+            assert!(next_event().is_none());
+            wnd_proc(hwnd(42), WM_KEYDOWN, WPARAM(0x75), LPARAM(0));
+        }
+        DESKTOP_HWND.set(0);
+        assert!(matches!(next_event(), Some(WinEvent::KeyDown(0x75))));
+        assert!(next_event().is_none());
     }
 
     #[test]

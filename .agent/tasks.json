@@ -2491,7 +2491,7 @@
     "id": "EXT-001",
     "milestone": "0.7-0.9",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates"
@@ -2499,7 +2499,8 @@
     "depends": [
       "SPACE-001"
     ],
-    "accept": "声明式组件拒绝越权路径、过大资源和未知版本"
+    "accept": "声明式组件拒绝越权路径、过大资源和未知版本",
+    "evidence": "Wine 执行 deck-win 全部 90 项测试通过，Windows 全目标 Clippy 无警告。覆盖小屏和放大字体命中区域、按键防重与清单翻页。原生渲染、读屏与交互留待桌面复核。"
   },
   {
     "id": "EXT-002",

@@ -1,6 +1,7 @@
 //! Main application state machine coordinating SmoothDeck's persistent Windows 11
 //! Bento Desktop, floating Glass Taskbar, live window tracker, and native shell takeover.
 
+mod cards;
 mod desktop_input;
 mod input;
 mod navigation;
@@ -18,10 +19,10 @@ use crate::taskbar_host::TaskbarWindowPair;
 use crate::taskbar_ui::{TaskbarRenderState, TaskbarUi};
 use crate::tray::{
     TrayIcon, CMD_BG_AURORA, CMD_BG_CRYSTAL, CMD_BG_CYBER, CMD_BG_GLASS, CMD_BG_LIVE,
-    CMD_BG_NEBULA, CMD_BG_STUDIO, CMD_EDIT, CMD_QUIT, CMD_RESCAN, CMD_RESTORE_SHELL, CMD_SETTINGS,
-    CMD_STARTUP, CMD_THEME_EXPORT, CMD_THEME_IMPORT, CMD_THEME_RESET, CMD_THEME_RESTORE,
-    CMD_TOGGLE, CMD_WORKSPACE_CAPTURE, CMD_WORKSPACE_KEEP, CMD_WORKSPACE_PREVIEW,
-    CMD_WORKSPACE_RESTORE,
+    CMD_BG_NEBULA, CMD_BG_STUDIO, CMD_CARDS_EXPORT, CMD_CARDS_INSTALL, CMD_CARDS_REMOVE,
+    CMD_CARDS_SHOW, CMD_EDIT, CMD_QUIT, CMD_RESCAN, CMD_RESTORE_SHELL, CMD_SETTINGS, CMD_STARTUP,
+    CMD_THEME_EXPORT, CMD_THEME_IMPORT, CMD_THEME_RESET, CMD_THEME_RESTORE, CMD_TOGGLE,
+    CMD_WORKSPACE_CAPTURE, CMD_WORKSPACE_KEEP, CMD_WORKSPACE_PREVIEW, CMD_WORKSPACE_RESTORE,
 };
 use crate::win_tracker::{self, TrackerEvent, WindowTracker};
 use crate::win_util::{
@@ -182,6 +183,8 @@ pub struct App {
 
     // Desktop interactive state
     current_page: usize,
+    cards: Option<deck_core::cards::CardFile>,
+    card_view: Option<crate::scene::CardView>,
     overview: Option<usize>,
     overview_press: Option<crate::scene::OverviewHit>,
     key_focus: Option<navigation::Focus>,
@@ -376,6 +379,12 @@ impl App {
             zorder_followups_left: 0,
             shell_followups_left: 0,
             current_page,
+            cards: deck_core::cards::CardFile::open(
+                &crate::win_util::profile_dir().join("cards-state.json"),
+            )
+            .map_err(|e| eprintln!("Cannot load cards: {e}"))
+            .ok(),
+            card_view: None,
             overview: None,
             overview_press: None,
             key_focus: None,
@@ -734,15 +743,20 @@ impl App {
             .as_ref()
             .and_then(|d| d.preview?.1)
             .or_else(|| self.focus_bounds());
-        if !self
-            .scene
-            .set_overview(self.overview, &self.board, &mut self.icons)
-        {
+        let shown = if let (Some(file), Some(view)) = (&self.cards, self.card_view) {
+            self.scene.set_cards(file, view)
+        } else {
+            self.scene
+                .set_overview(self.overview, &self.board, &mut self.icons)
+        };
+        if !shown {
+            self.card_view = None;
             self.overview = None;
             self.overview_press = None;
         }
-        self.scene
-            .set_focus_bounds(marker.filter(|_| self.overview.is_none()));
+        self.scene.set_focus_bounds(
+            marker.filter(|_| self.overview.is_none() && self.card_view.is_none()),
+        );
         self.update_frame_timer();
     }
 
@@ -1405,6 +1419,9 @@ impl App {
                 self.board.settings.launch_at_startup = next;
                 self.save();
                 self.dirty = true;
+            }
+            CMD_CARDS_SHOW | CMD_CARDS_INSTALL | CMD_CARDS_EXPORT | CMD_CARDS_REMOVE => {
+                self.cards_command(cmd)
             }
             CMD_WORKSPACE_PREVIEW
             | CMD_WORKSPACE_CAPTURE

@@ -28,6 +28,11 @@ pub const CMD_SETTINGS: usize = 1005;
 pub const CMD_QUIT: usize = 1006;
 pub const CMD_RESTORE_SHELL: usize = 1007;
 
+pub const CMD_CARDS_SHOW: usize = 1030;
+pub const CMD_CARDS_INSTALL: usize = 1031;
+pub const CMD_CARDS_EXPORT: usize = 1032;
+pub const CMD_CARDS_REMOVE: usize = 1033;
+
 pub const CMD_WORKSPACE_PREVIEW: usize = 1020;
 pub const CMD_WORKSPACE_CAPTURE: usize = 1021;
 pub const CMD_WORKSPACE_RESTORE: usize = 1022;
@@ -172,6 +177,16 @@ impl TrayIcon {
                 CMD_STARTUP,
                 w!("Launch at Startup"),
             );
+            if let Ok(cards) = CreatePopupMenu() {
+                let _ = AppendMenuW(cards, MF_STRING, CMD_CARDS_SHOW, w!("Show cards\tF6"));
+                let _ = AppendMenuW(cards, MF_SEPARATOR, 0, None);
+                let _ = AppendMenuW(cards, MF_STRING, CMD_CARDS_INSTALL, w!("Install cards..."));
+                let _ = AppendMenuW(cards, MF_STRING, CMD_CARDS_EXPORT, w!("Export cards..."));
+                let _ = AppendMenuW(cards, MF_STRING, CMD_CARDS_REMOVE, w!("Remove cards..."));
+                if AppendMenuW(menu, MF_POPUP, cards.0 as usize, w!("Cards")).is_err() {
+                    let _ = DestroyMenu(cards);
+                }
+            }
             if let Ok(workspaces) = CreatePopupMenu() {
                 let _ = AppendMenuW(
                     workspaces,

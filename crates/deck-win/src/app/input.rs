@@ -84,7 +84,7 @@ impl App {
     }
 
     pub(super) fn handle_event(&mut self, ev: WinEvent) {
-        if self.route_overview(&ev) {
+        if self.route_cards(&ev) || self.route_overview(&ev) {
             return;
         }
         if matches!(
@@ -650,7 +650,43 @@ fn overview_action(
     }
 }
 
+pub(super) fn dismiss_panel(event: &WinEvent) -> bool {
+    matches!(
+        event,
+        WinEvent::TaskbarPress(..)
+            | WinEvent::TaskbarWheel(_)
+            | WinEvent::DesktopCaptureLost
+            | WinEvent::Hotkey
+            | WinEvent::ToggleRequest
+            | WinEvent::TrayLeftClick
+            | WinEvent::TrayRightClick
+            | WinEvent::MenuCommand(_)
+            | WinEvent::SessionLocked(true)
+            | WinEvent::SettingChanged
+            | WinEvent::DpiChanged
+            | WinEvent::DisplayChanged
+            | WinEvent::Deactivated
+            | WinEvent::DropFiles(_)
+            | WinEvent::AppBarFullscreen(true)
+    )
+}
+
 impl App {
+    pub(super) fn can_show_panel(&self) -> bool {
+        !(self.session_locked
+            || self.board.pages.is_empty()
+            || self.is_typing()
+            || self.drawer.is_some()
+            || self.open_folder.is_some()
+            || self.context_menu.is_some()
+            || self.dragging.is_some()
+            || self.dim_drag_origin.is_some()
+            || self.pending_press.is_some()
+            || self.taskbar_list_open()
+            || self.tb_pin_drag.is_some()
+            || self.pending_tb_press.is_some())
+    }
+
     fn finish_overview(&mut self, page: Option<usize>) {
         self.overview = None;
         self.overview_press = None;
@@ -671,20 +707,7 @@ impl App {
                 event,
                 WinEvent::KeyDown(0x72) | WinEvent::Press(MouseBtn::Middle, ..)
             );
-            if !trigger
-                || self.session_locked
-                || self.board.pages.is_empty()
-                || self.is_typing()
-                || self.drawer.is_some()
-                || self.open_folder.is_some()
-                || self.context_menu.is_some()
-                || self.dragging.is_some()
-                || self.dim_drag_origin.is_some()
-                || self.pending_press.is_some()
-                || self.taskbar_list_open()
-                || self.tb_pin_drag.is_some()
-                || self.pending_tb_press.is_some()
-            {
+            if !trigger || !self.can_show_panel() {
                 return false;
             }
             self.overview = Some(self.current_page);
@@ -721,21 +744,7 @@ impl App {
             WinEvent::KeyDown(_) | WinEvent::Char(_) | WinEvent::Wheel(..) => {
                 overview_action(&grid, selected, event)
             }
-            WinEvent::TaskbarPress(..)
-            | WinEvent::TaskbarWheel(_)
-            | WinEvent::DesktopCaptureLost
-            | WinEvent::Hotkey
-            | WinEvent::ToggleRequest
-            | WinEvent::TrayLeftClick
-            | WinEvent::TrayRightClick
-            | WinEvent::MenuCommand(_)
-            | WinEvent::SessionLocked(true)
-            | WinEvent::SettingChanged
-            | WinEvent::DpiChanged
-            | WinEvent::DisplayChanged
-            | WinEvent::Deactivated
-            | WinEvent::DropFiles(_)
-            | WinEvent::AppBarFullscreen(true) => {
+            event if dismiss_panel(event) => {
                 self.finish_overview(None);
                 return false;
             }
