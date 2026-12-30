@@ -11,6 +11,7 @@ pub mod shell;
 pub mod store;
 pub mod taskbar;
 pub mod theme;
+pub mod workspace;
 
 pub use model::*;
 pub use smooth_motion as motion;

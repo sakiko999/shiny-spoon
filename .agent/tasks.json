@@ -2431,6 +2431,59 @@
     "accept": "同一台设备对比工作区预览、应用、恢复记录，验证断屏、失效目标、手动移动和局部失败。"
   },
   {
+    "id": "SPACE-003",
+    "milestone": "0.6",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-core/src/workspace.rs",
+      "crates/deck-core/src/workspace",
+      "crates/deck-core/src/lib.rs",
+      "crates/deck-core/tests/workspace.rs"
+    ],
+    "depends": [
+      "UX-005"
+    ],
+    "accept": "受限 JSON 描述窗口、显示器和万分比几何。规划不写文件，拒绝模糊目标及无效尺寸，支持归一化导出、离线重放与断屏回退。",
+    "evidence": "4 组核心测试通过，验证负坐标工作区、断屏回退、受保护及重复窗口、离线预览、捕获和非法输入。"
+  },
+  {
+    "id": "SPACE-004",
+    "milestone": "0.6",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src/workspace.rs",
+      "crates/deck-core/src/workspace",
+      "crates/deck-core/tests/workspace_transactions.rs"
+    ],
+    "depends": [
+      "SPACE-003"
+    ],
+    "accept": "首个移动前持久化恢复记录，核对窗口身份与实测，局部失败逆序回退；恢复不重写用户后来改变的坐标。"
+  },
+  {
+    "id": "SPACE-005",
+    "milestone": "0.6",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/workspaces.rs",
+      "crates/deck-win/src/win_util.rs",
+      "crates/deck-win/src/win_tracker.rs",
+      "crates/deck-win/src/guard.rs",
+      "crates/deck-win/src/main.rs",
+      "crates/deck-win/src/configuration.rs"
+    ],
+    "depends": [
+      "SPACE-004"
+    ],
+    "accept": "Win32 适配器只识别可移动的用户窗口；不激活、不启动或关闭程序，检查所有权、进程创建时间和位置，隔离离线规划与原生应用命令。"
+  },
+  {
     "id": "EXT-001",
     "milestone": "0.7-0.9",
     "priority": 1,
