@@ -11,3 +11,4 @@ smooth-shapes.workspace = true
 smooth-motion.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+pinyin = { version = "=0.11.0", default-features = false, features = ["plain"] }

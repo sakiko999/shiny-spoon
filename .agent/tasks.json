@@ -2036,7 +2036,7 @@
     "id": "UX-009",
     "milestone": "0.5",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L2",
     "scope": [
       "crates/deck-core/Cargo.toml",
@@ -2044,7 +2044,8 @@
       "docs/THIRD_PARTY.md"
     ],
     "depends": [],
-    "accept": "引入锁定版本的离线拼音数据源，仅开启必要功能。验证许可证、离线构建和 Windows 目标。"
+    "accept": "引入锁定版本的离线拼音数据源，仅开启必要功能。验证许可证、离线构建和 Windows 目标。",
+    "evidence": "核对 crates.io 摘要与 MIT 许可，锁文件仅新增 pinyin 0.11.0。离线 Linux 与 Windows GNU 检查通过。"
   },
   {
     "id": "UX-002",
