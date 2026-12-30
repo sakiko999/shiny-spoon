@@ -2558,7 +2558,7 @@
     "id": "RELEASE-001",
     "milestone": "1.0",
     "priority": 0,
-    "status": "ready",
+    "status": "blocked",
     "risk": "L4",
     "scope": [
       "docs",
@@ -2567,7 +2567,8 @@
     "depends": [
       "EXT-001"
     ],
-    "accept": "完成签名、升级回滚、卸载恢复及 24 小时压力验收"
+    "accept": "完成签名、升级回滚、卸载恢复及 24 小时压力验收",
+    "evidence": "按维护者安排先交付 RC 和验收工具。真实 Windows 11 交互桌面、双屏实测、正式签名、同证书升级回滚与卸载、24 小时稳定性和人工批准尚待完成，见 docs/RELEASE.md。"
   },
   {
     "id": "RELEASE-002",
