@@ -1,4 +1,5 @@
 pub mod assets;
+pub mod cards;
 pub mod diagnostics;
 pub mod display;
 mod document;

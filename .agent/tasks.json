@@ -2519,6 +2519,39 @@
     "accept": "提供不执行任意代码的卡片和主题示例，写明资源上限、兼容性、安装与移除。"
   },
   {
+    "id": "EXT-003",
+    "milestone": "0.7-0.9",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-core/src/cards.rs",
+      "crates/deck-core/src/lib.rs",
+      "crates/deck-core/tests/cards.rs"
+    ],
+    "depends": [
+      "SPACE-001"
+    ],
+    "accept": "声明式卡片只读受限 JSON 和同目录像素图标，拒绝额外字段、路径和资源越界。安装、导出、打勾、删除具备可验证的原子状态。",
+    "evidence": "deck-core 卡片 5 项测试与全目标 Clippy 通过。验证图标累计上限、路径与状态替换、勾选继承及导出隐私。"
+  },
+  {
+    "id": "EXT-004",
+    "milestone": "0.7-0.9",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/configuration.rs",
+      "crates/deck-win/src/main.rs",
+      "crates/deck-win/src/guard.rs"
+    ],
+    "depends": [
+      "EXT-003"
+    ],
+    "accept": "独占配置 CLI 支持安装、无个人勾选状态的导出、只读计数和显式移除，保留无效配置。"
+  },
+  {
     "id": "RELEASE-001",
     "milestone": "1.0",
     "priority": 0,
