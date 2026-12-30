@@ -1,0 +1,3 @@
+1e0dd760843c383a77ce6b7ee697033e0cc9a77235b6569640436fa65431892a  SmoothDeck-1.0.0-rc.1-acceptance.pdf
+a99415e08081fc3f43f4d6f43b336713d1dc290c131fa1351e6855374c0cf876  SmoothDeck-1.0.0-rc.1-review.xlsx
+8685935f8ce83206301b51e8d4cc259aed92ea7efe8a07140cd1a3a0d0b54ba0  SmoothDeck-1.0.0-rc.1-windows-x64-review.zip

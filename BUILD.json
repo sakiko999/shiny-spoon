@@ -1,0 +1,19 @@
+{
+  "artifactBytes": 1024159,
+  "artifactId": 18207941848,
+  "artifactSha256": "35e61aac1a8a85a6c15dfc82639731b61f31e59f6533ccc6180cef32af7b3668",
+  "checks": {
+    "ubuntu-latest": 163001107730,
+    "windows-latest": 163001107221
+  },
+  "repository": "sakiko999/shiny-spoon",
+  "revision": "312efabb9f22e7c1c03fe17319a3eb9b91e8adbb",
+  "runAttempt": 1,
+  "runId": 52670718422,
+  "schema": 1,
+  "sha256": "6a072f00da8079ba725c67fa759d52a308f90fba7679232a90ae9a05a1b1dff4",
+  "source": "github-actions",
+  "target": "x86_64-pc-windows-msvc",
+  "version": "1.0.0-rc.1",
+  "workflow": ".github/workflows/build.yml"
+}
