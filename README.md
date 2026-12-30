@@ -11,6 +11,8 @@ A **Windows 11** native Bento Desktop and floating Glass Taskbar replacement bui
 - [工作空间](docs/WORKSPACES.md)提供窗口位置预览、确认应用和还原。只操作已经打开且能唯一识别的窗口。
 - [卡片和主题](docs/EXTENSIONS.md)从本机 JSON 加载，托盘菜单可管理。F6 打开卡片，F1 查看全文。高对比度与减少动画选项优先。
 
+[验收包使用与制作](docs/VM_REVIEW.md) · [实测记录与离线总览](docs/ACCEPTANCE.md) · [签名与正式发布条件](docs/RELEASE.md) · [安装和回滚](docs/INSTALLATION.md)
+
 ## Trying the release candidate
 
 This unsigned candidate needs a disposable Windows 11 VM with a snapshot.

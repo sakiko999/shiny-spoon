@@ -2669,7 +2669,7 @@
     "id": "RELEASE-007",
     "milestone": "1.0",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "scripts",
@@ -2682,7 +2682,8 @@
     "depends": [
       "RELEASE-002"
     ],
-    "accept": "便携候选验收包包含必要示例、许可、检查工具和可复现的检查清单。新目录解压后可离线核对 Windows 资源、摘要和缺失证据，无需 Rust。"
+    "accept": "便携候选验收包包含必要示例、许可、检查工具和可复现的检查清单。新目录解压后可离线核对 Windows 资源、摘要和缺失证据，无需 Rust。",
+    "evidence": "随包提供原始程序、可搜索验收页、文档、声明和示例。校验固定文件、可信外层摘要和解压目录。6 项打包测试与本地全套验证通过，Wine 独立 Windows Python 复核 MSVC 程序及临时 CLI，原生验收另行安排。"
   },
   {
     "id": "RELEASE-008",

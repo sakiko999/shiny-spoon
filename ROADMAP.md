@@ -15,4 +15,4 @@
 
 ## 1.0 候选阶段
 
-1.0.0-rc.1 汇集至 0.9 的实现与 1.0 验收工具。首个未完成的阶段仍是 0.4，原因是实际桌面接管和异常恢复证据尚未齐全。版本号与评审进度分开记录。使用[验收总览](docs/ACCEPTANCE.md)按依赖复核，任何阶段都不能用提交数推断通过比例。候选版的 [Windows 和 Linux 检查](https://github.com/sakiko999/shiny-spoon/actions/runs/52665780739)覆盖原生 MSVC 构建、隔离 CLI、计数器读取与合成安装事务。正式发布另见[实测和签名条件](docs/RELEASE.md)。
+1.0.0-rc.1 汇集至 0.9 的实现与 1.0 验收工具。首个未完成的阶段仍是 0.4，原因是实际桌面接管和异常恢复证据尚未齐全。版本号与评审进度分开记录。按[虚拟机试用说明](docs/VM_REVIEW.md)取得并核对候选包。使用[验收总览](docs/ACCEPTANCE.md)按依赖复核，任何阶段都不能用提交数推断通过比例。候选版的 [Windows 和 Linux 检查](https://github.com/sakiko999/shiny-spoon/actions/runs/52667235858)覆盖原生 MSVC 构建、隔离 CLI、计数器读取与合成安装事务。正式发布另见[实测和签名条件](docs/RELEASE.md)。

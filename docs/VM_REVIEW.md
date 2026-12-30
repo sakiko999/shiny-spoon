@@ -1,30 +1,38 @@
 # SmoothDeck 桌面验收包
 
-仅在可回滚、没有私人数据的 Windows 11 交互式虚拟机中使用。请先创建系统快照，关闭已有 SmoothDeck 实例。使用普通用户、64 位 Python 3.11 以上版本和 PowerShell 7。验收包不需要 Rust 工具链。程序可能来自交叉编译，未承诺数字签名或正式发布。
+只在没有私人数据、可回滚的 Windows 11 x64 交互式虚拟机中运行。创建系统快照，关闭所有 SmoothDeck 实例。使用普通用户、64 位 Python 3.11 以上版本和 PowerShell 7.2 以上版本。验收包的离线检查无需 Rust、GitHub 登录或联网。
 
-**不要双击程序。** 无参数启动会进入桌面模式，可能隐藏原生图标和任务栏。以下步骤从解压后的 `SmoothDeck-review` 目录执行。保留子目录结构，尤其是 `.agent`。
+**不要双击程序。** 无参数启动会接管桌面，可能隐藏原生图标和任务栏。当前候选程序未正式签名，不能作为正式版安装。先核对可信渠道提供的压缩包摘要，不能用包内自报的校验值建立信任。
 
-## 1. 先检查文件
+## 1. 检查压缩包和解压结果
 
-用可信来源提供的 ZIP 摘要核对压缩包。解压后用下面的 PowerShell 命令核对所含文件。包内摘要只能检查传输完整性，不能证明来源。
+把路径改成实际收到的候选验收 ZIP，使用全新解压目录。下列命令不启动 EXE，也不会更改桌面。
 
 ```powershell
-Get-Content -LiteralPath .\SHA256SUMS | ForEach-Object {
-    $hash, $file = $_ -split '  ', 2
-    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file -ErrorAction Stop).Hash -ne $hash) {
-        throw "Checksum mismatch for $file"
-    }
+$zip = (Resolve-Path -LiteralPath '.\SmoothDeck-1.0.0-rc.1-windows-x64-review.zip').Path
+$trusted = (Read-Host 'Review kit ZIP SHA-256').Trim()
+if ($trusted -notmatch '^[a-fA-F0-9]{64}$' -or (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $trusted) {
+    throw 'Check the independent review kit SHA-256'
 }
+$dest = Join-Path $env:TEMP ('deck-review-' + [guid]::NewGuid())
+Expand-Archive -LiteralPath $zip -DestinationPath $dest -ErrorAction Stop
+Set-Location -LiteralPath (Join-Path $dest 'SmoothDeck-review')
+$env:PYTHONDONTWRITEBYTECODE = '1'
+python -B -I scripts/verify_kit.py $zip --sha256 $trusted --directory .
+if ($LASTEXITCODE) { throw 'Use a fresh extraction of the trusted kit' }
 $exe = '.\target\release\smoothdeck.exe'
 python scripts/check_release.py $exe
+if ($LASTEXITCODE) { throw 'Wrong program or Windows resources' }
 python scripts/queue_tasks.py review-plan
 ```
 
-确认程序版本、资源和任务批次。包内清单是打包时的快照，实际状态以开发仓库为准。资源或摘要不一致时先停止检查。
+保持 `.agent` 等子目录的结构。检查工具逐个核对文件清单和内容，发现缺项、附加文件、重解析点或改写时拒绝。首次检查要在创建新报告之前运行。ZIP 的 SHA-256、原始 GitHub 制品的 SHA-256 和 EXE 的 SHA-256 是三个值。`BUILD.json` 中 `github-actions` 表示打包时已核对对应的 Windows 和 Linux 构建，`local` 表示未附 CI 来源证明。两者均不能证明 Windows 11 桌面验收通过。
+
+打开根目录的 `REVIEW.html`，查看程序版本、实测项目和任务批次。包内清单是打包时快照，实际状态以开发仓库为准。
 
 ## 2. 分阶段试用
 
-第一条命令只在临时配置上运行命令行检查。通过后再单独执行第二条。第二条启动试用界面，检查原生任务栏、图标和工作区，随后退出。
+第一条命令只在临时配置上运行命令行检查。通过后在单屏虚拟机单独执行第二条。它用 `--try` 启动试用界面，检查原生任务栏、图标和工作区，随后退出。准备收集实测日志时，先[建立独立验收批次](ACCEPTANCE.md)并设置批次编号。
 
 ```powershell
 python scripts/check_cli.py $exe
@@ -44,3 +52,19 @@ python scripts/review_evidence.py $exe C:\VMLogs\recovery-run `
 ```
 
 退出码 1 时查看 `incomplete`。退出码 0 仅表示记录符合一致性要求。请另外核对实际画面、键鼠、电池、GPU 和系统构建号。只交回脱敏摘要、复现步骤和必要的遮盖截图。不要分享整个配置、应用清单、原始日志或磁盘快照。
+
+正式复核使用[统一验收记录](ACCEPTANCE.md)核对全部八组测量和十二项交互记录。上面的快速检查仅包含四组桌面场景及性能数据。签名、升级与回滚的前置条件见[发布说明](RELEASE.md)。
+
+## 4. 从源码准备验收包
+
+开发者在干净的候选源码根目录操作。需要 Python 3.11 以上、已登录的 GitHub CLI，Linux 还需 MinGW 的 `x86_64-w64-mingw32-windres`。选择对应提交的成功运行和仓库外新目录。`--github-run` 会重新下载并核对 Windows 原始制品，只有同一提交的验证结果和完全一致的 EXE 才能标为 GitHub 构建。
+
+```powershell
+$run = Read-Host 'Successful GitHub build run ID'
+$dest = 'D:\candidate'
+python scripts/build_provenance.py $run "$dest\Windows-x64"
+if ($LASTEXITCODE) { throw 'Check the source revision and the build' }
+python scripts/prepare_review.py "$dest\Windows-x64\smoothdeck.exe" "$dest\SmoothDeck-1.0.0-rc.1-windows-x64-review.zip" --github-run $run
+```
+
+命令输出验收 ZIP 的独立 SHA-256，请连同原始构建信息分开保存。对于开发中的本地构建，可以省略 `--github-run`，验收页会明确标为本地构建。
