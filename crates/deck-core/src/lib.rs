@@ -1,5 +1,7 @@
 pub mod assets;
 pub mod diagnostics;
+pub mod display;
+mod document;
 pub mod edit;
 pub mod layout;
 pub mod model;

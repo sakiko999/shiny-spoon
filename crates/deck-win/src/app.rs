@@ -33,6 +33,7 @@ use crate::window::{
     TIMER_ZORDER_GUARD, WM_APPBAR,
 };
 use deck_core::assets::{change_background, BackgroundChange};
+use deck_core::display::DisplayViews;
 use deck_core::edit::{
     add_apps, add_empty_page, change_grid, create_empty_folder, get_app, get_folder,
     pin_app_to_dock, populate_initial_board, reflow_pages, regroup_board_into_folders, remove_item,
@@ -140,6 +141,8 @@ pub struct App {
     host: isize,
     desktop: isize,
     monitor: MonitorInfo,
+    display_key: Option<String>,
+    display_views: Option<DisplayViews>,
     desktop_mode: DesktopMode,
 
     text_scale: f32,
@@ -256,6 +259,21 @@ impl App {
         // Older builds could leave cards outside the configured grid. The
         // profile save retains the original bytes before committing a repair.
         reflow_pages(&mut board);
+        let display_key = crate::window::display_key(&monitor);
+        let display_views =
+            match DisplayViews::open(&crate::win_util::profile_dir().join("display_views.json")) {
+                Ok(views) => Some(views),
+                Err(error) => {
+                    eprintln!("Leaving unavailable display views untouched ({error})");
+                    None
+                }
+            };
+        let current_page = display_views
+            .as_ref()
+            .and_then(|v| v.resume(display_key.as_deref()?, &mut board))
+            .unwrap_or(0);
+        let mut history = EditHistory::new(&board);
+        history.record(&board, current_page);
         layout.save(&board).map_err(layout_error)?;
 
         let text_scale = text_scale_factor();
@@ -340,7 +358,9 @@ impl App {
             tray,
             hotkey,
             icons,
-            history: EditHistory::new(&board),
+            display_key,
+            display_views,
+            history,
             board,
             layout,
             save_warned: false,
@@ -351,7 +371,7 @@ impl App {
             background_policy: BackgroundPolicy::current(),
             zorder_followups_left: 0,
             shell_followups_left: 0,
-            current_page: 0,
+            current_page,
             key_focus: None,
             edit_mode: false,
             search_query: String::new(),
@@ -461,6 +481,7 @@ impl App {
         if !self.trial {
             shell_native::restore_all_async(Duration::from_secs(2));
         }
+        self.remember_display();
         // Never block Explorer restoration or --quit on another dialog.
         if self.save_warned {
             if let Err(error) = self.layout.finish_unsaved(&self.board) {
@@ -500,7 +521,10 @@ impl App {
         // A single notification per failed-save streak avoids repeated dialogs
         // when an edit gesture produces multiple saves.
         match self.layout.save(&self.board) {
-            Ok(()) => self.save_warned = false,
+            Ok(()) => {
+                self.save_warned = false;
+                self.remember_display();
+            }
             Err(error) if !self.save_warned => {
                 self.save_warned = true;
                 let details = match self.layout.preserve_unsaved(&self.board) {
@@ -959,15 +983,61 @@ impl App {
         self.taskbar_dirty = true;
     }
 
-    fn reconcile_monitor(&mut self) {
-        let Some(next) =
-            monitor_primary().or_else(|| crate::win_util::monitor_for_window(self.desktop))
+    fn remember_display(&mut self) {
+        if self.save_warned {
+            return;
+        }
+        let (Some(views), Some(key)) = (&mut self.display_views, &self.display_key) else {
+            return;
+        };
+        if let Err(error) = views.remember(key, &self.board, self.current_page) {
+            eprintln!("Display views changed or unavailable, keeping layout only ({error})");
+            self.display_views = None;
+        }
+    }
+
+    fn switch_display(&mut self, key: Option<String>) {
+        self.cancel_drag();
+        self.commit_active_title_edit();
+        self.remember_display();
+        self.display_key = key;
+        self.open_folder = None;
+        self.drawer = None;
+        self.dismiss_context();
+        self.clear_navigation();
+        // The selected app might stay at the same index but belong to a
+        // different page. Do not carry pending interactions or history across.
+        if let (Some(views), Some(key)) = (&self.display_views, &self.display_key) {
+            if let Some(page) = views.restore(key, &mut self.board) {
+                self.current_page = page;
+            }
+        }
+        self.history = EditHistory::new(&self.board);
+        self.save();
+    }
+
+    fn reconcile_monitor(&mut self, topology_event: bool) {
+        let primary = monitor_primary();
+        let Some(next) = primary.or_else(|| crate::win_util::monitor_for_window(self.desktop))
         else {
             return;
         };
-        if self.monitor.needs_relayout(&next, self.trial)
-            || !crate::window::desktop_covers(self.desktop, &next)
-        {
+        let changed = self.monitor.needs_relayout(&next, self.trial);
+        // Re-enumerate on topology events even if Windows reused the same
+        // HMONITOR and bounds. Keep expensive PnP enumeration off steady ticks.
+        let switched =
+            if topology_event || changed || (primary.is_some() && self.display_key.is_none()) {
+                let key = primary.and_then(|m| crate::window::display_key(&m));
+                if key != self.display_key {
+                    self.switch_display(key);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                false
+            };
+        if switched || changed || !crate::window::desktop_covers(self.desktop, &next) {
             self.appbar_fullscreen = false;
             self.rebuild_for_monitor(next);
             self.refresh_windows();

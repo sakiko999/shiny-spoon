@@ -130,7 +130,7 @@ impl App {
                     self.on_taskbar_capture_lost();
                 } else {
                     self.background_policy.refresh_power();
-                    self.reconcile_monitor();
+                    self.reconcile_monitor(true);
                     self.refresh_shell_surfaces();
                     self.check_work_area_strip();
                 }
@@ -164,7 +164,7 @@ impl App {
                 self.cancel_drag();
             }
             WinEvent::Timer(id) => self.on_timer(id),
-            WinEvent::DpiChanged | WinEvent::DisplayChanged => self.reconcile_monitor(),
+            WinEvent::DpiChanged | WinEvent::DisplayChanged => self.reconcile_monitor(true),
         }
     }
 
@@ -441,7 +441,7 @@ impl App {
                 self.background_policy.refresh_power();
                 if !self.session_locked {
                     // Display notifications can precede a usable primary monitor.
-                    self.reconcile_monitor();
+                    self.reconcile_monitor(false);
                     if self
                         .scene
                         .bg
