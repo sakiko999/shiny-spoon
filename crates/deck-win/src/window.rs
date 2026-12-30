@@ -431,6 +431,67 @@ pub fn sync_desktop_zorder(desktop: isize) {
     }
 }
 
+/// Reject virtual sources, truncated IDs and cloned displays. A display number
+/// or HMONITOR can be reused immediately after docking and is not a profile key.
+fn monitor_key(interfaces: &[String]) -> Option<String> {
+    let [path] = interfaces else { return None };
+    let lower = path.to_ascii_lowercase();
+    let id = lower.strip_prefix(r"\\?\display#")?;
+    let mut parts = id.split('#');
+    let model = parts.next()?;
+    let instance = parts.next()?;
+    let class = parts.next()?;
+    if model.is_empty()
+        || instance.is_empty()
+        || parts.next().is_some()
+        || class != "{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}"
+        || id.chars().any(char::is_control)
+    {
+        return None;
+    }
+    Some(deck_core::make_id("display", &lower))
+}
+
+pub fn display_key(monitor: &MonitorInfo) -> Option<String> {
+    use windows::Win32::Graphics::Gdi::{
+        EnumDisplayDevicesW, GetMonitorInfoW, DISPLAY_DEVICEW, DISPLAY_DEVICE_ACTIVE, HMONITOR,
+        MONITORINFOEXW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::EDD_GET_DEVICE_INTERFACE_NAME;
+    let mut info = MONITORINFOEXW::default();
+    info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+    unsafe {
+        if !GetMonitorInfoW(HMONITOR(monitor.id as *mut _), &mut info.monitorInfo).as_bool()
+            || info.szDevice[0] == 0
+            || !info.szDevice.contains(&0)
+        {
+            return None;
+        }
+        let mut names = Vec::new();
+        for number in 0..64 {
+            let mut device = DISPLAY_DEVICEW {
+                cb: std::mem::size_of::<DISPLAY_DEVICEW>() as u32,
+                ..Default::default()
+            };
+            if !EnumDisplayDevicesW(
+                PCWSTR(info.szDevice.as_ptr()),
+                number,
+                &mut device,
+                EDD_GET_DEVICE_INTERFACE_NAME,
+            )
+            .as_bool()
+            {
+                return monitor_key(&names);
+            }
+            if device.StateFlags.contains(DISPLAY_DEVICE_ACTIVE) {
+                let end = device.DeviceID.iter().position(|c| *c == 0)?;
+                names.push(String::from_utf16(&device.DeviceID[..end]).ok()?);
+            }
+        }
+    }
+    None
+}
+
 pub fn desktop_covers(desktop: isize, m: &MonitorInfo) -> bool {
     let mut r = RECT::default();
     (unsafe { GetWindowRect(hwnd(desktop), &mut r).is_ok() })
@@ -827,6 +888,21 @@ fn unpack_xy(l: LPARAM) -> (i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn display_identity_uses_the_interface_not_a_display_number() {
+        let a =
+            r"\\?\DISPLAY#DEL1000#5&af&0&UID1#{e6f07b5f-ee97-4a90-b076-33f57bf4eaa7}".to_string();
+        let b = a.replace("UID1", "UID2");
+        let key = monitor_key(std::slice::from_ref(&a)).unwrap();
+        assert!(key.starts_with("display-") && !key.contains("DEL"));
+        assert_eq!(Some(key.clone()), monitor_key(&[a.to_ascii_lowercase()]));
+        assert_ne!(Some(key), monitor_key(std::slice::from_ref(&b)));
+        assert!(monitor_key(&[a.clone(), b]).is_none());
+        assert!(monitor_key(&[]).is_none());
+        assert!(monitor_key(&[a[..30].into()]).is_none());
+        assert!(monitor_key(&[r"\\.\DISPLAY1".into()]).is_none());
+    }
 
     #[test]
     fn file_drop_rejects_invalid_sizes_and_partial_utf16_reads_atomically() {

@@ -2107,7 +2107,7 @@
     "id": "UX-005",
     "milestone": "0.5",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-win/src/window.rs"
@@ -2115,7 +2115,8 @@
     "depends": [
       "DISPLAY-001"
     ],
-    "accept": "按稳定身份恢复各屏布局"
+    "accept": "按稳定身份恢复各屏布局",
+    "evidence": "Wine 通过设备接口键、同型号不同接口、克隆和缺失名称回归。Win11 接口枚举与切换由 UX-011 接入验收。"
   },
   {
     "id": "UX-006",
