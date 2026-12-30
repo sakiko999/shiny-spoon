@@ -2469,7 +2469,7 @@
     "id": "SPACE-005",
     "milestone": "0.6",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-win/src/workspaces.rs",
@@ -2482,7 +2482,8 @@
     "depends": [
       "SPACE-004"
     ],
-    "accept": "Win32 适配器只识别可移动的用户窗口；不激活、不启动或关闭程序，检查所有权、进程创建时间和位置，隔离离线规划与原生应用命令。"
+    "accept": "Win32 适配器只识别可移动的用户窗口；不激活、不启动或关闭程序，检查所有权、进程创建时间和位置，隔离离线规划与原生应用命令。",
+    "evidence": "Windows GNU Clippy 和 Wine 身份、CLI 分离测试通过。仅对存活的交互窗口定位，PID、线程、创建时间、窗口类和位置重新核对。Win11 端到端验收由 SPACE-002 提供。"
   },
   {
     "id": "EXT-001",

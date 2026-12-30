@@ -117,7 +117,10 @@ pub fn monitor_for_window(h: isize) -> Option<MonitorInfo> {
     monitor_info_from_hmonitor(mon, Some(hw))
 }
 
-fn monitor_info_from_hmonitor(mon: HMONITOR, fallback: Option<HWND>) -> Option<MonitorInfo> {
+pub(crate) fn monitor_info_from_hmonitor(
+    mon: HMONITOR,
+    fallback: Option<HWND>,
+) -> Option<MonitorInfo> {
     let mut info = MONITORINFO {
         cbSize: std::mem::size_of::<MONITORINFO>() as u32,
         ..Default::default()

@@ -425,7 +425,7 @@ pub fn live_owner(id: isize) -> Option<(u32, u32)> {
     (pid != 0 && tid != 0).then_some((pid, tid))
 }
 
-fn taskbar_owner(h: HWND, self_pid: u32) -> Option<(u32, u32)> {
+pub(crate) fn taskbar_owner(h: HWND, self_pid: u32) -> Option<(u32, u32)> {
     unsafe {
         if !IsWindowVisible(h).as_bool() {
             return None;

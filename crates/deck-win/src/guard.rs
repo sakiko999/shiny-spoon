@@ -2,6 +2,7 @@
 //! The watcher must open the parent process and shell lease and signal
 //! readiness before any Explorer window may be hidden.
 
+use crate::workspaces::Command as WorkspaceCommand;
 use crate::{configuration::FileAction, shell_native, win_util};
 use std::io;
 use std::os::windows::process::CommandExt;
@@ -31,6 +32,7 @@ pub enum CliCommand {
     Restore,
     RecoverLayout,
     Theme(FileAction),
+    Workspace(WorkspaceCommand),
     Diagnose,
     Quit,
     Guard { pid: u32 },
@@ -62,6 +64,22 @@ pub fn parse_cli(args: &[String]) -> Result<CliCommand, String> {
         }
         ("--theme-restore", 1) => Ok(CliCommand::Theme(FileAction::Restore)),
         ("--theme-reset", 1) => Ok(CliCommand::Theme(FileAction::Reset)),
+        ("--workspace-inventory", 1) => Ok(CliCommand::Workspace(WorkspaceCommand::Inventory)),
+        ("--workspace-plan", 3) if argument_path(&args[1]) && argument_path(&args[2]) => Ok(
+            CliCommand::Workspace(WorkspaceCommand::Plan((&args[1]).into(), (&args[2]).into())),
+        ),
+        ("--workspace-preview" | "--workspace-apply" | "--workspace-capture", 2)
+            if argument_path(&args[1]) =>
+        {
+            let path = std::path::PathBuf::from(&args[1]);
+            Ok(CliCommand::Workspace(match first {
+                "--workspace-preview" => WorkspaceCommand::Preview(path),
+                "--workspace-capture" => WorkspaceCommand::Capture(path),
+                _ => WorkspaceCommand::Apply(path),
+            }))
+        }
+        ("--workspace-restore", 1) => Ok(CliCommand::Workspace(WorkspaceCommand::Restore)),
+        ("--workspace-keep", 1) => Ok(CliCommand::Workspace(WorkspaceCommand::Keep)),
         ("--quit", 1) => Ok(CliCommand::Quit),
         ("--guard" | "--watch", 2) => {
             let pid = args[1]
@@ -95,6 +113,13 @@ pub fn usage_text() -> &'static str {
        --theme-export FILE  Export to a new JSON file\n\
        --theme-restore  Switch back to the previous theme\n\
        --theme-reset    Use system accent, spacing, motion and text defaults\n\
+       --workspace-inventory  Print current display and window bounds as JSON\n\
+       --workspace-plan FILE INVENTORY  Plan offline from two JSON documents\n\
+       --workspace-preview FILE  Preview changes to open windows\n\
+       --workspace-capture FILE  Export unambiguous window positions to a new JSON file\n\
+       --workspace-apply FILE  Move matching windows and retain undo information\n\
+       --workspace-restore  Undo the last move without overwriting later user edits\n\
+       --workspace-keep  Keep the current positions and discard this undo record\n\
        --quit      Gracefully exit the running SmoothDeck instance\n\
        --version   Print version information\n\
        --help      Show this help message\n\
@@ -175,6 +200,11 @@ impl SingleInstanceGuard {
 
     pub fn try_acquire() -> Option<Self> {
         Self::create(PCWSTR(instance_mutex_name().as_ptr()))
+    }
+
+    pub fn try_workspace() -> Option<Self> {
+        // Different profiles still share one Windows desktop.
+        Self::create(w!("Local\\SmoothDeckWorkspaceMove"))
     }
 
     pub fn try_shell() -> Option<Self> {

@@ -19,6 +19,7 @@ mod tray;
 mod win_tracker;
 mod win_util;
 mod window;
+mod workspaces;
 
 use guard::{CliCommand, SingleInstanceGuard, PANIC_EXIT_CODE};
 use std::panic::AssertUnwindSafe;
@@ -78,6 +79,21 @@ fn main() {
             println!("{}", report.json());
             if !report.ok() {
                 std::process::exit(1);
+            }
+        }
+        CliCommand::Workspace(command) => {
+            guard::attach_parent_console();
+            match workspaces::run(command) {
+                Ok((json, success)) => {
+                    println!("{json}");
+                    if !success {
+                        std::process::exit(1);
+                    }
+                }
+                Err(error) => {
+                    eprintln!("Workspace operation failed: {error}");
+                    std::process::exit(1);
+                }
             }
         }
         CliCommand::Theme(action) => {
