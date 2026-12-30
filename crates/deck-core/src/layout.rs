@@ -313,6 +313,7 @@ struct SearchGrid {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScreenLayout {
+    pub spacing_percent: u16,
     pub screen_w: f32,
     pub screen_h: f32,
     pub cols: usize,
@@ -386,6 +387,18 @@ impl ScreenLayout {
     }
 
     pub fn compute_with_options(screen_w: f32, screen_h: f32, opts: ScreenLayoutOptions) -> Self {
+        Self::compute_with_spacing(screen_w, screen_h, opts, 100)
+    }
+
+    pub fn compute_with_spacing(
+        screen_w: f32,
+        screen_h: f32,
+        opts: ScreenLayoutOptions,
+        spacing_percent: u16,
+    ) -> Self {
+        let spacing_percent = spacing_percent.clamp(80, 125);
+        let spacing = f32::from(spacing_percent) / 100.;
+
         let cols = opts.cols.clamp(4, 12);
         let rows = opts.rows.clamp(3, 8);
         let page_count = opts.page_count.max(1);
@@ -405,7 +418,7 @@ impl ScreenLayout {
             .clamp(38.0, 56.0);
         let top_bar = rect(side_pad, top_y, screen_w - side_pad * 2.0, bar_h);
 
-        let btn_gap = 8.0;
+        let btn_gap = 8.0 * spacing;
         let icon_btn_w = bar_h;
         let btn_scale = (typo.bar_btn_text_size / 13.0).clamp(1.0, 1.55);
         let add_w = ((if screen_w < 980.0 { 68.0 } else { 78.0 }) * btn_scale)
@@ -448,7 +461,7 @@ impl ScreenLayout {
                 (opts.icon_size * if compact_h { 0.80 } else { 0.90 }).clamp(38.0, 62.0);
             let dock_pad_x = if compact_h { 14.0 } else { 18.0 };
             let dock_pad_y = if compact_h { 8.0 } else { 11.0 };
-            let dock_gap = if compact_h { 10.0 } else { 14.0 };
+            let dock_gap = if compact_h { 10.0 } else { 14.0 } * spacing;
             let shown_dock = opts.dock_len.max(1) as f32;
             let natural_w = shown_dock * dock_icon_size + (shown_dock - 1.) * dock_gap;
             let usable_w = screen_w - 2. * (side_pad + dock_pad_x);
@@ -481,7 +494,7 @@ impl ScreenLayout {
         // Dots capsule cleanly above dock (or above taskbar horizon when dock is hidden).
         let dots_w = (page_count.min(MAX_DOTS) as f32 * DOT_PITCH + 24.0).max(52.0);
         let dots_h = if compact_h { 20.0 } else { 24.0 };
-        let dots_gap = if compact_h { 8.0 } else { 12.0 };
+        let dots_gap = if compact_h { 8.0 } else { 12.0 } * spacing;
         let dots_pill = rect(
             (screen_w - dots_w) * 0.5,
             dock_pill.y - dots_gap - dots_h,
@@ -556,6 +569,7 @@ impl ScreenLayout {
             icon_size: eff_icon,
             page_count,
             dock_len: opts.dock_len,
+            spacing_percent,
             typo,
             tile_max_lines,
             tile_label_h,

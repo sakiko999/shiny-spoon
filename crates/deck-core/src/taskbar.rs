@@ -607,6 +607,21 @@ pub fn compute_taskbar_layout(
     entries: &[TaskbarEntry],
     clock: ClockMetrics,
 ) -> TaskbarLayout {
+    compute_taskbar_layout_with_spacing(screen_w, screen_h, text_scale, entries, clock, 100)
+}
+
+pub fn compute_taskbar_layout_with_spacing(
+    screen_w: f32,
+    screen_h: f32,
+    text_scale: f32,
+    entries: &[TaskbarEntry],
+    clock: ClockMetrics,
+    spacing_percent: u16,
+) -> TaskbarLayout {
+    let spacing = f32::from(spacing_percent.clamp(80, 125)) / 100.;
+    // Scale the room around icons without shrinking their interactive targets.
+    let slot_width = (TASKBAR_SLOT_WIDTH + (spacing - 1.) * 20.).round();
+    let quick_gap = TASKBAR_QUICK_GAP * spacing;
     let screen_w = screen_w.max(MIN_VIEW_WIDTH);
     let screen_h = screen_h.max(MIN_VIEW_HEIGHT);
     let ts = text_scale.clamp(1.0, 2.25);
@@ -624,7 +639,7 @@ pub fn compute_taskbar_layout(
     let clock_w = (clock_pad_x * 2.0 + clock.date_w + clock_gap + clock.time_w).ceil();
     let right_w = (TASKBAR_RIGHT_PAD_X
         + TASKBAR_QUICK_BTN_W * 3.0
-        + TASKBAR_QUICK_GAP * 2.0
+        + quick_gap * 2.0
         + TASKBAR_DIVIDER_SLOT
         + clock_w
         + 4.0
@@ -637,9 +652,9 @@ pub fn compute_taskbar_layout(
 
     let mut rx = right_island.x + TASKBAR_RIGHT_PAD_X;
     let edit_btn = rect(rx, quick_y, TASKBAR_QUICK_BTN_W, quick_btn_h);
-    rx += TASKBAR_QUICK_BTN_W + TASKBAR_QUICK_GAP;
+    rx += TASKBAR_QUICK_BTN_W + quick_gap;
     let bg_btn = rect(rx, quick_y, TASKBAR_QUICK_BTN_W, quick_btn_h);
-    rx += TASKBAR_QUICK_BTN_W + TASKBAR_QUICK_GAP;
+    rx += TASKBAR_QUICK_BTN_W + quick_gap;
     let settings_btn = rect(rx, quick_y, TASKBAR_QUICK_BTN_W, quick_btn_h);
     rx += TASKBAR_QUICK_BTN_W;
 
@@ -686,7 +701,7 @@ pub fn compute_taskbar_layout(
         if has_apps {
             w += TASKBAR_DIVIDER_SLOT;
         }
-        w += visible as f32 * TASKBAR_SLOT_WIDTH;
+        w += visible as f32 * slot_width;
         let has_pin_div = pinned_count > 0 && visible > pinned_count;
         if has_pin_div {
             w += TASKBAR_DIVIDER_SLOT;
@@ -735,8 +750,8 @@ pub fn compute_taskbar_layout(
             pin_divider_x = Some(mx + TASKBAR_DIVIDER_SLOT * 0.5);
             mx += TASKBAR_DIVIDER_SLOT;
         }
-        app_slots.push(rect(mx, island_y, TASKBAR_SLOT_WIDTH, bar_h));
-        mx += TASKBAR_SLOT_WIDTH;
+        app_slots.push(rect(mx, island_y, slot_width, bar_h));
+        mx += slot_width;
     }
 
     let overflow_btn = if has_overflow {

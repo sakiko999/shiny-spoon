@@ -2331,7 +2331,7 @@
     "id": "DESIGN-005",
     "milestone": "0.5",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L2",
     "scope": [
       "crates/deck-core/src/layout.rs",
@@ -2341,7 +2341,8 @@
     "depends": [
       "DESIGN-004"
     ],
-    "accept": "统一的主题间距参与桌面、Dock 和任务栏布局与命中测试。各字号与缩放下可用宽度、时钟、溢出和操作区均在屏内。"
+    "accept": "统一的主题间距参与桌面、Dock 和任务栏布局与命中测试。各字号与缩放下可用宽度、时钟、溢出和操作区均在屏内。",
+    "evidence": "主题几何矩阵覆盖 6 类视口、5 档文字和 5 档间距，检查 Dock、顶栏、任务栏与溢出控件的可见性和命中。"
   },
   {
     "id": "QA-023",
