@@ -14,6 +14,7 @@ import build_provenance as bp
 import check_release
 from distribution import BINARY, COMMON, ROOT, source, write_zip
 import review_report
+import handbook
 from verify_kit import verify_zip
 
 # Profiles, VM observations, unrelated scripts and other build outputs stay local.
@@ -62,7 +63,8 @@ def prepare(exe, output, github_run=None):
     files["README.md"] = source("docs/REVIEW_README.md.in")
     files["BUILD.json"] = (json.dumps(record, indent=2, sort_keys=True) + "\n").encode("utf8")
     report = review_report.describe(json.loads(files[".agent/tasks.json"], object_pairs_hook=ac.unique_fields))
-    page = review_report.render(report, digest, version, provenance=record)
+    files["docs/GUIDE.html"] = handbook.render(files, version).encode("utf8")
+    page = review_report.render(report, digest, version, provenance=record, handbook=True)
     files["REVIEW.html"] = page.encode("utf8")
     if github_run is not None:
         bp.require(bp.clean_revision() == revision, "source checkout changed while preparing kit")

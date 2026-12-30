@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="zh-Hans">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmoothDeck · 离线验收手册</title>
+<style>
+:root{--ink:#112e30;--teal:#006d61;--muted:#496568;--line:#d4e1df;--wash:#eff5f4;--paper:white;--night:#0d3234;color-scheme:light}
+*{box-sizing:border-box}
+body{margin:0;background:#f4f7f6;color:var(--ink);font:16px/1.85 "Segoe UI","Microsoft YaHei UI","Noto Sans CJK SC",sans-serif;overflow-wrap:anywhere}
+a{color:var(--teal);text-underline-offset:4px;text-decoration-thickness:1px}
+a:hover{text-decoration-thickness:2px}a:focus-visible,[tabindex]:focus-visible{outline:3px solid #e58e15;outline-offset:3px}
+header{color:white;background:var(--night);padding:22px max(5vw,(100% - 1210px)/2)}
+header,footer,.layout{display:flex;justify-content:space-between;gap:20px;align-items:center}
+header b{font-size:21px;letter-spacing:-.5px}header span{font-family:Consolas,monospace;margin-left:16px;color:#a9dfd7;font-size:14px}
+header a{color:#98fae0;font-weight:bold}
+.layout{width:min(90%,1210px);margin:26px auto 64px;align-items:start;gap:28px}
+nav{width:237px;flex:none;position:sticky;top:16px;max-height:calc(100vh - 28px);overflow:auto;padding:0 8px 10px 4px}
+nav h1{font-size:23px;margin:4px 0 18px 9px}
+nav a{text-decoration:none;display:flex;align-items:center;gap:14px;color:var(--ink);font-weight:550;font-size:15px;padding:6px 11px;margin-bottom:2px;border-radius:8px}
+nav a:hover,.jump a:hover{color:var(--teal);background:#dbefea}
+nav span,.number{font:600 13px/1.5 Consolas,ui-monospace,monospace;color:var(--teal)}
+main{flex:1;min-width:0}
+.caution{border:1px solid #eedaba;color:#724309;background:#fff5e4;padding:13px 24px;border-radius:12px;margin-bottom:18px;font-size:15px}
+article{scroll-margin-top:18px;border:1px solid var(--line);background:var(--paper);border-radius:16px;margin-bottom:22px;padding:clamp(20px,4vw,52px)}
+.number{letter-spacing:.14em}h2{margin:10px 0 18px;font-size:clamp(24px,2.7vw,36px);line-height:1.4}
+.jump{display:flex;flex-wrap:wrap;gap:5px 16px;padding:13px 18px;background:var(--wash);border-radius:10px;margin:16px 0 24px}
+.jump a{font-size:14px;font-weight:550;text-decoration:none}
+h3{scroll-margin-top:20px;margin:32px 0 14px;border-top:1px solid var(--line);padding-top:20px;font-size:21px;line-height:1.5}
+h3:target{color:var(--teal);border-color:var(--teal)}article:target{border-color:#6aae9f}
+footer{border-top:1px solid var(--line);padding-top:16px;color:var(--muted);margin-top:34px;font-size:14px}
+ul,ol{padding-left:1.5em}li{margin:8px 0;padding-left:4px}li::marker{color:var(--teal);font-weight:bold}
+code{font:14px/1.65 Consolas,ui-monospace,monospace;background:var(--wash);color:#074e4d;border-radius:5px;padding:2px 4px}
+pre{padding:18px 22px;background:#112f33;color:#e4fff7;overflow:auto;max-width:100%;border-radius:10px;line-height:1.5}
+pre code{color:inherit;background:none;padding:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.table{overflow:auto;max-width:100%}table{border-collapse:collapse;width:100%;min-width:480px;text-align:left;font-size:15px}
+th,td{border:1px solid var(--line);padding:10px 12px;vertical-align:top}th{background:var(--wash)}td:first-child{font-weight:600}
+@media(max-width:900px){
+.layout{display:block;margin:12px auto 28px;width:94%}nav{position:static;width:100%;max-height:none;display:grid;grid-template-columns:1fr 1fr;gap:0 4px;padding:6px}
+nav h1{grid-column:1/-1;margin:0 0 10px 6px}nav a{padding:4px 5px;font-size:14px;gap:7px}header{padding:14px 5%;gap:8px}header span{display:block;margin:0}
+article{padding:20px 16px}.caution{padding:12px 16px;margin:8px 0 14px}pre{padding:12px}h3{font-size:19px}
+}
+@media print{
+nav,.jump,footer,header a{display:none}.layout{display:block;margin:0;width:100%}body,article,header{background:white;color:black;font-size:10pt}
+article{padding:0;border:0;break-before:page}article:first-of-type{break-before:auto}
+h2,h3{break-after:avoid}pre,.table{overflow:visible}pre{white-space:pre-wrap;color:black;background:white;padding:0}pre code{overflow-wrap:anywhere}
+table{min-width:0;font-size:10pt}a{text-decoration:none}tr{break-inside:avoid}
+}
+</style>
+</head>
+<body>
+<header><div><b>SmoothDeck</b><span>%%VERSION%%</span></div><a href="../REVIEW.html">← 验收总览</a></header>
+<div class="layout">
+<nav id="contents" aria-label="章节"><h1>离线验收手册</h1>
+%%NAV%%
+</nav>
+<main>
+<div class="caution"><strong>请勿双击程序。</strong> 先核对摘要，使用可还原快照的 Windows 11 测试机。请按步骤逐条执行命令，并在继续前检查结果。</div>
+%%CONTENT%%
+</main>
+</div>
+</body>
+</html>

@@ -89,7 +89,7 @@ def task_html(row):
       </dl></div></details>'''
 
 
-def render(report, digest, version, *, results=None, provenance=None):
+def render(report, digest, version, *, results=None, provenance=None, handbook=False):
     counts = report["counts"]
     tasks = report["tasks"]
     queue = report["queue"]
@@ -110,7 +110,7 @@ def render(report, digest, version, *, results=None, provenance=None):
     for key, name in GROUPS.items():
         info = captured.get(key)
         state = "待采集" if not info else ("通过" if info["ok"] else "待核对")
-        guide = GUIDES.get(key, "tests/windows/README.md")
+        guide = f"docs/GUIDE.html#{key}" if handbook else GUIDES.get(key, "tests/windows/README.md")
         badge = "ok" if state == "通过" else ""
         machine.append(f'<a class="check {badge}" href="{guide}"><span>{name}</span><small>{state}</small></a>')
     items = []
@@ -143,6 +143,12 @@ def render(report, digest, version, *, results=None, provenance=None):
         "REPORT": "离线快照" if results is None else ("复核记录齐全" if status.get("ok") else "复核记录不全"),
     }
     template = (ROOT / "scripts/review.html").read_text(encoding="utf8")
+    if handbook:
+        sections = {"docs/ACCEPTANCE.md": "acceptance", "docs/RELEASE.md": "release",
+                    "tests/windows/README.md": "desktop", "CHANGELOG.md": "changes"}
+        for path, section in sections.items():
+            template = template.replace(f'href="{path}"', f'href="docs/GUIDE.html#{section}"')
+        template = template.replace('class="links">', 'class="links"><a href="docs/GUIDE.html#start">首次试用 ↗</a>')
     return re.sub(r"%%([A-Z]+)%%", lambda m: values[m[1]], template)
 
 
@@ -157,7 +163,16 @@ def main():
     digest = ac.fingerprint(args.exe)
     status = ac.audit(args.exe, args.session) if args.session else None
     if args.output:
-        html = render(report, digest, project_version(), results=status)
+        version = project_version()
+        origin = None
+        if (ROOT / "BUILD.json").exists():
+            from build_provenance import validate
+            record = ac.read_json(ROOT / "BUILD.json", 8192)
+            if record.get("source") == "github-actions" and record.get("sha256") == digest:
+                validate(record, digest, version)
+                origin = record
+        html = render(report, digest, version, results=status, provenance=origin,
+                      handbook=(ROOT / "docs/GUIDE.html").is_file())
         ac.write_new(args.output, html.encode("utf8"))
     else:
         print(json.dumps(dict(report, executableSha256=digest, acceptance=status), indent=2, allow_nan=False))

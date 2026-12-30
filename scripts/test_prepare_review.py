@@ -92,7 +92,7 @@ class ReviewKit(unittest.TestCase):
         with ZipFile(self.out) as archive:
             archive.extractall(self.root)
         kit = self.root / "SmoothDeck-review"
-        for entry in [*kit.rglob("*.md"), kit / "REVIEW.html"]:
+        for entry in [*kit.rglob("*.md"), kit / "REVIEW.html", kit / "docs/GUIDE.html"]:
             page = entry.read_text(encoding="utf8")
             for link in re.findall(r'\]\(([^)]+)\)|href="([^"]+)"', page):
                 target = "".join(link).partition("#")[0]
@@ -140,6 +140,11 @@ class ReviewKit(unittest.TestCase):
         with ZipFile(self.out) as archive:
             self.assertEqual(json.loads(archive.read("SmoothDeck-review/BUILD.json")), record)
             self.assertIn(f"CI #{RUN}".encode(), archive.read("SmoothDeck-review/REVIEW.html"))
+            archive.extractall(self.root)
+        kit = self.root / "SmoothDeck-review"
+        subprocess.run([sys.executable, "-B", "-E", "scripts/review_report.py", "target/release/smoothdeck.exe",
+                        "--output", "recheck.html"], cwd=kit, check=True)
+        self.assertEqual((kit / "recheck.html").read_bytes(), (kit / "REVIEW.html").read_bytes())
 
     def test_offline_digest_and_tree_detect_missing_extra_changed_or_redirected_files(self):
         from verify_kit import verify_zip

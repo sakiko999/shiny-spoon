@@ -2,7 +2,7 @@
 
 **请勿双击 EXE。** 无参数启动将进入桌面接管模式。当前候选程序未正式签名。先核对可信渠道提供的压缩包 SHA-256，在可恢复快照的测试机上使用普通账户。无需安装 Rust。
 
-1. 按[首次检查](docs/VM_REVIEW.md)核对压缩包与解压目录，查看 [BUILD.json](BUILD.json) 和版本。
+1. 打开[离线验收手册](docs/GUIDE.html)，按[首次检查](docs/VM_REVIEW.md)核对压缩包与解压目录，查看 [BUILD.json](BUILD.json) 和版本。
 2. 打开 [REVIEW.html](REVIEW.html) 查看本地任务清单、证据缺项和各阶段前置条件。阅读[候选版变更](CHANGELOG.md)。
 3. 正式收集日志前请先[建立独立批次](docs/ACCEPTANCE.md)。按[场景说明](tests/windows/README.md)从试用开始。仅在确认恢复路径可用后再分项测试。
 4. 参见[签名和发布条件](docs/RELEASE.md)。包中不含用户数据、实际审批或已通过的桌面记录。保管好测试过程中的私人附件。

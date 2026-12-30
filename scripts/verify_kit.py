@@ -15,7 +15,7 @@ PREFIX = "SmoothDeck-review/"
 BINARY = "target/release/smoothdeck.exe"
 LIMIT = 64 << 20
 REQUIRED = {"SHA256SUMS", "BUILD.json", "Cargo.toml", BINARY, "README.md", "REVIEW.html",
-            "docs/ACCEPTANCE.md", ".agent/tasks.json", "scripts/verify_kit.py", "scripts/acceptance.py",
+            "docs/GUIDE.html", "docs/ACCEPTANCE.md", ".agent/tasks.json", "scripts/verify_kit.py", "scripts/acceptance.py",
             "scripts/preflight.py", "scripts/check_release.py", "scripts/check_cli.py", "scripts/release_gate.py",
             "packaging/Manage-SmoothDeck.ps1"}
 
