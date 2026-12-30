@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>SmoothDeck · %%VERSION%% 验收总览</title>
+<style>
+:root{--ink:#102d32;--dim:#52676b;--rule:#d9e4e2;--paper:#fff;--green:#086c61;--frost:#f0f5f4;--soft:#e0f2ed;
+  --amber:#86540d;--round:16px;color-scheme:light;font:15px/1.65 "Segoe UI Variable","Segoe UI","Microsoft YaHei UI","Microsoft YaHei",sans-serif}
+*{box-sizing:border-box}body{margin:0;background:#f3f6f5;color:var(--ink)}
+a{color:var(--green);text-underline-offset:4px}a:hover{color:#06433c}code,.ref,.digest,.risk,.files{font:13px/1.55 Consolas,monospace}
+button,input,select{font:inherit;color:inherit}button,input,select,summary{cursor:pointer}
+button,select,input[type=search]{border:1px solid #becfce;padding:7px 12px;border-radius:9px;background:var(--paper);min-height:42px}
+button:hover,select:hover{background:var(--soft)}:focus-visible{outline:3px solid #007867;outline-offset:3px}
+[hidden]{display:none!important}h1,h2,h3,p{margin:0}h1,h2,h3{line-height:1.4;letter-spacing:-.018em}
+h1{font-size:clamp(30px,3.2vw,46px);font-weight:650}h2{font-size:19px}h3{font-size:16px}
+small{font-size:13px;color:var(--dim);font-weight:400}.wrap,main{max-width:1240px;width:calc(100% - 80px);margin:auto}
+header{background:#103537;color:#f6fffd;padding:23px 0 84px}
+nav,.brand,.right,.line,.hero,.links,.legend,.buttons,.legend span,footer,.check,.stage h3,li{display:flex;align-items:center}
+nav,.line,.hero,footer,.check,.stage h3{justify-content:space-between}nav{padding-bottom:20px;border-bottom:1px solid #fff2}
+.brand{font-size:19px;font-weight:650;gap:11px;letter-spacing:-.025em}
+.mark{height:28px;width:28px;display:grid;grid-template-columns:1.1fr 1fr;grid-template-rows:1.25fr 1fr;gap:3px;transform:rotate(-7deg)}
+.mark i{border-radius:3px;background:#5bdbb6}.mark i:first-child{grid-row:span 2}.mark i:nth-child(2){background:#e2faf5}
+.right{gap:12px;font-size:13px;color:#c2d7d5}.version{color:#b9f7e7;letter-spacing:.02em;padding:3px 10px;background:#ffffff12;border-radius:6px}
+.hero{gap:24px;margin:31px 0 0;flex-wrap:wrap}.hero p{color:#c1d6d4;font-size:14px;margin-top:9px}
+.links{gap:10px;flex-wrap:wrap}.links a{border-radius:9px;border:1px solid #668586;color:white;padding:9px 16px;font-weight:550;text-decoration:none}
+.links a:first-child{background:#94f1d3;color:#103537;border-color:#94f1d3}.links a:hover{box-shadow:inset 0 0 0 2px #fff}
+main{margin-top:-53px}.dual{display:grid;grid-template-columns:1fr 1fr;gap:18px;align-items:start}
+.panel{border:1px solid var(--rule);background:var(--paper);border-radius:var(--round);padding:23px 25px;box-shadow:0 4px 14px #15373404}
+.counter{font-size:16px;font-variant-numeric:tabular-nums;font-weight:600;color:var(--green)}
+.bar{height:12px;display:flex;gap:3px;overflow:hidden;border-radius:5px;margin:23px 0 15px}
+i.review{background:#6981b0}i.done{background:#1d9a81}i.ready{background:#b6c7cb}i.blocked{background:#dc8744}
+.legend{gap:8px 18px;font-size:13px;flex-wrap:wrap;color:var(--dim)}.legend span{gap:6px}.legend i{height:8px;width:8px;border-radius:2px}
+.legend b{color:var(--ink);font-variant-numeric:tabular-nums}.next{margin:24px 0 17px;display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.next>div{background:var(--frost);padding:14px;border-radius:10px}.next b{display:block;margin:3px 0;color:#103f3f;font-size:20px}
+.machine{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 21px;margin:10px 0 16px}
+.check{border-bottom:1px solid var(--rule);text-decoration:none;min-height:44px;font-size:14px;gap:8px;color:var(--ink)}
+.check:hover{color:var(--green);background:var(--frost)}.check small{color:var(--amber);white-space:nowrap}.check.ok small{color:var(--green)}
+.manual summary{font-weight:550;font-size:14px;color:var(--green)}
+.manual summary span{float:right;font-variant-numeric:tabular-nums}ul{padding:0;margin:12px 0 0}
+li{font-size:13px;padding:6px;gap:12px}li code{flex:0 0 108px}li small{white-space:nowrap;margin-left:auto}
+.muted{color:var(--dim);font-size:13px}.box{margin-top:20px}
+.toolbar{display:grid;grid-template-columns:minmax(220px,1fr) auto auto auto auto;align-items:center;gap:10px;margin:19px 0}
+input[type=search]{min-width:0;width:100%;cursor:text}input[type=checkbox]{width:16px;height:16px;accent-color:var(--green)}
+label{display:flex;align-items:center;gap:5px;white-space:nowrap}.stage h3{padding:12px 17px;background:#ebf2f1;border-radius:9px;margin:12px 0 2px}
+.stage small{letter-spacing:0}.task{border-bottom:1px solid var(--rule);scroll-margin-top:18px}
+.task summary{align-items:center;display:grid;grid-template-columns:12px 104px 1fr 36px 68px;padding:13px 15px;gap:13px;list-style:none}
+.task summary::-webkit-details-marker{display:none}.task summary:hover,.task[open] summary{background:#f6faf9}
+.task summary:before{content:"";width:6px;height:6px;border:solid var(--dim);border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
+.task[open] summary:before{transform:rotate(135deg)}.task:target{outline:2px solid #1d9a81;border-radius:8px}
+.ref{font-weight:600;color:var(--green)}.goal{font-size:14px}.risk{color:var(--dim)}
+.badge{font-size:12px;line-height:23px;border-radius:5px;padding:1px 6px;text-align:center;white-space:nowrap}
+.badge.done{color:#056453;background:#dbf4e9}.badge.review{color:#385684;background:#eaf0fc}
+.badge.blocked{color:#88450c;background:#ffefd9}.badge.ready{color:#475f66;background:#edf2f4}
+.notes{padding:9px 23px 15px 40px;font-size:14px}.notes dl{display:grid;grid-template-columns:94px 1fr;gap:8px;margin:0}
+dt{color:var(--dim)}dd{margin:0;min-width:0;overflow-wrap:anywhere}.files{color:var(--dim)}
+.empty{text-align:center;padding:32px;color:var(--dim)}footer{margin:21px 0 38px;align-items:start;gap:20px;flex-wrap:wrap}
+.digest{overflow-wrap:anywhere;color:var(--dim);font-size:12px}details+details{margin:0}footer a{margin-left:18px}
+@media(max-width:1020px){.dual{grid-template-columns:1fr}.wrap,main{width:calc(100% - 40px)}
+.toolbar{grid-template-columns:1fr 1fr auto auto}.toolbar input[type=search]{grid-column:1/-1}}
+@media(max-width:650px){
+  .wrap,main{width:calc(100% - 26px)}.panel{padding:17px 15px}.brand{font-size:17px}.hero{gap:16px;margin-top:22px}
+  .right .source{display:none}header{padding-top:17px}.links a{padding:8px 12px;font-size:14px}.line{gap:8px}
+  .toolbar{grid-template-columns:1fr 1fr}.toolbar select{min-width:0;width:100%;font-size:14px}.machine{grid-template-columns:1fr;margin-bottom:14px}
+  .legend{display:grid;grid-template-columns:1fr 1fr}.next>div{padding:10px}.stage h3{padding:11px 10px}.stage small{font-size:12px}
+  .task summary{grid-template-columns:12px 1fr 30px 60px;padding:12px 6px;gap:7px}
+  .goal{grid-row:2;grid-column:2/-1}.notes{padding:8px 6px}.notes dl{grid-template-columns:68px 1fr;gap:8px}
+  li{align-items:start;flex-wrap:wrap;gap:4px}li span{order:3;width:100%}footer a{margin:0 15px 0 0}
+}
+@media(forced-colors:active){.panel,.task,.check,.badge{border:1px solid CanvasText}}
+</style>
+<body>
+<header><div class="wrap">
+<nav><div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i><i></i></span>SmoothDeck</div>
+<div class="right"><span class="source">%%SOURCE%%</span><code class="version">%%VERSION%%</code></div></nav>
+<div class="hero"><div><h1>验收总览</h1>
+<p>%%REPORT%%　·　当前审核阶段为 %%STAGE%%。发布需另行签名与批准。</p></div>
+<div class="links"><a href="docs/ACCEPTANCE.md">验收指南 ↗</a><a href="docs/RELEASE.md">发布条件 ↗</a></div></div>
+</div></header>
+<main>
+<div class="dual">
+<section class="panel"><div class="line"><h2>路线图进度</h2><span class="counter">%%CLOSED%% / %%TOTAL%%</span></div>
+<div class="bar" aria-hidden="true">%%BAR%%</div><div class="legend">%%LEGEND%%</div>
+<div class="next"><div><small>当前可复核</small><b><a href="#list" id="batch">%%BATCH%% 项</a></b></div>
+<div><small>可由 Agent 自动领取</small><b>%%AUTOMATIC%%</b></div></div>
+<p class="muted">待验收的改动仍需维护者确认。%%BLOCKED%%</p></section>
+<section class="panel"><div class="line"><h2>Windows 11 实测</h2><span class="counter">%%VALID%%</span></div>
+<div class="machine">%%PROOFS%%</div>
+<details class="manual"><summary>人工检查明细<span>%%RECORDED%%</span></summary><ul>%%MANUAL%%</ul></details>
+</section></div>
+<section class="panel box">
+<div class="line"><h2>任务清单</h2><small role="status" id="matches">共 %%TOTAL%% 项</small></div>
+<div class="toolbar">
+<input id="query" type="search" aria-label="查找任务" placeholder="查找任务编号、关键词或文件">
+<select id="stage" aria-label="阶段"><option value="">所有阶段</option>%%OPTIONS%%</select>
+<select id="status" aria-label="状态"><option value="">所有状态</option>%%FILTERS%%</select>
+<label><input id="priority" type="checkbox">当前可复核</label><button id="clear" type="button">重置</button>
+</div>
+<div id="list">%%TASKS%%</div><p class="empty" id="empty" hidden>没有匹配的任务，试试其他关键词或重置筛选。</p>
+</section>
+<footer><div class="digest">EXE SHA-256<br>%%SHA%%</div><div><a href="CHANGELOG.md">变更记录</a>
+<a href="tests/windows/README.md">测试说明</a><a href="#">返回顶部 ↑</a></div></footer>
+</main>
+<script>
+const byId=id=>document.getElementById(id);
+const tasks=Array.from(document.querySelectorAll('.task'));
+const stages=Array.from(document.querySelectorAll('.stage'));
+const words=tasks.map(t=>t.textContent.toLowerCase());
+function filter(){
+  const parts=byId('query').value.toLowerCase().split(/\s+/).filter(Boolean);
+  const stage=byId('stage').value, status=byId('status').value;
+  let shown=0;
+  tasks.forEach((task,i)=>{
+    const d=task.dataset;
+    task.hidden=!!((stage&&stage!==d.stage)||(status&&status!==d.status)||
+      (byId('priority').checked&&d.first!=='1')||parts.some(part=>!words[i].includes(part)));
+    if(!task.hidden) shown++;
+  });
+  stages.forEach(section=>section.hidden=!section.querySelector('.task:not([hidden])'));
+  byId('matches').textContent='显示 '+shown+' / '+tasks.length+' 项';
+  byId('empty').hidden=shown>0;
+}
+function clearFilters(){
+  ['query','stage','status'].forEach(id=>byId(id).value='');
+  byId('priority').checked=false;
+  filter();
+}
+document.querySelector('.toolbar').addEventListener('input',filter);
+byId('clear').addEventListener('click',clearFilters);
+function reveal(){
+  const item=byId(location.hash.slice(1));
+  if(item&&item.classList.contains('task')){
+    if(item.hidden) clearFilters();
+    item.open=true;
+    item.scrollIntoView({block:'center'});
+  }
+}
+byId('batch').addEventListener('click',()=>{
+  clearFilters();
+  byId('priority').checked=true;
+  filter();
+});
+window.addEventListener('hashchange',reveal);
+filter();
+reveal();
+</script>
+</body></html>

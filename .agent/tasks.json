@@ -107,7 +107,7 @@
     ],
     "depends": [],
     "accept": "替换失败保留旧文件，覆盖成功可重读，Windows 与 Linux 均通过",
-    "evidence": "store.rs failed_replace + tests/storage.rs 在 Linux 通过，等待 Windows CI"
+    "evidence": "store.rs failed_replace 与 tests/storage.rs 在 Linux 和 GitHub Windows MSVC 通过。见双平台运行 52665780739。"
   },
   {
     "id": "STORAGE-002",
@@ -362,7 +362,7 @@
     ],
     "depends": [],
     "accept": "统一入口执行无桌面副作用的 Windows 验收判定与 Windows 端单元测试，保留全部已有检查。",
-    "evidence": "统一入口通过 Linux 检查和 Windows GNU release 构建。Wine 下 deck-win 2 项、验收脚本 4 项通过；待 Windows MSVC 运行。"
+    "evidence": "统一入口已在 Linux、Wine 与 GitHub Windows MSVC 执行。52665780739 的两项 verify 均通过，包含 Windows 单元测试和隔离 CLI 检查。"
   },
   {
     "id": "SHELL-003",
@@ -1216,7 +1216,7 @@
       "QA-005"
     ],
     "accept": "验证发布 EXE 内嵌的 PerMonitorV2、长路径、asInvoker 与版本资源。检查必须读取实际资源，拒绝缺失或与工作区版本不符的构建。",
-    "evidence": "15 项脚本测试、统一验证及实际 GNU EXE 检查通过。Wine 下用 Windows API 验证同一 EXE，两个入口均拒绝移除资源表的副本。另验 LLVM 生成的 MSVC 目标资源，待 Windows 原生链接。"
+    "evidence": "实际 GNU 和 MSVC 程序的资源检查均通过。移除资源表的副本被两个入口拒绝。GitHub 52665780739 检查候选版本、标志、权限和 DPI 属性。"
   },
   {
     "id": "ASSET-001",
@@ -1853,7 +1853,7 @@
       "DIAG-002"
     ],
     "accept": "查找布局和桌面日志路径不应初始化目录。--recover-layout 在缺少主文件和历史、主文件有效或版本过新时保持文件树不变，恢复成功只写布局和必要归档。没有日志时退出或恢复不创建目录。",
-    "evidence": "Wine 下用真实 EXE 复现空配置时 --quit、--restore 和 --recover-layout 各创建 3 个目录，修改后均为 0。check_cli 在拒绝时比对完整配置树、成功时核对仅写主文件和归档。verify.py、MSVC 目标检查及 LLVM 资源校验通过，待 Windows 原生。"
+    "evidence": "Wine 复现并消除空配置时 --quit、--restore 和 --recover-layout 的目录副作用。check_cli 拒绝时比对完整目录树，成功时核对仅写主文件和归档。GitHub 52665780739 实际 MSVC 程序通过。"
   },
   {
     "id": "QA-019",
@@ -1870,7 +1870,7 @@
       "DIAG-002"
     ],
     "accept": "在 Windows 实际二进制的命令行冒烟测试中，用临时配置独立锁核对相对路径和目录别名。诊断识别占用，恢复不得绕过锁，另一配置仍可恢复，锁释放后原配置可恢复。禁止占用默认桌面锁。",
-    "evidence": "隔离临时目录，Windows Python 运行实际 GNU EXE，四种路径均检测到持锁实例且拒绝恢复，目录树不变。另一配置及释放后的恢复成功。Wine 通过，待原生 Windows 检查。"
+    "evidence": "隔离目录下四种路径均检测到持锁实例且拒绝恢复，目录树不变。另一配置及释放后的恢复成功。Wine 和 GitHub 52665780739 Windows CLI 均通过。"
   },
   {
     "id": "DOCS-001",
@@ -2031,7 +2031,7 @@
     ],
     "depends": [],
     "accept": "修正 Windows 临时目录使用短名时正常队列误判，继续拒绝符号链接和目录重解析点。",
-    "evidence": "GitHub 52658659709 暴露 Windows 目录短名误判。Linux 与 Wine 均通过 15 个队列测试，保留子路径重定向及重解析点拒绝。"
+    "evidence": "GitHub 52658659709 暴露 Windows 目录短名误判。Linux 与 Wine 均通过 15 个队列测试，保留子路径重定向及重解析点拒绝。 GitHub Windows 回归复验见 52665780739。"
   },
   {
     "id": "UX-001",
@@ -2377,7 +2377,7 @@
       "UX-006"
     ],
     "accept": "真实 Windows 下展开长短文件名并保留启动参数与工作目录区别，修复 GitHub 52659940911 的 Shell Link 去重失败。",
-    "evidence": "GitHub 52659940911 暴露真实 COM 返回路径与拖入路径不同。Wine 通过 7 个导入相关测试，归一长短名及目录尾分隔符，参数和目录仍区分。"
+    "evidence": "GitHub 52659940911 暴露真实 COM 返回路径与拖入路径不同。Wine 通过 7 个导入相关测试，归一长短名及目录尾分隔符，参数和目录仍区分。 GitHub Windows 回归复验见 52665780739。"
   },
   {
     "id": "DESIGN-006",
@@ -2608,7 +2608,7 @@
       "RELEASE-002"
     ],
     "accept": "为当前用户提供本地安装、升级、回滚、卸载与配置备份。先检查有效签名和完整性，保留用户数据，在隔离配置验证拒绝路径和事务。",
-    "evidence": "PowerShell 7 临时目录测试通过，覆盖签名与摘要拒绝、语义版本、快照改写、未知文件、恢复记录、目录切换故障、升级回滚及卸载保留配置。未用真实签名或桌面。"
+    "evidence": "PowerShell 7 临时目录测试通过，覆盖签名与摘要拒绝、语义版本、快照改写、未知文件、恢复记录、目录切换故障、升级回滚及卸载保留配置。未用真实签名或桌面。 Windows 原生 PowerShell 临时目录测试在 52665780739 通过。"
   },
   {
     "id": "RELEASE-004",
@@ -2625,7 +2625,7 @@
       "RELEASE-002"
     ],
     "accept": "交付显式启动的 24 小时资源观测与离线验收，严格核对主机、进程、程序摘要、最短覆盖、持续增长和缺测。",
-    "evidence": "Linux 与 Wine 各通过 5 组离线用例，合成观测覆盖 1441 个时点、578 次切换、进程身份、恢复、时钟缺口和资源增长。原生计数器自检由 Windows CI 执行。尚未运行真实 24 小时验收。"
+    "evidence": "Linux 与 Wine 各通过 5 组离线用例，合成观测覆盖 1441 个时点、578 次切换、进程身份、恢复、时钟缺口和资源增长。原生计数器自检在 Windows CI 52665780739 通过。尚未运行真实 24 小时验收。"
   },
   {
     "id": "RELEASE-005",
@@ -2721,7 +2721,7 @@
     "id": "RELEASE-010",
     "milestone": "1.0",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "scripts",
@@ -2733,7 +2733,8 @@
     "depends": [
       "RELEASE-009"
     ],
-    "accept": "验收交接按任务与用例给出原始证据要求和依赖关系，独立标明双平台结果。手动审核留在维护者手中，不用自动测试代签。"
+    "accept": "验收交接按任务与用例给出原始证据要求和依赖关系，独立标明双平台结果。手动审核留在维护者手中，不用自动测试代签。",
+    "evidence": "离线总览覆盖所有任务的范围、状态、依赖、验收项和复核顺序。3 项报告测试通过，Chromium 离线内容在 320 到 1360 像素 5 个视口通过搜索、重置、导航、展开及无横向溢出检查。"
   },
   {
     "id": "RELEASE-011",
