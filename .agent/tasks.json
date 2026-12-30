@@ -2005,6 +2005,21 @@
     "evidence": "临时目录中用管道固定备份读取时序，修复前 7 种外部变更都被旧内容覆盖，修复后全部拒绝且现有数据不变。Linux 和 Wine 下 Windows 单元测试还核对读失败、归档和临时文件清理。最后一次比对与重命名之间仍可能有独立写入，待原生 Windows 复核。"
   },
   {
+    "id": "AGENT-015",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "done",
+    "risk": "L0",
+    "scope": [
+      ".agent/tasks.json"
+    ],
+    "depends": [
+      "AGENT-014"
+    ],
+    "accept": "为明确指定的 1.0 目标分解后续实现和验收任务，保留当前阶段、Windows 证据、合并和签名要求。",
+    "evidence": "队列校验和调度测试通过。未改变自动调度或验收状态。后续功能在本地按用户指定范围开发，实测前保留 review。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,
@@ -2017,6 +2032,20 @@
     "accept": "移动、合并、拆分可撤销重做"
   },
   {
+    "id": "UX-009",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-core/Cargo.toml",
+      "Cargo.lock",
+      "docs/THIRD_PARTY.md"
+    ],
+    "depends": [],
+    "accept": "引入锁定版本的离线拼音数据源，仅开启必要功能。验证许可证、离线构建和 Windows 目标。"
+  },
+  {
     "id": "UX-002",
     "milestone": "0.5",
     "priority": 1,
@@ -2026,7 +2055,8 @@
       "crates/deck-core/src/search.rs"
     ],
     "depends": [
-      "QA-003"
+      "QA-003",
+      "UX-009"
     ],
     "accept": "拼音和首字母检索不挤掉精确匹配"
   },
@@ -2097,6 +2127,19 @@
     "accept": "原型对比从三个 Bento 页面定位同一应用的操作次数。可选缩放总览支持键盘进入和取消，返回原页及原焦点，不改布局或默认接管 Win、Alt+Tab"
   },
   {
+    "id": "DESIGN-004",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-core/src",
+      "crates/deck-core/tests/theme_files.rs"
+    ],
+    "depends": [],
+    "accept": "主题文件限定版本、强调色、字号、间距和动效范围。拒绝无效输入，采用独立持久化和可回退快照。"
+  },
+  {
     "id": "DESIGN-001",
     "milestone": "0.5",
     "priority": 1,
@@ -2118,7 +2161,8 @@
       "crates/deck-win/src"
     ],
     "depends": [
-      "DESIGN-001"
+      "DESIGN-001",
+      "DESIGN-004"
     ],
     "accept": "主题可往返导入导出，失败恢复原主题"
   },
@@ -2137,6 +2181,107 @@
     "accept": "高对比、减少动画和 225% 文字无裁剪"
   },
   {
+    "id": "UX-008",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app/input.rs",
+      "crates/deck-win/src/window.rs"
+    ],
+    "depends": [
+      "UX-001"
+    ],
+    "accept": "把撤销与重做接入编辑、网格和任务栏的统一保存路径。文本编辑、弹窗、拖动和选区失效时不执行，恢复后刷新两块界面。"
+  },
+  {
+    "id": "UX-010",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/app",
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/scene.rs",
+      "crates/deck-win/src/scene",
+      "crates/deck-win/src/window.rs"
+    ],
+    "depends": [
+      "UX-003"
+    ],
+    "accept": "网格与文件夹支持 Tab、方向键、翻页、回车和返回。焦点环与当前选中项一致，失效时不能启动其他目标。"
+  },
+  {
+    "id": "UX-011",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app",
+      "crates/deck-win/src/win_util.rs",
+      "crates/deck-core/src",
+      "crates/deck-core/tests/display_profiles.rs",
+      "Cargo.toml"
+    ],
+    "depends": [
+      "UX-005"
+    ],
+    "accept": "用显示器接口身份保存每屏页码及布局视图。身份无法确定时回退，切换不能删除应用或覆盖其他屏幕的记录。"
+  },
+  {
+    "id": "UX-012",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/app",
+      "crates/deck-win/src/apps.rs"
+    ],
+    "depends": [
+      "UX-006"
+    ],
+    "accept": "接入多文件拖入导入报告，一次提交有效项，展示重复和失败计数，保留背景工作室入口。"
+  },
+  {
+    "id": "UX-013",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/app",
+      "crates/deck-win/src/scene",
+      "crates/deck-win/src/window.rs"
+    ],
+    "depends": [
+      "UX-007"
+    ],
+    "accept": "为总览接入键盘、点击和失焦处理。对比三页直达和分页路径，关闭后恢复焦点。"
+  },
+  {
+    "id": "UX-014",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/app/desktop_input.rs",
+      "crates/deck-win/src/app.rs",
+      "crates/deck-win/src/scene"
+    ],
+    "depends": [
+      "UX-004"
+    ],
+    "accept": "所有落点预览跟随实际释放判定，切页、取消和捕获丢失清空。"
+  },
+  {
     "id": "SPACE-001",
     "milestone": "0.6",
     "priority": 1,
@@ -2150,6 +2295,23 @@
       "UX-001"
     ],
     "accept": "开发与游戏工作空间可预览切换，缺失应用和断屏时可回退。以相同的合成窗口和显示器配置验证离线布局计划与 Win11 实际窗口矩形，断屏后无窗口遗失"
+  },
+  {
+    "id": "SPACE-002",
+    "milestone": "0.6",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "examples/workspaces",
+      "docs/WORKSPACES.md",
+      "tests/windows",
+      "scripts"
+    ],
+    "depends": [
+      "SPACE-001"
+    ],
+    "accept": "同一台设备对比工作区预览、应用、恢复记录，验证断屏、失效目标、手动移动和局部失败。"
   },
   {
     "id": "EXT-001",
@@ -2166,6 +2328,23 @@
     "accept": "声明式组件拒绝越权路径、过大资源和未知版本"
   },
   {
+    "id": "EXT-002",
+    "milestone": "0.7-0.9",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "docs/EXTENSIONS.md",
+      "examples/extensions",
+      "scripts",
+      "tests/windows"
+    ],
+    "depends": [
+      "EXT-001"
+    ],
+    "accept": "提供不执行任意代码的卡片和主题示例，写明资源上限、兼容性、安装与移除。"
+  },
+  {
     "id": "RELEASE-001",
     "milestone": "1.0",
     "priority": 0,
@@ -2179,5 +2358,78 @@
       "EXT-001"
     ],
     "accept": "完成签名、升级回滚、卸载恢复及 24 小时压力验收"
+  },
+  {
+    "id": "RELEASE-002",
+    "milestone": "1.0",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "Cargo.toml",
+      "Cargo.lock",
+      "crates/deck-win/build.rs",
+      "crates/deck-win/res",
+      "scripts",
+      "README.md",
+      "CHANGELOG.md",
+      "docs"
+    ],
+    "depends": [
+      "EXT-001"
+    ],
+    "accept": "候选版本、Windows 资源、命令行、依赖许可证和说明一致。未通过原生签名与稳定性验收时明确标为预发布。"
+  },
+  {
+    "id": "RELEASE-003",
+    "milestone": "1.0",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L4",
+    "scope": [
+      "scripts",
+      "packaging",
+      "tests/windows",
+      "docs"
+    ],
+    "depends": [
+      "RELEASE-002"
+    ],
+    "accept": "为当前用户提供本地安装、升级、回滚、卸载与配置备份。先检查有效签名和完整性，保留用户数据，在隔离配置验证拒绝路径和事务。"
+  },
+  {
+    "id": "RELEASE-004",
+    "milestone": "1.0",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L4",
+    "scope": [
+      "scripts",
+      "tests/windows",
+      "docs"
+    ],
+    "depends": [
+      "RELEASE-002"
+    ],
+    "accept": "交付显式启动的 24 小时资源观测与离线验收，严格核对主机、进程、程序摘要、最短覆盖、持续增长和缺测。"
+  },
+  {
+    "id": "RELEASE-005",
+    "milestone": "1.0",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L4",
+    "scope": [
+      "scripts",
+      "packaging",
+      "docs",
+      "tests/windows"
+    ],
+    "depends": [
+      "RELEASE-003",
+      "RELEASE-004",
+      "RELEASE-001"
+    ],
+    "accept": "打包时核对候选构建、签名与所有实测证据。正式交付须有维护者批准，拒绝误用历史或模拟数据，不自动发布。"
   }
 ]
