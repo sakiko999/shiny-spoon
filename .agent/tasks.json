@@ -2772,7 +2772,7 @@
     "id": "RELEASE-013",
     "milestone": "1.0",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "scripts",
@@ -2781,6 +2781,7 @@
     "depends": [
       "RELEASE-008"
     ],
-    "accept": "核对 GitHub 源仓库、同一提交、双平台与制品，提供可带到离线机的构建来源记录。本地构建不可冒认官方 CI。"
+    "accept": "核对 GitHub 源仓库、同一提交、双平台与制品，提供可带到离线机的构建来源记录。本地构建不可冒认官方 CI。",
+    "evidence": "脚本回归覆盖跨仓库、跨提交、非完整作业、过期或重复工件、异常 ZIP、程序与摘要不符。真实 GitHub 52667235858 下载与两层 SHA-256、两端检查全部匹配。"
   }
 ]

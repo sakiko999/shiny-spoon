@@ -81,3 +81,9 @@ python3 scripts/build_candidate.py --expect-sha256 "$EXPECTED_EXE_SHA256"
 候选分支中的 Build SmoothDeck 对主分支、PR、版本标签及手动运行保持双平台验证。构建令牌只读，Windows 工件包含 MSVC EXE 和同轮 SHA-256。任何标签都不能在此工作流中创建 GitHub Release 或覆盖已发布的附件。构建工件未签名，属于测试输入。仓库其他分支仍可能使用旧流程，在这项改动合并之前不要从旧提交推送发布标签。
 
 仅在维护者验证来源、正式签名、同一摘要的 Windows 11 验收、审核结论及版本号之后，由维护者在受信工作站处理发布。发布时使用经过验收的同一份已签名文件和许可，不能改用标签事件新编译的程序。签名私钥和服务凭据不进入代码、日志或验收包。
+
+## 核对 Windows 构建来源
+
+从已检出的对应提交运行 `python scripts/build_provenance.py <GitHub运行编号> <仓库外的新目录>`。需要可读本仓库 Actions 工件的 gh CLI。脚本只向 GitHub 读取数据，不执行下载的 EXE。检查同仓库、同一提交和运行尝试，两个 verify 作业以及各自必要步骤均通过，随后核对外层 ZIP 的 GitHub SHA-256、文件集合和内层程序校验值。
+
+保存原始 `github-artifact.zip`、`BUILD.json`、程序与摘要。来源记录用于离线关联版本、提交、任务、ZIP 与 EXE，不能替代受信渠道的独立核验。工件有过期时间。重新构建相同源码也可能生成不同摘要，请始终保留实际测试过的文件。
