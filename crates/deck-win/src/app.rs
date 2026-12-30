@@ -227,6 +227,10 @@ fn layout_error(error: std::io::Error) -> windows::core::Error {
     windows::core::Error::new(windows::Win32::Foundation::E_FAIL, message)
 }
 
+fn can_open_overlay(locked: bool, appbar: bool, live_fullscreen: bool) -> bool {
+    !locked && !appbar && !live_fullscreen
+}
+
 impl App {
     pub fn new(trial: bool) -> windows::core::Result<Self> {
         let path = board_path();
@@ -779,7 +783,16 @@ impl App {
     fn toggle_overlay(&mut self) {
         match self.desktop_mode {
             DesktopMode::Overlay => self.exit_overlay(),
-            DesktopMode::Desktop => self.enter_overlay(false),
+            DesktopMode::Desktop => {
+                // The timer can be one frame behind a newly focused game.
+                let live = win_tracker::is_monitor_fullscreen(
+                    self.monitor.id,
+                    win_tracker::foreground_hwnd(),
+                );
+                if can_open_overlay(self.session_locked, self.appbar_fullscreen, live) {
+                    self.enter_overlay(false);
+                }
+            }
         }
     }
 
@@ -2148,5 +2161,23 @@ mod tests {
         assert_eq!(retained_selection(&unpinned, None, &after), None);
         assert_eq!(retained_selection(&unpinned, Some(99), &after), None);
         assert_eq!(retained_selection(&after, Some(0), &[]), None);
+    }
+}
+
+#[cfg(test)]
+mod overlay_guard_tests {
+    use super::*;
+    #[test]
+    fn hotkey_cannot_promote_the_desktop_over_a_game_or_locked_session() {
+        for locked in [true, false] {
+            for appbar in [true, false] {
+                for live in [true, false] {
+                    assert_eq!(
+                        can_open_overlay(locked, appbar, live),
+                        !locked && !appbar && !live
+                    );
+                }
+            }
+        }
     }
 }

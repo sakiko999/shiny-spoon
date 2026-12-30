@@ -2067,13 +2067,14 @@
     "id": "UX-003",
     "milestone": "0.5",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-win/src/app.rs"
     ],
     "depends": [],
-    "accept": "纯键盘启动、返回、焦点可见，游戏时不抢焦点"
+    "accept": "纯键盘启动、返回、焦点可见，游戏时不抢焦点",
+    "evidence": "阻止锁屏、AppBar 全屏和前台全屏应用上方弹出覆盖层。Wine 八种状态组合通过，键盘网格与焦点由 UX-010 接续，需游戏实测。"
   },
   {
     "id": "UX-004",
