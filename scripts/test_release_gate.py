@@ -1,5 +1,6 @@
 """Check the publication boundary with non-executable fixtures only. No signing or publishing."""
 import json
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -91,6 +92,10 @@ class ReleaseGate(unittest.TestCase):
         with ZipFile(self.package) as z:
             self.assertEqual(z.read("SmoothDeck/target/release/smoothdeck.exe"), self.exe.read_bytes())
             self.assertIn("SmoothDeck/docs/licenses/Dependencies.txt", z.namelist())
+            for link in re.findall(rb"\]\(([^)]+)\)", z.read("SmoothDeck/README.md")):
+                self.assertIn("SmoothDeck/" + link.decode("ascii"), z.namelist())
+            for link in re.findall(rb"\]\(([^)]+)\)", gate.source("packaging/README.md")):
+                self.assertTrue((gate.ac.ROOT / "packaging" / link.decode("ascii")).is_file())
             self.assertFalse(any("observations" in n or "approval" in n for n in z.namelist()))
             self.assertNotIn(b"PRIVATE-reviewer", b"".join(z.read(n) for n in z.namelist()))
         with self.assertRaises(FileExistsError):
@@ -136,13 +141,9 @@ class ReleaseGate(unittest.TestCase):
 
     def test_roadmap_must_be_reviewed_before_stable_approval(self):
         tasks = json.loads(gate.source(".agent/tasks.json"))
-        for task in tasks:
-            task["status"] = "done"
-        final = next(t for t in tasks if t["id"] == "RELEASE-001")
-        final["status"] = "review"
         for t in tasks:
-            if final["id"] in t["depends"]:
-                t.update(status="review", evidence="fixture")
+            t.update(status="review" if t["milestone"] == "1.0" else "done", evidence="fixture")
+        final = next(t for t in tasks if t["id"] == "RELEASE-001")
         self.assertTrue(gate.roadmap_ready(json.dumps(tasks).encode()))
         final["status"] = "blocked"
         self.assertFalse(gate.roadmap_ready(json.dumps(tasks).encode()))

@@ -58,8 +58,6 @@ def prepare(exe, output, github_run=None):
         check_release.main(copy)
 
     files = {name: source(name) for name in INPUTS}
-    # This document becomes the root README only in a signed distribution.
-    files["packaging/README.md"] = files["packaging/README.md"].replace(b"](docs/", b"](../docs/")
     files[BINARY] = binary
     files["README.md"] = source("docs/REVIEW_README.md.in")
     files["BUILD.json"] = (json.dumps(record, indent=2, sort_keys=True) + "\n").encode("utf8")

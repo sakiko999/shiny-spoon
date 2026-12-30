@@ -18,8 +18,8 @@ PIN = "c" * 64
 RUN = "12" * 16
 
 
-def fixtures(digest=NEW, publisher=PIN, version="1.0.0"):
-    before = dict(version="1.0.0-rc.1", sha256=OLD, publisher=publisher)
+def fixtures(digest=NEW, publisher=PIN, version="1.0.0", previous="1.0.0-rc.1"):
+    before = dict(version=previous, sha256=OLD, publisher=publisher)
     after = dict(version=version, sha256=digest, publisher=publisher)
     prior = dict(version=1, page="migration-probe", sha256=sha256(LEGACY).hexdigest(),
                  marker=sha256(MARKER).hexdigest())
@@ -85,6 +85,12 @@ class LifecycleTests(unittest.TestCase):
         trial[-2]["journal"] = True
         with self.assertRaises(ValueError):
             assess(rows, trial, NEW, PIN, "1.0.0", "d"*64, obs)
+
+    def test_clock_cannot_move_backwards_even_within_tolerance(self):
+        steps, trial = fixtures()
+        steps[-1].update(utcMs=steps[-2]["utcMs"]-10, elapsedMs=steps[-2]["elapsedMs"]+100)
+        with self.assertRaisesRegex(ValueError, "timing"):
+            assess(steps, trial, NEW, PIN, "1.0.0", "d"*64, sha256(lines(trial)).hexdigest())
 
     def test_wrong_signer_mismatched_snapshot_and_partial_uninstall_are_rejected(self):
         rows, trial = fixtures()

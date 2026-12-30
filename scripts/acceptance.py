@@ -166,7 +166,7 @@ def check_times(plan, source):
                 "inconsistent desktop test clock")
         previous = row["utcMs"]
     session_window(plan, rows[0]["utcMs"], rows[-1]["utcMs"])
-    return rows[-1]["utcMs"]
+    return {row["phase"]: row["utcMs"] for row in rows}
 
 
 def check_group(exe, plan, group, folder):
@@ -174,7 +174,7 @@ def check_group(exe, plan, group, folder):
     if group in SUITES:
         result = audit_records(digest, folder, group)
         require(result["ok"], "incomplete or invalid desktop observations")
-        latest = max(check_times(plan, folder / path) for path in FILES[group])
+        latest = max(check_times(plan, folder / path)["passed"] for path in FILES[group])
         return dict(build=next(iter(result["cases"].values()))["build"], cases=len(result["cases"]),
                     latestMs=latest)
     if group == "performance":
@@ -198,17 +198,19 @@ def check_group(exe, plan, group, folder):
     if group == "soak":
         result = review_soak(exe, folder)
         require(result["ok"], "24-hour soak missing or inconclusive")
-        end = check_times(plan, folder / "quit/observations.jsonl")
+        times = check_times(plan, folder / "quit/observations.jsonl")
         session_window(plan, result["startedMs"], result["lastSampleMs"])
-        require(end >= result["lastSampleMs"], "soak ended before its last sample")
-        return dict(result, latestMs=end)
+        require(times["isolated"] <= result["startedMs"] and result["lastSampleMs"] <= times["process-exit"],
+                "resource samples outside the observed desktop takeover")
+        return dict(result, latestMs=times["passed"])
     if group == "lifecycle":
         require(plan["publisherSha256"], "session has no trusted certificate digest")
         result = review_lifecycle(exe, folder, plan["publisherSha256"], plan["version"])
         require(result["ok"], "signed installation observations incomplete")
-        trial_end = check_times(plan, folder / "trial/observations.jsonl")
+        trial = check_times(plan, folder / "trial/observations.jsonl")
         session_window(plan, result["startedMs"], result["finishedMs"])
-        require(result["startedMs"] <= trial_end <= result["finishedMs"], "trial outside installation")
+        require(result["upgradedMs"] <= trial["before"] and trial["passed"] <= result["migratedMs"],
+                "trial outside the observed migration")
         return dict(result, latestMs=result["finishedMs"])
     raise InvalidEvidence("unknown review group")
 

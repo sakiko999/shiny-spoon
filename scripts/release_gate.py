@@ -146,7 +146,8 @@ def evaluate(exe, session=None, publisher=None, original=None, archive_digest=No
 
     try:
         files = {name: source(name) for name in COMMON}
-        files.update({"README.md": source("packaging/README.md"), BINARY: program})
+        readme = source("packaging/README.md").replace(b"](../docs/", b"](docs/")
+        files.update({"README.md": readme, BINARY: program})
         raw = source(".agent/tasks.json")
         checks["roadmap"] = roadmap_ready(raw)
         queue = sha256(raw).hexdigest()

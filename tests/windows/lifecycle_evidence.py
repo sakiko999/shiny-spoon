@@ -63,7 +63,7 @@ def assess(rows, trial, digest, publisher, version, tool_hash, observation_hash)
         phase = row["phase"]
         require(row["run"] == start["run"] and row["host"] == start["host"], "mixed runs or hosts")
         require(integer(row["elapsedMs"], 0, 3_600_000) and row["elapsedMs"] >= elapsed
-                and integer(row["utcMs"], 1_640_995_200_000, 4_102_444_800_000)
+                and integer(row["utcMs"], rows[i-1]["utcMs"] if i else 1_640_995_200_000, 4_102_444_800_000)
                 and abs(row["utcMs"] - start["utcMs"] - row["elapsedMs"]) <= 2000,
                 "invalid lifecycle timing")
         elapsed = row["elapsedMs"]
@@ -114,7 +114,8 @@ def assess(rows, trial, digest, publisher, version, tool_hash, observation_hash)
             and migration["elapsedMs"] - by_phase["upgrade"]["elapsedMs"] >= 3000,
             "trial too short")
     return dict(build=start["build"], version=version, previousVersion=earlier, previousSha256=previous,
-                startedMs=start["utcMs"], finishedMs=end["utcMs"], backups=len(ids))
+                startedMs=start["utcMs"], finishedMs=end["utcMs"], backups=len(ids),
+                upgradedMs=by_phase["upgrade"]["utcMs"], migratedMs=migration["utcMs"])
 
 
 def review_lifecycle(exe, root, publisher, version, manager=MANAGER):
