@@ -146,7 +146,11 @@ impl App {
             WinEvent::Wheel(delta, horizontal) => self.on_wheel(delta, horizontal),
             WinEvent::KeyDown(vk) => self.on_key(vk),
             WinEvent::Char(ch) => self.on_char(ch),
-            WinEvent::DropFiles(paths) => self.on_drop_files(paths),
+            WinEvent::DropFiles(Some(paths)) => self.on_drop_files(paths),
+            WinEvent::DropFiles(None) => {
+                self.cancel_drag();
+                crate::report_error("The drop includes an invalid path or is too large. Try fewer files (up to 512).");
+            }
             WinEvent::TaskbarMove(x, y) => self.on_taskbar_move(x, y),
             WinEvent::TaskbarLeave => self.on_taskbar_leave(),
             WinEvent::TaskbarPress(btn, x, y) => self.on_taskbar_press(btn, x, y),

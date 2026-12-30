@@ -122,7 +122,7 @@ pub enum WinEvent {
     KeyDown(u16),
     Deactivated,
     Char(char),
-    DropFiles(Vec<PathBuf>),
+    DropFiles(Option<Vec<PathBuf>>),
     TaskbarMove(i32, i32),
     TaskbarLeave,
     TaskbarPress(MouseBtn, i32, i32),
@@ -499,6 +499,30 @@ pub fn release_desktop_capture() {
     }
 }
 
+fn read_drop(
+    count: u32,
+    mut query: impl FnMut(u32, Option<&mut [u16]>) -> u32,
+) -> Option<Vec<PathBuf>> {
+    if count > 512 {
+        return None;
+    }
+    let mut remaining = 1_048_576usize;
+    let mut paths = Vec::with_capacity(count as usize);
+    for i in 0..count {
+        let len = query(i, None) as usize;
+        if !(1..=32767).contains(&len) {
+            return None;
+        }
+        remaining = remaining.checked_sub(len)?;
+        let mut buf = vec![0u16; len + 1];
+        if query(i, Some(&mut buf)) as usize != len || buf[len] != 0 || buf[..len].contains(&0) {
+            return None;
+        }
+        paths.push(PathBuf::from(String::from_utf16(&buf[..len]).ok()?));
+    }
+    Some(paths)
+}
+
 unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
     let is_host = hwnd_id(h) == HOST_HWND.get();
     let is_desktop = hwnd_id(h) == DESKTOP_HWND.get();
@@ -749,18 +773,9 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
         WM_DROPFILES => {
             let hdrop = HDROP(w.0 as *mut _);
             let count = DragQueryFileW(hdrop, 0xFFFF_FFFF, None);
-            let mut paths = Vec::with_capacity(count as usize);
-            for i in 0..count {
-                let len = DragQueryFileW(hdrop, i, None);
-                if len > 0 {
-                    let mut buf = vec![0u16; len as usize + 1];
-                    DragQueryFileW(hdrop, i, Some(&mut buf));
-                    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-                    paths.push(PathBuf::from(String::from_utf16_lossy(&buf[..end])));
-                }
-            }
+            let paths = read_drop(count, |i, buffer| DragQueryFileW(hdrop, i, buffer));
             DragFinish(hdrop);
-            if !paths.is_empty() {
+            if count > 0 && is_desktop {
                 push_event(WinEvent::DropFiles(paths));
             }
             LRESULT(0)
@@ -812,6 +827,35 @@ fn unpack_xy(l: LPARAM) -> (i32, i32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_drop_rejects_invalid_sizes_and_partial_utf16_reads_atomically() {
+        assert!(read_drop(513, |_, _| panic!("unexpected query")).is_none());
+        assert!(read_drop(2, |_, _| u32::MAX).is_none());
+        assert!(read_drop(2, |i, buffer| {
+            if let Some(out) = buffer {
+                out[0] = if i == 1 { 0xd800 } else { 65 };
+            }
+            1
+        })
+        .is_none());
+        assert!(read_drop(1, |_, b| if b.is_some() { 1 } else { 2 }).is_none());
+        assert!(read_drop(65, |_, b| {
+            if let Some(out) = b {
+                out[..32767].fill(65);
+            }
+            32767
+        })
+        .is_none());
+        let paths = read_drop(2, |i, b| {
+            if let Some(out) = b {
+                out[0] = 65 + i as u16;
+            }
+            1
+        })
+        .unwrap();
+        assert_eq!(paths, vec![PathBuf::from("A"), PathBuf::from("B")]);
+    }
 
     #[test]
     fn supplementary_characters_reach_search_and_renaming_once() {

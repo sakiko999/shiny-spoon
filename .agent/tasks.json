@@ -2309,7 +2309,7 @@
     "id": "UX-015",
     "milestone": "0.5",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L2",
     "scope": [
       "crates/deck-win/src/window.rs",
@@ -2319,7 +2319,8 @@
     "depends": [
       "UX-006"
     ],
-    "accept": "按文件数量和总路径长度限制原生投递，一次拒绝畸形或过大输入，避免对不完整路径执行导入。"
+    "accept": "按文件数量和总路径长度限制原生投递，一次拒绝畸形或过大输入，避免对不完整路径执行导入。",
+    "evidence": "Wine 通过数量、总长度、无效 UTF-16、短读和正常投递回归，失败整批拒绝。"
   },
   {
     "id": "SPACE-001",
