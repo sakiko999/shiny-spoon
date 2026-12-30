@@ -2734,5 +2734,21 @@
       "RELEASE-009"
     ],
     "accept": "验收交接按任务与用例给出原始证据要求和依赖关系，独立标明双平台结果。手动审核留在维护者手中，不用自动测试代签。"
+  },
+  {
+    "id": "RELEASE-011",
+    "milestone": "1.0",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "scripts/acceptance.py",
+      "scripts/test_acceptance.py"
+    ],
+    "depends": [
+      "RELEASE-009"
+    ],
+    "accept": "兼容 Windows 8.3 临时目录与长文件名。逐级拒绝符号链接或重解析点，仍须在真实 Windows 运行器验证批次建立和导入。",
+    "evidence": "GitHub Actions 52666999291 Windows 失败可复现短路径判定。Wine 批次 5 项测试含 Win32 长短路径往返均通过，Linux 4 项通过。按实际目录逐级核对链接和重解析点。"
   }
 ]

@@ -1,6 +1,7 @@
 """Session-local evidence import. Generated records never touch a Windows profile."""
 from datetime import datetime, timezone
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -83,6 +84,21 @@ class SessionTests(unittest.TestCase):
         except (NotImplementedError, OSError):
             return
         self.assertFalse(ac.collect(self.exe, self.root, "session", alias)["ok"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows long/short path API")
+    def test_existing_and_new_windows_short_path_components(self):
+        import ctypes
+        parent = self.base / "testing long names and spaces"
+        parent.mkdir()
+        path = ctypes.create_unicode_buffer(32768)
+        get_short = ctypes.windll.kernel32.GetShortPathNameW
+        get_short.argtypes = (ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32)
+        self.assertTrue(get_short(str(parent), path, len(path)))
+        alias = Path(path.value)
+        self.assertEqual(ac.simple_path(alias), parent.resolve(strict=True))
+        self.assertEqual(ac.simple_path(alias / "new" / "file"), parent.resolve() / "new" / "file")
+        ac.initialize(self.exe, alias / "review-short")
+        self.assertTrue((parent / "review-short" / "acceptance.json").is_file())
 
     def test_default_performance_protocol_and_window_required(self):
         data = samples(self.exe.read_bytes())

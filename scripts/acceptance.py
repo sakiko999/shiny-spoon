@@ -55,15 +55,38 @@ def from_iso(value):
     return int(stamp.timestamp()*1000)
 
 
+def windows_long_path(path):
+    """Expand an existing DOS short path without resolving symlinks or junctions."""
+    import ctypes
+    expand = ctypes.WinDLL("kernel32", use_last_error=True).GetLongPathNameW
+    expand.argtypes = (ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32)
+    expand.restype = ctypes.c_uint32
+    result = ctypes.create_unicode_buffer(32768)
+    length = expand(str(path), result, len(result))
+    require(0 < length < len(result), "cannot check Windows path")
+    return Path(result.value)
+
+
 def simple_path(path):
     path = path.absolute()
-    require(path.resolve() == path, "redirected path")
-    if os.name == "nt":
-        for parent in (path, *path.parents):
-            if parent.exists():
-                require(not (parent.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT),
-                        "unexpected reparse point")
-    return path
+    require(".." not in path.parts, "nonlocal path")
+    # Check lexical components before resolving the deepest existing parent.
+    # Windows TEMP commonly contains RUNNER~1 even when no redirection exists.
+    existing = None
+    for part in reversed((path, *path.parents)):
+        try:
+            info = part.lstat()
+        except FileNotFoundError:
+            break
+        require(not stat.S_ISLNK(info.st_mode) and not (
+            getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT),
+            "unexpected symlink or reparse point")
+        existing = part
+    require(existing is not None, "missing root directory")
+    real = existing.resolve(strict=True)
+    if real != existing:
+        require(os.name == "nt" and real == windows_long_path(existing), "redirected path")
+    return real / path.relative_to(existing)
 
 
 def regular(path, limit=1 << 20):
