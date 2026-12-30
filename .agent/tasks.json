@@ -2380,6 +2380,25 @@
     "evidence": "GitHub 52659940911 暴露真实 COM 返回路径与拖入路径不同。Wine 通过 7 个导入相关测试，归一长短名及目录尾分隔符，参数和目录仍区分。"
   },
   {
+    "id": "DESIGN-006",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-core/src/taskbar.rs",
+      "crates/deck-core/tests/theme_geometry.rs",
+      "crates/deck-win/src/taskbar_ui.rs",
+      "tests/windows"
+    ],
+    "depends": [
+      "DESIGN-003",
+      "DESIGN-005"
+    ],
+    "accept": "窄屏和 225% 字号优先完整显示时间，日期空间不足时由悬浮提示提供，高对比度和无动画有明确实机校验步骤。",
+    "evidence": "复现短日期和时间被裁减，10 个几何与任务栏测试通过。宽度不够时悬停提供完整日期。视觉验收见 tests/windows/appearance.md。"
+  },
+  {
     "id": "SPACE-001",
     "milestone": "0.6",
     "priority": 1,

@@ -646,7 +646,7 @@ pub fn compute_taskbar_layout_with_spacing(
         + TASKBAR_SHOW_DESKTOP_W
         + TASKBAR_RIGHT_PAD_X)
         .min((screen_w * 0.52).max(240.0))
-        .round();
+        .ceil();
     let right_x = (screen_w - TASKBAR_OUTER_MARGIN - right_w).max(TASKBAR_OUTER_MARGIN);
     let right_island = rect(right_x, island_y, right_w, bar_h);
 
@@ -665,21 +665,21 @@ pub fn compute_taskbar_layout_with_spacing(
         (right_island.right() - TASKBAR_RIGHT_PAD_X - TASKBAR_SHOW_DESKTOP_W).max(rx + 48.0);
     let avail_clock_w = (show_desktop_x - 4.0 - rx).max(40.0);
     let clock_btn = rect(rx, quick_y, avail_clock_w, quick_btn_h);
-    let actual_date_w = clock
-        .date_w
-        .min((avail_clock_w - clock_pad_x * 2.0) * 0.48)
-        .max(0.0);
-    let clock_date_rect = rect(
-        clock_btn.x + clock_pad_x,
-        clock_btn.y,
-        actual_date_w,
-        clock_btn.h,
-    );
-    let time_x = clock_date_rect.right() + clock_gap;
+    // Keep measured clock strings intact. The full date remains available
+    // in the clock tooltip even if the short date must be hidden.
+    let show_date = clock_w <= avail_clock_w + 0.001;
+    let actual_date_w = if show_date { clock.date_w } else { 0. };
+    let pad = if show_date {
+        clock_pad_x
+    } else {
+        ((avail_clock_w - clock.time_w) * 0.5).clamp(0., clock_pad_x)
+    };
+    let clock_date_rect = rect(clock_btn.x + pad, clock_btn.y, actual_date_w, clock_btn.h);
+    let time_x = clock_date_rect.right() + if show_date { clock_gap } else { 0. };
     let clock_time_rect = rect(
         time_x,
         clock_btn.y,
-        (clock_btn.right() - clock_pad_x - time_x).max(20.0),
+        (clock_btn.right() - pad - time_x).max(0.0),
         clock_btn.h,
     );
     let show_desktop_btn = rect(

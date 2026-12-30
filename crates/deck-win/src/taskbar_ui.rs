@@ -1080,6 +1080,8 @@ impl TaskbarUi {
         let mut rh = Hasher64::new();
         rh.mix_f32(l.right_island.w);
         rh.mix_f32(l.right_island.h);
+        rh.mix_f32(l.clock_date_rect.w);
+        rh.mix_f32(l.clock_time_rect.w);
         rh.mix_f32(k);
         rh.mix_f32(self.text_scale);
         rh.mix_bool(pal.dark);
@@ -1168,7 +1170,11 @@ impl TaskbarUi {
                         TextStyle {
                             size: time_font,
                             weight: 600,
-                            align: Align::Left,
+                            align: if date_r.w > 0. {
+                                Align::Left
+                            } else {
+                                Align::Center
+                            },
                             color: pal.text,
                             wrap: false,
                         },

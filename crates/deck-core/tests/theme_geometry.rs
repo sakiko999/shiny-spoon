@@ -35,6 +35,14 @@ fn spacing_respects_toolbar_dock_and_island_hit_regions_at_all_scales() {
                     compute_taskbar_layout_with_spacing(width, height, scale, &apps, c, spacing);
                 assert!(bar.main_island.right() <= bar.right_island.x);
                 assert!(bar.clock_time_rect.right() <= bar.clock_btn.right());
+                assert!(bar.clock_time_rect.w + 0.001 >= c.time_w);
+                assert!(bar.clock_date_rect.w == 0. || bar.clock_date_rect.w >= c.date_w);
+                if width >= 1366. {
+                    assert!(bar.clock_date_rect.w >= c.date_w);
+                }
+                if width == 640. && scale == 2.25 {
+                    assert_eq!(bar.clock_date_rect.w, 0.);
+                }
                 assert!(bar.show_desktop_btn.right() <= bar.right_island.right());
                 for r in bar.app_slots.iter().copied().chain(bar.overflow_btn) {
                     assert!(r.w >= 38. && r.right() <= bar.main_island.right());
