@@ -545,7 +545,11 @@ impl TileVisual {
             &self.halo,
             None,
             if on { 1.0 } else { 0.0 },
-            Duration::from_millis(120),
+            if spring.is_some() {
+                Duration::from_millis(120)
+            } else {
+                Duration::ZERO
+            },
             Duration::ZERO,
         );
         let _ = scale(
@@ -844,7 +848,7 @@ impl Scene {
 
         let pal = appearance.palette(false);
         let style_surface = make_surface_style(&gfx, scale)?;
-        let style_over = make_overlay_style(&gfx, scale)?;
+        let style_over = make_overlay_style(&gfx, scale, appearance.transparent)?;
 
         let (dw, dh) = m.dip_size_with_ui(board.settings.ui_scale);
         let layout = ScreenLayout::compute_with_spacing(
@@ -867,9 +871,12 @@ impl Scene {
         let make_glass = |over: bool| -> windows::core::Result<TrackedGlass> {
             let g = Glass::new(&gfx, (pw, ph))?;
             if over {
-                g.style(&style_over, &overlay_palette(&pal))?;
+                g.style(&style_over, &overlay_palette(&pal, appearance.transparent))?;
             } else {
-                g.style(&style_surface, &surface_palette(&pal))?;
+                g.style(
+                    &style_surface,
+                    &surface_palette(&pal, appearance.transparent),
+                )?;
             }
             Ok(TrackedGlass::new(g))
         };
@@ -1143,11 +1150,9 @@ impl Scene {
             last_hovered_key: None,
             last_merge_key: None,
         };
-        scene.bg.apply(
-            &board.background,
-            board.settings.bg_quality,
-            appearance.dark,
-        );
+        scene
+            .bg
+            .apply(&board.background, board.settings.bg_quality, appearance);
         scene.refresh_palette(appearance);
         Ok(scene)
     }
@@ -1272,11 +1277,11 @@ impl Scene {
         if let Ok(st) = make_surface_style(&self.gfx, self.scale) {
             self.style_surface = st;
         }
-        if let Ok(st) = make_overlay_style(&self.gfx, self.scale) {
+        if let Ok(st) = make_overlay_style(&self.gfx, self.scale, appearance.transparent) {
             self.style_over = st;
         }
-        let sp = surface_palette(&self.pal);
-        let op = overlay_palette(&self.pal);
+        let sp = surface_palette(&self.pal, appearance.transparent);
+        let op = overlay_palette(&self.pal, appearance.transparent);
         for g in [
             &self.search_glass,
             &self.edit_glass,
@@ -1354,7 +1359,7 @@ impl Scene {
             self.scale,
             &board.background,
             board.settings.bg_quality,
-            appearance.dark,
+            appearance,
         );
         self.refresh_palette(appearance);
         self.recompute_layout(board);
@@ -1418,13 +1423,15 @@ impl Scene {
             Some(0.0),
             1.0,
             motion.content_in(),
-            Duration::from_millis(24),
+            crate::appearance::duration(motion, 24),
         );
     }
 
     #[allow(dead_code)]
     pub fn animate_close(&mut self, motion: Motion) -> Duration {
-        let d = motion.content_out().max(Duration::from_millis(110));
+        let d = motion
+            .content_out()
+            .max(crate::appearance::duration(motion, 110));
         let _ = fade(&self.root, None, 0.0, d, Duration::ZERO);
         let _ = scale(
             &self.pages_viewport,
@@ -1452,7 +1459,7 @@ impl Scene {
         quality: BgQuality,
         appearance: Appearance,
     ) {
-        self.bg.apply(cfg, quality, appearance.dark);
+        self.bg.apply(cfg, quality, appearance);
         self.refresh_palette(appearance);
     }
 
@@ -1696,7 +1703,11 @@ impl Scene {
     pub fn move_drag_visual(&self, cursor_dip: (f32, f32), vx_dip: f32, motion: Motion) {
         if let Some(ref h) = self.held {
             let _ = h.at(cursor_dip.0 * self.scale, cursor_dip.1 * self.scale);
-            let lean = (vx_dip * 0.024).clamp(-13.0, 13.0);
+            let lean = if motion.reduced {
+                0.
+            } else {
+                (vx_dip * 0.024).clamp(-13.0, 13.0)
+            };
             let _ = h.lean(lean, motion.swing());
         }
     }
@@ -1704,7 +1715,7 @@ impl Scene {
     pub fn stop_drag_visual(&mut self, motion: Motion) {
         self.set_focus_bounds(None);
         if let Some(h) = self.held.take() {
-            let _ = h.leave(motion.retreat(), Duration::from_millis(120));
+            let _ = h.leave(motion.retreat(), crate::appearance::duration(motion, 120));
             if let Ok(kids) = self.drag_layer.Children() {
                 let _ = kids.Remove(&h.root);
             }
@@ -2160,7 +2171,7 @@ impl Scene {
 
             entry.resize(r.w, r.h, icon_r, k);
             entry.set_pos(r.x * k, r.y * k, motion.follow());
-            entry.set_jiggle(edit_mode && !is_dragged, i + 101, false);
+            entry.set_jiggle(!motion.reduced && edit_mode && !is_dragged, i + 101, false);
             entry.hide_label();
             let _ = entry.outer.SetOpacity(if is_dragged { 0.25 } else { 1.0 });
 
@@ -2221,7 +2232,7 @@ impl Scene {
         let l = self.layout.clone();
         let t = l.typo;
         let pal = self.pal;
-        let wall_tone = LabelTone::for_wallpaper(bg_kind, pal.dark);
+        let wall_tone = self.appearance.wallpaper_tone(bg_kind);
 
         let selected = selected.filter(|&i| i < results.len());
         let _ = self.search_focus.visual.SetIsVisible(selected.is_some());
@@ -2368,8 +2379,8 @@ impl Scene {
                 secondary_line_h: sub_line_h,
                 weight: 600,
                 tone: wall_tone,
-                primary_color: None,
-                secondary_color: None,
+                primary_color: self.appearance.contrast.map(|c| c.text),
+                secondary_color: self.appearance.contrast.map(|c| c.text),
                 pill_boost: false,
             };
             let _ = tv.label_surface.paint_two_part_label(lw, lh, k, &spec);
@@ -2404,11 +2415,12 @@ impl Scene {
                     &self.folder_dim,
                     None,
                     0.0,
-                    Duration::from_millis(130),
+                    crate::appearance::duration(motion, 130),
                     Duration::ZERO,
                 );
                 let _ = self.folder_dim.SetIsVisible(false);
-                self.folder_glass.pop_out(Duration::from_millis(120));
+                self.folder_glass
+                    .pop_out(crate::appearance::duration(motion, 120));
                 let _ = self.folder_caret.visual.SetIsVisible(false);
             }
             for (_, tv) in self.folder_tiles.drain() {
@@ -2434,7 +2446,7 @@ impl Scene {
             &self.folder_dim,
             None,
             1.0,
-            Duration::from_millis(150),
+            crate::appearance::duration(motion, 150),
             Duration::ZERO,
         );
 
@@ -2569,7 +2581,7 @@ impl Scene {
             };
             entry.resize(r.w, r.h, ir, k);
             entry.set_pos(r.x * k, r.y * k, motion.follow());
-            entry.set_jiggle(edit_mode && !is_dragged, i + 203, false);
+            entry.set_jiggle(!motion.reduced && edit_mode && !is_dragged, i + 203, false);
             let _ = entry.outer.SetOpacity(if is_dragged { 0.25 } else { 1.0 });
 
             let mut ih = Hasher64::new();
@@ -2607,7 +2619,7 @@ impl Scene {
                 600,
                 l.tile_max_lines,
                 card_tone,
-                None,
+                self.appearance.contrast.map(|c| c.text),
             );
         }
 
@@ -2651,7 +2663,8 @@ impl Scene {
         let Some(mode) = drawer else {
             if self.drawer_open {
                 self.drawer_open = false;
-                self.drawer_glass.pop_out(Duration::from_millis(130));
+                self.drawer_glass
+                    .pop_out(crate::appearance::duration(motion, 130));
                 let _ = self.drawer_caret.visual.SetIsVisible(false);
             }
             self.drawer_cache.clear();
@@ -3455,7 +3468,14 @@ fn make_surface_style(gfx: &Rc<Gfx>, scale: f32) -> windows::core::Result<GlassS
     GlassStyle::new(gfx, Backdrop::Solid, scale, 0.40)
 }
 
-fn make_overlay_style(gfx: &Rc<Gfx>, scale: f32) -> windows::core::Result<GlassStyle> {
+fn make_overlay_style(
+    gfx: &Rc<Gfx>,
+    scale: f32,
+    transparent: bool,
+) -> windows::core::Result<GlassStyle> {
+    if !transparent {
+        return GlassStyle::new(gfx, Backdrop::Solid, scale, 0.56);
+    }
     let c = &gfx.compositor;
     let backdrop = c
         .CreateBackdropBrush()
@@ -3472,7 +3492,10 @@ fn make_overlay_style(gfx: &Rc<Gfx>, scale: f32) -> windows::core::Result<GlassS
     GlassStyle::new(gfx, backdrop, scale, 0.56)
 }
 
-fn surface_palette(p: &Palette) -> Palette {
+fn surface_palette(p: &Palette, transparent: bool) -> Palette {
+    if !transparent {
+        return *p;
+    }
     let mut out = *p;
     // Transparent backing brush so the gradient tint delivers sleek frosted glass without opaque walls.
     out.solid = Color::BLACK.alpha(0.0);
@@ -3492,7 +3515,10 @@ fn surface_palette(p: &Palette) -> Palette {
     out
 }
 
-fn overlay_palette(p: &Palette) -> Palette {
+fn overlay_palette(p: &Palette, transparent: bool) -> Palette {
+    if !transparent {
+        return *p;
+    }
     let mut out = *p;
     if p.dark {
         out.tint = (

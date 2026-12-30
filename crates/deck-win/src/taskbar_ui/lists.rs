@@ -209,8 +209,11 @@ impl TaskbarUi {
     pub fn close_menu(&mut self, motion: Motion) -> Vec<(Rect, f32)> {
         if self.menu_state.take().is_some() {
             let _ = self.menu_hover.hide(Duration::ZERO);
-            self.menu_glass
-                .pop_out(motion.content_out().max(Duration::from_millis(85)));
+            self.menu_glass.pop_out(
+                motion
+                    .content_out()
+                    .max(crate::appearance::duration(motion, 85)),
+            );
         }
         self.current_input_regions()
     }
@@ -381,8 +384,11 @@ impl TaskbarUi {
     pub fn close_overflow(&mut self, motion: Motion) -> Vec<(Rect, f32)> {
         if self.overflow_state.take().is_some() {
             let _ = self.overflow_hover.hide(Duration::ZERO);
-            self.overflow_glass
-                .pop_out(motion.content_out().max(Duration::from_millis(85)));
+            self.overflow_glass.pop_out(
+                motion
+                    .content_out()
+                    .max(crate::appearance::duration(motion, 85)),
+            );
         }
         self.current_input_regions()
     }

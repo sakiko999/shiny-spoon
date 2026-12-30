@@ -47,6 +47,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WTS_CONSOLE_CONNECT, WTS_CONSOLE_DISCONNECT, WTS_REMOTE_CONNECT, WTS_REMOTE_DISCONNECT,
     WTS_SESSION_LOCK, WTS_SESSION_UNLOCK,
 };
+use windows::Win32::UI::WindowsAndMessaging::{WM_SYSCOLORCHANGE, WM_THEMECHANGED};
 
 pub const HOST_CLASS: PCWSTR = w!("SmoothDeckHost");
 pub const DESKTOP_CLASS: PCWSTR = w!("SmoothDeckDesktop");
@@ -682,7 +683,7 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
             }
             LRESULT(0)
         }
-        WM_SETTINGCHANGE => {
+        WM_SETTINGCHANGE | WM_SYSCOLORCHANGE | WM_THEMECHANGED => {
             if is_host {
                 push_event(WinEvent::SettingChanged);
             }

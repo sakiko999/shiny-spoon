@@ -2,7 +2,6 @@
 use super::{px, Align, ContextCmd, Hasher64, Motion, Pager, Scene, TextStyle, Vector3};
 use crate::window::MouseBtn;
 use deck_core::layout::{ContextList, ListMove, ScreenLayout};
-use std::time::Duration;
 
 type Item = (String, ContextCmd, bool);
 
@@ -123,7 +122,8 @@ impl Scene {
 
     pub(super) fn sync_menu(&mut self, menu: Option<&ContextMenuState>, motion: Motion) {
         let Some(menu) = menu else {
-            self.menu_glass.pop_out(Duration::from_millis(90));
+            self.menu_glass
+                .pop_out(crate::appearance::duration(motion, 90));
             self.menu_sig = 0;
             return;
         };

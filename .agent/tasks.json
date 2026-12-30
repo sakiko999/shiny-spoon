@@ -2195,7 +2195,7 @@
     "id": "DESIGN-003",
     "milestone": "0.5",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-win/src"
@@ -2203,7 +2203,8 @@
     "depends": [
       "DESIGN-001"
     ],
-    "accept": "高对比、减少动画和 225% 文字无裁剪"
+    "accept": "高对比、减少动画和 225% 文字无裁剪",
+    "evidence": "Wine 通过高对比度和静态背景测试，严格 Clippy 通过。系统配色优先，减少动画关闭晃动、倾斜、过渡与动态背景。225% 字号实机视觉验收待补。"
   },
   {
     "id": "UX-008",

@@ -174,7 +174,11 @@ impl FolderCardVisual {
             &self.halo,
             None,
             if on { 1.0 } else { 0.0 },
-            Duration::from_millis(120),
+            if spring.is_some() {
+                Duration::from_millis(120)
+            } else {
+                Duration::ZERO
+            },
             Duration::ZERO,
         );
         let _ = scale(
@@ -235,7 +239,7 @@ impl Scene {
         let pal = self.pal;
         let layout = self.layout.clone();
         let t = layout.typo;
-        let wall_tone = LabelTone::for_wallpaper(&board.background.active, pal.dark);
+        let wall_tone = self.appearance.wallpaper_tone(&board.background.active);
         let card_tone = LabelTone::for_card(pal.dark);
 
         for (pi, page) in board.pages.iter().enumerate() {
@@ -274,7 +278,10 @@ impl Scene {
 
                         card_vis.resize(card_w, card_h, k);
                         card_vis.set_pos(page_off_x + card_r.x * k, card_r.y * k, motion.follow());
-                        card_vis.set_jiggle(edit_mode && !is_dragged, p.slot_idx + pi * 17);
+                        card_vis.set_jiggle(
+                            !motion.reduced && edit_mode && !is_dragged,
+                            p.slot_idx + pi * 17,
+                        );
                         let _ = card_vis
                             .outer
                             .SetOpacity(if is_dragged { 0.30 } else { 1.0 });
@@ -487,7 +494,7 @@ impl Scene {
                             tv.resize(tr.w, tr.h, ir, k);
                             tv.set_pos(tr.x * k, tr.y * k, motion.follow());
                             tv.set_jiggle(
-                                edit_mode && !child_dragged,
+                                !motion.reduced && edit_mode && !child_dragged,
                                 idx + p.slot_idx * 13,
                                 false,
                             );
@@ -529,7 +536,7 @@ impl Scene {
                                     600,
                                     1,
                                     card_tone,
-                                    None,
+                                    self.appearance.contrast.map(|c| c.text),
                                 );
                             } else {
                                 tv.hide_label();
@@ -646,7 +653,10 @@ impl Scene {
                                     600,
                                     1,
                                     card_tone,
-                                    Some(card_tone.secondary_text_color()),
+                                    Some(self.appearance.contrast.map_or_else(
+                                        || card_tone.secondary_text_color(),
+                                        |c| c.text,
+                                    )),
                                 );
                             } else {
                                 tv.hide_label();
@@ -705,7 +715,11 @@ impl Scene {
 
                         entry.resize(tr.w, tr.h, icon_r, k);
                         entry.set_pos(page_off_x + tr.x * k, tr.y * k, motion.follow());
-                        entry.set_jiggle(edit_mode && !is_dragged, p.slot_idx + pi * 17, false);
+                        entry.set_jiggle(
+                            !motion.reduced && edit_mode && !is_dragged,
+                            p.slot_idx + pi * 17,
+                            false,
+                        );
                         let _ = entry.outer.SetOpacity(if is_dragged { 0.25 } else { 1.0 });
 
                         let mut ih = Hasher64::new();
@@ -750,7 +764,7 @@ impl Scene {
                             600,
                             layout.tile_max_lines,
                             wall_tone,
-                            None,
+                            self.appearance.contrast.map(|c| c.text),
                         );
                     }
                 }

@@ -755,6 +755,7 @@ pub struct BackgroundEngine {
     pub height_px: u32,
     pub scale: f32,
     pub accent_color: Option<Color>,
+    fixed_canvas: Option<Color>,
     pub last_error: Option<String>,
     dim_factor: f32,
     parallax: bool,
@@ -791,6 +792,7 @@ impl BackgroundEngine {
             height_px,
             scale,
             accent_color: None,
+            fixed_canvas: None,
             last_error: None,
             dim_factor: 1.0,
             parallax: true,
@@ -805,7 +807,7 @@ impl BackgroundEngine {
         scale: f32,
         cfg: &BackgroundConfig,
         quality: BgQuality,
-        dark: bool,
+        appearance: crate::appearance::Appearance,
     ) {
         self.width_px = width_px;
         self.height_px = height_px;
@@ -818,14 +820,25 @@ impl BackgroundEngine {
             X: width_px as f32,
             Y: height_px as f32,
         });
-        self.apply(cfg, quality, dark);
+        self.apply(cfg, quality, appearance);
     }
 
-    pub fn apply(&mut self, cfg: &BackgroundConfig, quality: BgQuality, dark: bool) {
-        self.parallax = cfg.parallax;
+    pub fn apply(
+        &mut self,
+        cfg: &BackgroundConfig,
+        quality: BgQuality,
+        appearance: crate::appearance::Appearance,
+    ) {
+        self.parallax = cfg.parallax && !appearance.reduced;
         self.clear_backend();
         self.last_error = None;
         self.accent_color = None;
+        let dark = appearance.dark;
+        self.fixed_canvas = appearance.fixed_canvas(&cfg.active);
+        if self.fixed_canvas.is_some() {
+            self.set_dim(0.);
+            return;
+        }
         self.dim_factor = match cfg.active {
             BackgroundKind::FrostedGlass => 0.35,
             _ => 1.0,
@@ -877,11 +890,9 @@ impl BackgroundEngine {
 
     pub fn set_dim(&self, dim: f32) {
         let a = (dim * self.dim_factor).clamp(0.0, 0.78);
-        if let Ok(b) = self
-            .gfx
-            .compositor
-            .CreateColorBrushWithColor(ui_color(Color::BLACK.alpha(a)))
-        {
+        if let Ok(b) = self.gfx.compositor.CreateColorBrushWithColor(ui_color(
+            self.fixed_canvas.unwrap_or_else(|| Color::BLACK.alpha(a)),
+        )) {
             let _ = self.scrim.SetBrush(&b);
         }
     }

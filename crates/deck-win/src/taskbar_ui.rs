@@ -341,6 +341,7 @@ pub struct TaskbarUi {
     monitor: MonitorInfo,
     ui_scale: f32,
     spacing: u16,
+    reduced: bool,
     text_scale: f32,
     /// Physical pixels per DIP limited by the available surface.
     scale: f32,
@@ -535,6 +536,7 @@ impl TaskbarUi {
             monitor,
             ui_scale,
             spacing: appearance.spacing,
+            reduced: appearance.reduced,
             text_scale,
             scale,
             pal_bar,
@@ -637,6 +639,10 @@ impl TaskbarUi {
     pub fn refresh_theme(&mut self, appearance: Appearance) {
         let (dark, transparency) = (appearance.dark, appearance.transparent);
         self.spacing = appearance.spacing;
+        self.reduced = appearance.reduced;
+        if self.reduced {
+            self.set_lens_active(false);
+        }
         self.pal_bar = appearance.palette(false);
         self.pal_pop = appearance.palette(true);
         if let Ok(s) = make_glass_style(
@@ -1295,7 +1301,13 @@ impl TaskbarUi {
         self.lens_active = active;
         let _ = self.lens.strength(
             if active { 1.0 } else { 0.0 },
-            Duration::from_millis(if active { 120 } else { 160 }),
+            Duration::from_millis(if self.reduced {
+                0
+            } else if active {
+                120
+            } else {
+                160
+            }),
         );
     }
 
@@ -1547,8 +1559,11 @@ impl TaskbarUi {
 
     pub fn hide_tooltip(&mut self, motion: Motion) {
         if self.tooltip_glass.shown {
-            self.tooltip_glass
-                .pop_out(motion.content_out().max(Duration::from_millis(75)));
+            self.tooltip_glass.pop_out(
+                motion
+                    .content_out()
+                    .max(crate::appearance::duration(motion, 75)),
+            );
             self.tooltip_sig = 0;
         }
     }
@@ -1609,7 +1624,7 @@ impl TaskbarUi {
     pub fn end_pin_drag(&mut self, motion: Motion) {
         self.dragging_key = None;
         if let Some(h) = self.held.take() {
-            let _ = h.leave(motion.retreat(), Duration::from_millis(110));
+            let _ = h.leave(motion.retreat(), crate::appearance::duration(motion, 110));
             let _ = self
                 .drag_layer
                 .Children()
@@ -1639,7 +1654,7 @@ impl TaskbarUi {
             let _ = self.right_carrier.leave(
                 away,
                 motion.sink(),
-                Duration::from_millis(18),
+                crate::appearance::duration(motion, 18),
                 motion.content_out(),
             );
         } else {
@@ -1652,7 +1667,7 @@ impl TaskbarUi {
             let _ = self.right_carrier.enter(
                 away,
                 motion.emerge(0.55),
-                Duration::from_millis(24),
+                crate::appearance::duration(motion, 24),
                 motion.content_in(),
             );
         }
