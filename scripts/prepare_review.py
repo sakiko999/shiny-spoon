@@ -26,7 +26,7 @@ INPUTS = COMMON + (
     "scripts/benchmark.ps1", "scripts/check_benchmark.py", "scripts/review_evidence.py",
     "scripts/review_report.py", "scripts/review.html", "scripts/acceptance.py",
     "scripts/distribution.py", "scripts/build_provenance.py", "scripts/release_gate.py",
-    "scripts/verify_kit.py", "scripts/test_install.ps1",
+    "scripts/verify_kit.py", "scripts/preflight.py", "scripts/test_install.ps1",
     "tests/windows/README.md", "tests/windows/appearance.md", "tests/windows/cards.md",
     "tests/windows/overview.md", "tests/windows/lifecycle.md", "tests/windows/shell_probe.py",
     "tests/windows/trial.py", "tests/windows/recovery.py", "tests/windows/session.py",

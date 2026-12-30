@@ -108,7 +108,7 @@ class ReviewKit(unittest.TestCase):
             self.assertTrue((kit / name).is_file(), name)
         self.assertEqual("local", json.loads((kit/"BUILD.json").read_bytes())["source"])
         self.assertIn("本地构建", (kit/"REVIEW.html").read_text(encoding="utf8"))
-        for tool in ("scripts/acceptance", "scripts/review_report", "scripts/release_gate",
+        for tool in ("scripts/preflight", "scripts/acceptance", "scripts/review_report", "scripts/release_gate",
                      "scripts/check_cli", "scripts/check_benchmark", "scripts/build_provenance",
                      "tests/windows/recovery", "tests/windows/trial", "tests/windows/session",
                      "tests/windows/display", "tests/windows/shortcut", "tests/windows/evidence",

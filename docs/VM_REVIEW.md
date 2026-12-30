@@ -30,7 +30,17 @@ python scripts/queue_tasks.py review-plan
 
 打开根目录的 `REVIEW.html`，查看程序版本、实测项目和任务批次。包内清单是打包时快照，实际状态以开发仓库为准。
 
-## 2. 分阶段试用
+## 2. 确认运行条件
+
+先执行只读检查。它不启动 SmoothDeck，也不会操作任务栏或写入验收结论。
+
+```powershell
+python scripts/preflight.py $exe --scenario trial
+```
+
+`ok` 只描述所选场景当前能检查的条件，`actions` 列出待处理事项。`missing` 还列出其他场景的缺项。`null` 表示未取得信息。首轮试用和性能基线使用单屏，断屏测试需不同缩放比例的多台显示器，工作空间测试需两台显示器。普通用户、解锁会话、正常的 Explorer 和没有遗留进程是共同要求。
+
+## 3. 分阶段试用
 
 第一条命令只在临时配置上运行命令行检查。通过后在单屏虚拟机单独执行第二条。它用 `--try` 启动试用界面，检查原生任务栏、图标和工作区，随后退出。准备收集实测日志时，先[建立独立验收批次](ACCEPTANCE.md)并设置批次编号。
 
@@ -41,7 +51,7 @@ python tests/windows/trial.py --disposable-vm $exe
 
 试用异常时先保留脱敏记录，回滚快照。完整接管、进程终止、Explorer 重启、锁屏、混合 DPI 和快捷键测试见 [Windows 11 桌面验收](../tests/windows/README.md)。根据场景单独选择，接管测试会改变测试桌面。性能预热和五轮采样见[性能手册](performance/README.md)。
 
-## 3. 离线复核
+## 4. 离线复核
 
 同一 EXE 的十个场景和五轮性能记录可以分目录保存。下例中请替换各路径，保留原始记录，换用其他 EXE 后重新采集。
 
@@ -55,7 +65,7 @@ python scripts/review_evidence.py $exe C:\VMLogs\recovery-run `
 
 正式复核使用[统一验收记录](ACCEPTANCE.md)核对全部八组测量和十二项交互记录。上面的快速检查仅包含四组桌面场景及性能数据。签名、升级与回滚的前置条件见[发布说明](RELEASE.md)。
 
-## 4. 从源码准备验收包
+## 5. 从源码准备验收包
 
 开发者在干净的候选源码根目录操作。需要 Python 3.11 以上、已登录的 GitHub CLI，Linux 还需 MinGW 的 `x86_64-w64-mingw32-windres`。选择对应提交的成功运行和仓库外新目录。`--github-run` 会重新下载并核对 Windows 原始制品，只有同一提交的验证结果和完全一致的 EXE 才能标为 GitHub 构建。
 

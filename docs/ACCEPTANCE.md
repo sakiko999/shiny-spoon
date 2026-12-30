@@ -18,6 +18,18 @@ python scripts/acceptance.py status $exe $review
 - 多台测试机只需使用相同程序和工具，并在**各自执行测试的终端中**设置同一个 `SMOOTHDECK_REVIEW_ID`。该值为 32 位小写十六进制编号。确保系统时间准确，回滚快照后重设本次编号。无需写系统环境变量。
 - 旧的单项脚本仍可独立运行。不含本轮编号、时间早于初始化、使用不同程序、来自模拟器或缺少原始测量的日志无法导入本轮。开始不需要签名服务，也不会对用户桌面执行定时操作。
 
+## 验收前检查
+
+收集日志前，在每台 VM 的实际测试终端中执行对应的只读检查。`--scenario` 可取 `trial` 或下表中的任一组名。`--session` 会将本机程序和当前终端的编号与批次文件比对。跨机测试可提供包含同一份 `acceptance.json` 的目录，无需复制其他附件。
+
+```powershell
+python scripts/preflight.py $exe --scenario recovery --session $review
+python scripts/preflight.py $exe --scenario display --session $review
+python scripts/preflight.py $exe --scenario lifecycle --session $review --previous 'D:\signed-old\smoothdeck.exe'
+```
+
+命令不会启动程序或 PowerShell，不能确认快照可恢复、电源策略、签名可信度或外接显示器能否热拔插。`certificatePair` 只检查不同文件和嵌入证书表，`publisher` 只检查批次已绑定证书指纹，`powershell` 只检查能找到 `pwsh`。版本与签名由正式安装工具进一步检查。`evidence` 始终为 `false`，请另行保存测试数据。
+
 ## 收集原始记录
 
 按 [Windows 验收步骤](../tests/windows/README.md) 先试用，再分批执行。每项完成后保存整个原始输出供复查。下表给出传给 `collect` 的**源目录**。若需要移动日志，保持文件名、子目录和原始字节不变。
