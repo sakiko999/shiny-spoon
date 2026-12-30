@@ -5,6 +5,7 @@ mod desktop_input;
 mod input;
 mod navigation;
 mod taskbar_input;
+mod workspace_menu;
 
 use crate::appearance::Appearance;
 use crate::apps::{discover_installed_apps, import_paths, launch_app};
@@ -19,7 +20,8 @@ use crate::tray::{
     TrayIcon, CMD_BG_AURORA, CMD_BG_CRYSTAL, CMD_BG_CYBER, CMD_BG_GLASS, CMD_BG_LIVE,
     CMD_BG_NEBULA, CMD_BG_STUDIO, CMD_EDIT, CMD_QUIT, CMD_RESCAN, CMD_RESTORE_SHELL, CMD_SETTINGS,
     CMD_STARTUP, CMD_THEME_EXPORT, CMD_THEME_IMPORT, CMD_THEME_RESET, CMD_THEME_RESTORE,
-    CMD_TOGGLE,
+    CMD_TOGGLE, CMD_WORKSPACE_CAPTURE, CMD_WORKSPACE_KEEP, CMD_WORKSPACE_PREVIEW,
+    CMD_WORKSPACE_RESTORE,
 };
 use crate::win_tracker::{self, TrackerEvent, WindowTracker};
 use crate::win_util::{
@@ -1404,6 +1406,10 @@ impl App {
                 self.save();
                 self.dirty = true;
             }
+            CMD_WORKSPACE_PREVIEW
+            | CMD_WORKSPACE_CAPTURE
+            | CMD_WORKSPACE_RESTORE
+            | CMD_WORKSPACE_KEEP => self.workspace_action(cmd),
             CMD_THEME_IMPORT | CMD_THEME_EXPORT | CMD_THEME_RESTORE | CMD_THEME_RESET => {
                 self.theme_action(cmd)
             }

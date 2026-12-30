@@ -28,6 +28,11 @@ pub const CMD_SETTINGS: usize = 1005;
 pub const CMD_QUIT: usize = 1006;
 pub const CMD_RESTORE_SHELL: usize = 1007;
 
+pub const CMD_WORKSPACE_PREVIEW: usize = 1020;
+pub const CMD_WORKSPACE_CAPTURE: usize = 1021;
+pub const CMD_WORKSPACE_RESTORE: usize = 1022;
+pub const CMD_WORKSPACE_KEEP: usize = 1023;
+
 pub const CMD_THEME_IMPORT: usize = 1010;
 pub const CMD_THEME_EXPORT: usize = 1011;
 pub const CMD_THEME_RESTORE: usize = 1012;
@@ -167,6 +172,36 @@ impl TrayIcon {
                 CMD_STARTUP,
                 w!("Launch at Startup"),
             );
+            if let Ok(workspaces) = CreatePopupMenu() {
+                let _ = AppendMenuW(
+                    workspaces,
+                    MF_STRING,
+                    CMD_WORKSPACE_PREVIEW,
+                    w!("Preview and apply..."),
+                );
+                let _ = AppendMenuW(
+                    workspaces,
+                    MF_STRING,
+                    CMD_WORKSPACE_CAPTURE,
+                    w!("Capture positions..."),
+                );
+                let _ = AppendMenuW(workspaces, MF_SEPARATOR, 0, None);
+                let _ = AppendMenuW(
+                    workspaces,
+                    MF_STRING,
+                    CMD_WORKSPACE_RESTORE,
+                    w!("Restore positions..."),
+                );
+                let _ = AppendMenuW(
+                    workspaces,
+                    MF_STRING,
+                    CMD_WORKSPACE_KEEP,
+                    w!("Keep positions..."),
+                );
+                if AppendMenuW(menu, MF_POPUP, workspaces.0 as usize, w!("Workspaces")).is_err() {
+                    let _ = DestroyMenu(workspaces);
+                }
+            }
             if let Ok(themes) = CreatePopupMenu() {
                 let _ = AppendMenuW(themes, MF_STRING, CMD_THEME_IMPORT, w!("Import theme..."));
                 let _ = AppendMenuW(themes, MF_STRING, CMD_THEME_EXPORT, w!("Export theme..."));
