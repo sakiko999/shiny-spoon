@@ -1,7 +1,7 @@
 use crate::win_util::{hwnd, take_pwstr};
 use deck_core::model::{make_id, AppItem, AppTarget};
 use std::path::Path;
-use windows::core::{w, Interface, HSTRING, PWSTR};
+use windows::core::{w, Interface, HSTRING};
 use windows::Win32::Foundation::PROPERTYKEY;
 use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, LPARAM, SIZE, WPARAM};
 use windows::Win32::Graphics::Gdi::{
@@ -18,8 +18,6 @@ use windows::Win32::Storage::EnhancedStorage::{PKEY_Link_Arguments, PKEY_Link_Ta
 use windows::Win32::System::Com::{
     CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ,
 };
-use windows::Win32::UI::Shell::Common::ITEMIDLIST;
-use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
 use windows::Win32::UI::Shell::{
     BHID_EnumItems, FOLDERID_AppsFolder, IEnumShellItems, IShellItem, IShellItem2,
     IShellItemImageFactory, IShellLinkW, SHCreateItemFromParsingName, SHGetKnownFolderItem,
@@ -522,8 +520,106 @@ unsafe fn render_hicon_dib(hicon: HICON, sz: i32, bg_fill: u8) -> Option<Vec<u8>
     drawn.then_some(out)
 }
 
+#[derive(Default)]
+pub struct ImportReport {
+    pub items: Vec<AppItem>,
+    pub duplicates: usize,
+    pub invalid: usize,
+}
+
+/// The board is borrowed read-only. The caller saves all accepted targets once.
+pub fn import_paths(board: &deck_core::Board, paths: &[std::path::PathBuf]) -> ImportReport {
+    let mut known = deck_core::edit::all_board_keys(board);
+    let mut report = ImportReport::default();
+    for path in paths {
+        match resolve_dropped_path(path) {
+            Some(item) if known.insert(item.dedup_key()) => report.items.push(item),
+            Some(_) => report.duplicates += 1,
+            None => report.invalid += 1,
+        }
+    }
+    report
+}
+
+fn internet_shortcut(path: &Path) -> Option<String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(65537)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > 65536 {
+        return None;
+    }
+    let text = if let Some(wide) = bytes.strip_prefix(&[0xff, 0xfe]) {
+        if wide.len() % 2 != 0 {
+            return None;
+        }
+        let units = wide
+            .chunks_exact(2)
+            .map(|u| u16::from_le_bytes([u[0], u[1]]))
+            .collect::<Vec<_>>();
+        String::from_utf16(&units).ok()?
+    } else {
+        String::from_utf8(bytes).ok()?
+    };
+    let mut in_section = false;
+    let mut link = None;
+    for line in text.trim_start_matches('\u{feff}').lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_section = line.eq_ignore_ascii_case("[InternetShortcut]");
+            continue;
+        }
+        if let Some((name, value)) = line.split_once('=') {
+            if in_section
+                && name.trim().eq_ignore_ascii_case("URL")
+                && link.replace(value.trim()).is_some()
+            {
+                return None;
+            }
+        }
+    }
+    let link = link?;
+    if link.len() > 8192
+        || link
+            .chars()
+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '\\' | '"' | '<' | '>'))
+    {
+        return None;
+    }
+    let (scheme, rest) = link.split_once("://")?;
+    if !scheme.eq_ignore_ascii_case("https") && !scheme.eq_ignore_ascii_case("http") {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if let Some(ip) = authority.strip_prefix('[') {
+        let (ip, port) = ip.split_once(']')?;
+        ip.parse::<std::net::Ipv6Addr>().ok()?;
+        if !port.is_empty() {
+            port.strip_prefix(':')?.parse::<u16>().ok()?;
+        }
+    } else {
+        let host = if let Some((host, port)) = authority.split_once(':') {
+            port.parse::<u16>().ok()?;
+            host
+        } else {
+            authority
+        };
+        if host.trim_end_matches('.').split('.').any(|part| {
+            part.is_empty()
+                || !part
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+        }) {
+            return None;
+        }
+    }
+    Some(link.to_owned())
+}
+
 pub fn resolve_dropped_path(path: &Path) -> Option<AppItem> {
-    if !path.exists() {
+    if path.to_str().is_none() || !path.exists() {
         return None;
     }
     let stem = path
@@ -552,52 +648,40 @@ pub fn resolve_dropped_path(path: &Path) -> Option<AppItem> {
         .to_ascii_lowercase();
     match ext.as_str() {
         "lnk" => {
-            if let Some((target, args, workdir)) = resolve_shortcut(path) {
-                if !target.is_empty() {
-                    let seed = format!("{target}|{args}");
-                    return Some(AppItem {
-                        id: make_id("lnk", &seed),
-                        name: stem,
-                        target: AppTarget::Executable {
-                            path: target,
-                            args,
-                            workdir,
-                        },
-                        icon_path: None,
-                        accent_hex: None,
-                    });
-                }
+            let (target, args, workdir) = resolve_shortcut(path)?;
+            let dest = Path::new(&target);
+            if !dest.is_absolute() || !dest.exists() {
+                return None;
             }
-            let p = path.to_string_lossy().to_string();
+            let target = if dest.is_dir() && args.is_empty() {
+                AppTarget::FolderPath { path: target }
+            } else {
+                if !dest.is_file() || (!workdir.is_empty() && !Path::new(&workdir).is_dir()) {
+                    return None;
+                }
+                AppTarget::Executable {
+                    path: target,
+                    args,
+                    workdir,
+                }
+            };
             Some(AppItem {
-                id: make_id("lnk", &p),
+                id: make_id("lnk", &target.dedup_key()),
                 name: stem,
-                target: AppTarget::Executable {
-                    path: p,
-                    args: String::new(),
-                    workdir: String::new(),
-                },
+                target,
                 icon_path: None,
                 accent_hex: None,
             })
         }
         "url" => {
-            let text = std::fs::read_to_string(path).ok()?;
-            for line in text.lines() {
-                if let Some(rest) = line.trim().strip_prefix("URL=") {
-                    let url = rest.trim().to_string();
-                    if !url.is_empty() {
-                        return Some(AppItem {
-                            id: make_id("url", &url),
-                            name: stem,
-                            target: AppTarget::Url { url },
-                            icon_path: None,
-                            accent_hex: None,
-                        });
-                    }
-                }
-            }
-            None
+            let url = internet_shortcut(path)?;
+            Some(AppItem {
+                id: make_id("url", &url),
+                name: stem,
+                target: AppTarget::Url { url },
+                icon_path: None,
+                accent_hex: None,
+            })
         }
         _ => {
             let p = path.to_string_lossy().to_string();
@@ -627,23 +711,22 @@ fn resolve_shortcut(path: &Path) -> Option<(String, String, String)> {
         persist
             .Load(&HSTRING::from(path.as_os_str()), STGM_READ)
             .ok()?;
-        let mut target_buf = [0u16; 1024];
-        let _ = link.GetPath(&mut target_buf, std::ptr::null_mut(), 0);
-        let mut args_buf = [0u16; 1024];
-        let _ = link.GetArguments(&mut args_buf);
-        let mut dir_buf = [0u16; 1024];
-        let _ = link.GetWorkingDirectory(&mut dir_buf);
-
-        let from_buf = |b: &[u16]| {
-            let end = b.iter().position(|&c| c == 0).unwrap_or(b.len());
-            String::from_utf16_lossy(&b[..end])
+        let mut buf = vec![0u16; 32768];
+        let decode = |b: &[u16]| {
+            let n = b.iter().position(|&u| u == 0)?;
+            if n >= b.len() - 1 {
+                return None;
+            }
+            String::from_utf16(&b[..n]).ok()
         };
-        let _unused: Option<(*mut ITEMIDLIST, IPropertyStore, PWSTR)> = None;
-        Some((
-            from_buf(&target_buf),
-            from_buf(&args_buf),
-            from_buf(&dir_buf),
-        ))
+        link.GetPath(&mut buf, std::ptr::null_mut(), 0).ok()?;
+        let target = decode(&buf)?;
+        buf.fill(0);
+        link.GetArguments(&mut buf).ok()?;
+        let args = decode(&buf)?;
+        buf.fill(0);
+        link.GetWorkingDirectory(&mut buf).ok()?;
+        Some((target, args, decode(&buf)?))
     }
 }
 
@@ -729,6 +812,157 @@ mod tests {
             let alpha = convert_icon_pixels(2, 1, raw, require_alpha).unwrap();
             assert_eq!(alpha.bgra, [50, 100, 128, 128, 0, 0, 0, 0]);
             assert!(convert_icon_pixels(2, 1, vec![1, 2, 3, 4], require_alpha).is_none());
+        }
+    }
+}
+
+#[cfg(test)]
+mod import_tests {
+    use super::*;
+    use std::fs;
+    use std::path::PathBuf;
+
+    struct Fixture(PathBuf);
+    impl Fixture {
+        fn new(name: &str) -> Self {
+            let path =
+                std::env::temp_dir().join(format!("deck-import-{name}-{}", std::process::id()));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+        fn write(&self, name: &str, data: impl AsRef<[u8]>) -> PathBuf {
+            let path = self.0.join(name);
+            fs::write(&path, data).unwrap();
+            path
+        }
+    }
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn batch_keeps_first_spelling_and_counts_duplicates_across_dock_and_folders() {
+        use deck_core::{Board, FolderItem, FolderSize, Slot};
+        let tmp = Fixture::new("batch");
+        let mut board = Board::default();
+        let direct = tmp.write("direct.exe", []);
+        let already = tmp.write("prior.exe", []);
+        board.dock.push(resolve_dropped_path(&already).unwrap());
+        board.pages[0].slots.push(Slot::Folder(FolderItem {
+            id: "id".into(),
+            name: "folder".into(),
+            size: FolderSize::Medium,
+            items: vec![resolve_dropped_path(&tmp.0).unwrap()],
+        }));
+        let web = tmp.write(
+            "First.URL",
+            "\u{feff}[InternetShortcut]\r\nURL=https://EXAMPLE.org/A\r\n",
+        );
+        let alias = tmp.write(
+            "Second.url",
+            "[InternetShortcut]\nurl=HTTPS://example.org/A",
+        );
+        let other = tmp.write("Other.url", "[InternetShortcut]\nURL=https://example.org/a");
+        let bad = tmp.write("broken.lnk", b"not a shortcut");
+        let original = board.clone();
+        let report = import_paths(
+            &board,
+            &[
+                web,
+                alias,
+                other,
+                already,
+                direct.clone(),
+                direct,
+                tmp.0.clone(),
+                bad,
+                tmp.0.join("missing"),
+            ],
+        );
+        assert_eq!(
+            (report.items.len(), report.duplicates, report.invalid),
+            (3, 4, 2)
+        );
+        assert_eq!(report.items[0].name, "First");
+        assert_eq!(report.items[1].name, "Other");
+        assert_eq!(original, board);
+    }
+
+    #[test]
+    fn internet_shortcuts_are_bounded_unambiguous_and_http_only() {
+        let tmp = Fixture::new("urls");
+        for url in [
+            "",
+            "file:///C:/x",
+            "javascript:test",
+            "https:///bad",
+            "https://user@site",
+            "http://host:bad",
+            "https://a b",
+            "https://bad\u{0}target",
+            "https://a\nURL=https://b",
+        ] {
+            let path = tmp.write("bad.url", format!("[InternetShortcut]\nURL={url}"));
+            assert!(resolve_dropped_path(&path).is_none(), "{url:?}");
+        }
+        let mut utf16 = vec![255, 254];
+        utf16.extend(
+            "[InternetShortcut]\r\nURL=https://example.org/测试"
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes),
+        );
+        assert!(resolve_dropped_path(&tmp.write("wide.url", utf16)).is_some());
+        let oversized = format!(
+            "[InternetShortcut]\nURL=https://example.org/{}",
+            "x".repeat(65536)
+        );
+        assert!(resolve_dropped_path(&tmp.write("large.url", oversized)).is_none());
+        assert!(
+            resolve_dropped_path(&tmp.write("wrong.url", "[other]\nURL=https://example.org/"))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn real_shell_links_preserve_arguments_and_require_existing_targets() {
+        use windows::Win32::System::Com::{
+            CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+        };
+        let temp = Fixture::new("links");
+        let target = temp.write("app.exe", []);
+        let original = temp.0.join("one.lnk");
+        let alternate = temp.0.join("two.lnk");
+        unsafe {
+            CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap();
+            {
+                let link: IShellLinkW =
+                    CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).unwrap();
+                link.SetPath(&HSTRING::from(target.as_os_str())).unwrap();
+                link.SetWorkingDirectory(&HSTRING::from(temp.0.as_os_str()))
+                    .unwrap();
+                let file: IPersistFile = link.cast().unwrap();
+                file.Save(&HSTRING::from(original.as_os_str()), true)
+                    .unwrap();
+                link.SetArguments(w!("--profile Other")).unwrap();
+                file.Save(&HSTRING::from(alternate.as_os_str()), true)
+                    .unwrap();
+            }
+            let report = import_paths(
+                &deck_core::Board::default(),
+                &[target.clone(), original.clone(), alternate],
+            );
+            assert_eq!(
+                (report.items.len(), report.duplicates, report.invalid),
+                (2, 1, 0)
+            );
+            assert!(
+                matches!(&report.items[1].target, AppTarget::Executable{args,..} if args=="--profile Other")
+            );
+            fs::remove_file(target).unwrap();
+            assert!(resolve_dropped_path(&original).is_none());
+            CoUninitialize();
         }
     }
 }

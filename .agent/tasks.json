@@ -2121,13 +2121,14 @@
     "id": "UX-006",
     "milestone": "0.5",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-win/src/apps.rs"
     ],
     "depends": [],
-    "accept": "批量导入快捷方式可去重并报告无效项"
+    "accept": "批量导入快捷方式可去重并报告无效项",
+    "evidence": "Wine 通过真实 COM 快捷方式及参数、失效目标、跨 Dock 和文件夹重复、UTF-16 与越界协议回归。UI 由 UX-012 接入。"
   },
   {
     "id": "UX-007",
