@@ -8,7 +8,9 @@ use deck_core::edit::{
     pin_app_to_dock, remove_item, reorder_in_folder,
 };
 use deck_core::layout::{pack_page_slots, resolve_drag_intent, DragIntent, SearchMove};
+use deck_core::layout::{ScreenLayout, ScreenLayoutOptions};
 use deck_core::model::{ItemLocation, Slot};
+use deck_core::{Board, Rect};
 use smooth_shapes::rect;
 use std::time::Instant;
 
@@ -95,6 +97,120 @@ impl HitTarget {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum Landing {
+    Grid(usize, usize),
+    Folder(usize, usize, usize),
+    Dock(usize),
+    Taskbar,
+}
+
+// Both pointer feedback and release use the edit operations themselves.
+// In particular the destination of an insertion is not its pre-drag gap.
+fn apply_drop(
+    board: &mut Board,
+    from: ItemLocation,
+    intent: DragIntent,
+    dock: bool,
+) -> Option<Landing> {
+    match intent {
+        DragIntent::MergeIntoSlot { page, slot } => {
+            let (p, s) = merge_into_folder(board, from, page, slot, "Folder")?;
+            Some(Landing::Grid(p, s))
+        }
+        DragIntent::InsertIntoFolder { page, slot } => {
+            let (p, s) = insert_into_folder(board, from, page, slot)?;
+            Some(Landing::Grid(p, s))
+        }
+        DragIntent::DropToDock { index } => {
+            if !dock {
+                let app = get_app(board, from)?.clone();
+                pin_app_to_dock(board, app).then_some(Landing::Taskbar)
+            } else if move_to_dock(board, from, index) {
+                Some(Landing::Dock(index.min(board.dock.len() - 1)))
+            } else {
+                None
+            }
+        }
+        DragIntent::ReorderInPage { page, index }
+        | DragIntent::ExtractFromFolder { page, index } => {
+            let (p, s) = drop_into_page(board, from, page, index)?;
+            Some(Landing::Grid(p, s))
+        }
+        DragIntent::ReorderInFolder { index } => {
+            let ItemLocation::FolderItem { page, folder, item } = from else {
+                return None;
+            };
+            reorder_in_folder(board, page, folder, item, index)
+                .then_some(Landing::Folder(page, folder, index))
+        }
+        DragIntent::EdgePageFlip { .. } => None,
+    }
+}
+
+fn slot_bounds(l: &ScreenLayout, b: &Board, page: usize, slot: usize) -> Option<Rect> {
+    let slots = &b.pages.get(page)?.slots;
+    let p = pack_page_slots(slots, l.cols, l.rows)
+        .into_iter()
+        .find(|p| p.slot_idx == slot)?;
+    Some(if p.span_w > 1 || p.span_h > 1 {
+        l.card_rect(&p)
+    } else {
+        l.tile_rect_in(l.placed_rect(&p))
+    })
+}
+
+fn preview_drop(
+    l: &ScreenLayout,
+    b: &Board,
+    from: ItemLocation,
+    open: Option<(usize, usize)>,
+    intent: DragIntent,
+) -> Option<Rect> {
+    if let DragIntent::EdgePageFlip { dir } = intent {
+        let x = if dir < 0 { 4. } else { l.screen_w - 16. };
+        return Some(rect(x, l.screen_h * 0.25, 12., l.screen_h * 0.5));
+    }
+    let mut after = b.clone();
+    let landing = apply_drop(&mut after, from, intent, l.show_dock)?;
+    match landing {
+        Landing::Grid(p, s) => slot_bounds(l, &after, p, s),
+        Landing::Folder(p, f, i) => {
+            let folder = get_folder(&after, p, f)?;
+            let len = folder.items.len();
+            if open == Some((p, f)) {
+                Some(l.folder_item_rect(l.folder_modal_rect(len), i, len))
+            } else {
+                Some(l.card_inner_tile_rect(slot_bounds(l, &after, p, f)?, folder.size, i))
+            }
+        }
+        Landing::Dock(i) => {
+            let layout = ScreenLayout::compute_with_options(
+                l.screen_w,
+                l.screen_h,
+                ScreenLayoutOptions {
+                    cols: l.cols,
+                    rows: l.rows,
+                    icon_size: b.settings.icon_size,
+                    dock_len: after.dock.len(),
+                    page_count: after.pages.len(),
+                    text_scale: l.typo.text_scale,
+                    bottom_inset: l.bottom_inset,
+                    show_dock: true,
+                    show_close_btn: l.show_close_btn,
+                },
+            );
+            Some(layout.dock_hit_rect(i))
+        }
+        Landing::Taskbar => Some(rect(
+            l.screen_w * 0.32,
+            l.screen_h - l.bottom_inset - 14.,
+            l.screen_w * 0.36,
+            12.,
+        )),
+    }
+}
+
 impl DragState {
     pub(super) fn flip_preview(&mut self, pages: usize) -> bool {
         let direction = std::mem::take(&mut self.edge_dir).signum();
@@ -104,6 +220,7 @@ impl DragState {
             .min(pages);
         let changed = next != self.preview_page;
         self.preview_page = next;
+        self.preview = None;
         changed
     }
 }
@@ -188,6 +305,8 @@ impl App {
 
             self.scene.move_drag_visual((dx, dy), vx, m);
             if !on_surface(x, y, self.monitor.w, self.monitor.h) {
+                d.preview = None;
+                self.scene.set_focus_bounds(None);
                 d.edge_dir = 0;
                 kill_timer(self.host, TIMER_EDGE_FLIP);
                 self.scene.set_merge_target(None, m);
@@ -203,9 +322,27 @@ impl App {
                 d.preview_page,
                 (dx, dy),
             );
+            // Recompute only on a gap/target transition, not on every mouse packet.
+            if d.preview.map(|v| v.0) != Some(intent) {
+                let marker = if matches!(intent, DragIntent::EdgePageFlip { dir: 1 })
+                    && d.preview_page >= self.board.pages.len()
+                {
+                    None
+                } else {
+                    preview_drop(
+                        &self.scene.layout,
+                        &self.board,
+                        d.from,
+                        self.open_folder,
+                        intent,
+                    )
+                };
+                self.scene.set_focus_bounds(marker);
+                d.preview = Some((intent, marker));
+            }
             match intent {
                 DragIntent::EdgePageFlip { dir } => {
-                    if d.edge_dir != dir {
+                    if d.edge_dir != dir && (dir < 0 || d.preview_page < self.board.pages.len()) {
                         d.edge_dir = dir;
                         set_timer(self.host, TIMER_EDGE_FLIP, 520);
                     }
@@ -615,6 +752,7 @@ impl App {
             last_time: Instant::now(),
             edge_dir: 0,
             preview_page: self.current_page,
+            preview: None,
         });
         self.dirty = true;
     }
@@ -652,54 +790,14 @@ impl App {
 
     fn commit_drag(&mut self, drag: DragState, intent: DragIntent) {
         let motion = self.motion();
-        let mut changed = false;
-        let mut dock_changed = false;
-
-        match intent {
-            DragIntent::MergeIntoSlot { page, slot }
-            | DragIntent::InsertIntoFolder { page, slot } => {
-                let destination = if matches!(intent, DragIntent::MergeIntoSlot { .. }) {
-                    merge_into_folder(&mut self.board, drag.from, page, slot, "Folder")
-                } else {
-                    insert_into_folder(&mut self.board, drag.from, page, slot)
-                };
-                if let Some((target_page, _)) = destination {
-                    self.current_page = target_page;
-                    self.open_folder = None;
-                    dock_changed = matches!(drag.from, ItemLocation::Dock { .. });
-                    changed = true;
-                }
+        if let Some(landing) = apply_drop(&mut self.board, drag.from, intent, self.scene.show_dock)
+        {
+            let dock_changed = matches!(drag.from, ItemLocation::Dock { .. })
+                || matches!(landing, Landing::Dock(_) | Landing::Taskbar);
+            if let Landing::Grid(page, _) = landing {
+                self.current_page = page;
+                self.open_folder = None;
             }
-            DragIntent::DropToDock { index } => {
-                if !self.scene.show_dock {
-                    // Dragging an app down to the Glass Taskbar pins a copy without deleting from folder/page.
-                    if let Some(app) = get_app(&self.board, drag.from).cloned() {
-                        changed = pin_app_to_dock(&mut self.board, app);
-                        dock_changed = changed;
-                    }
-                } else {
-                    changed = move_to_dock(&mut self.board, drag.from, index);
-                    dock_changed = changed;
-                }
-            }
-            DragIntent::ReorderInPage { page, index }
-            | DragIntent::ExtractFromFolder { page, index } => {
-                if let Some((dest, _)) = drop_into_page(&mut self.board, drag.from, page, index) {
-                    self.current_page = dest;
-                    self.open_folder = None;
-                    dock_changed = matches!(drag.from, ItemLocation::Dock { .. });
-                    changed = true;
-                }
-            }
-            DragIntent::ReorderInFolder { index } => {
-                if let ItemLocation::FolderItem { page, folder, item } = drag.from {
-                    changed = reorder_in_folder(&mut self.board, page, folder, item, index);
-                }
-            }
-            DragIntent::EdgePageFlip { .. } => {}
-        }
-
-        if changed {
             self.save();
             self.scene.trigger_bounce(&drag.item_id, motion);
             if dock_changed {
@@ -958,6 +1056,100 @@ mod tests {
     use super::*;
     use deck_core::edit::add_empty_page;
     use deck_core::Board;
+    fn app(id: &str) -> deck_core::AppItem {
+        deck_core::AppItem {
+            id: id.into(),
+            name: id.into(),
+            target: deck_core::AppTarget::ShellApp { aumid: id.into() },
+            icon_path: None,
+            accent_hex: None,
+        }
+    }
+
+    #[test]
+    fn preview_reuses_the_real_gap_without_mutating_or_marking_no_ops() {
+        let mut b = Board::default();
+        b.pages[0].slots = vec![
+            Slot::App(app("a")),
+            Slot::App(app("b")),
+            Slot::App(app("c")),
+        ];
+        let l = ScreenLayout::compute(
+            1366.,
+            768.,
+            b.settings.cols,
+            b.settings.rows,
+            b.settings.icon_size,
+            0,
+            1,
+        );
+        let from = ItemLocation::PageSlot { page: 0, slot: 0 };
+        let intent = DragIntent::ReorderInPage { page: 0, index: 3 };
+        let before = b.clone();
+        let marker = preview_drop(&l, &b, from, None, intent).unwrap();
+        assert_eq!(marker, slot_bounds(&l, &b, 0, 2).unwrap());
+        assert_eq!(
+            preview_drop(
+                &l,
+                &b,
+                from,
+                None,
+                DragIntent::ReorderInPage { page: 0, index: 1 }
+            ),
+            None
+        );
+        assert_eq!(
+            preview_drop(
+                &l,
+                &b,
+                from,
+                None,
+                DragIntent::MergeIntoSlot { page: 0, slot: 0 }
+            ),
+            None
+        );
+        assert_eq!(before, b);
+        assert_eq!(
+            apply_drop(&mut b, from, intent, true),
+            Some(Landing::Grid(0, 2))
+        );
+        assert_eq!(b.pages[0].slots[2].id(), "a");
+    }
+
+    #[test]
+    fn preview_suppresses_rejected_pins_and_tracks_folder_pages() {
+        use deck_core::{FolderItem, FolderSize};
+        let mut b = Board::default();
+        b.pages[0].slots.push(Slot::Folder(FolderItem {
+            id: "test".into(),
+            name: "folder".into(),
+            size: FolderSize::Medium,
+            items: (0..120).map(|i| app(&i.to_string())).collect(),
+        }));
+        b.dock.push(app("119"));
+        let from = ItemLocation::FolderItem {
+            page: 0,
+            folder: 0,
+            item: 119,
+        };
+        let l = ScreenLayout::compute(1024., 768., 6, 4, 64., 1, 1);
+        let before = b.clone();
+        let dock = DragIntent::DropToDock { index: 1 };
+        assert_eq!(preview_drop(&l, &b, from, None, dock), None);
+        let folder = DragIntent::ReorderInFolder { index: 118 };
+        let marker = preview_drop(&l, &b, from, Some((0, 0)), folder);
+        assert_eq!(
+            marker,
+            Some(l.folder_item_rect(l.folder_modal_rect(120), 118, 120))
+        );
+        let extract = DragIntent::ExtractFromFolder { page: 1, index: 0 };
+        assert!(preview_drop(&l, &b, from, Some((0, 0)), extract).is_some());
+        assert_eq!(b, before);
+        assert_eq!(
+            apply_drop(&mut b, from, extract, true),
+            Some(Landing::Grid(1, 0))
+        );
+    }
 
     #[test]
     fn edge_hover_previews_one_page_without_touching_real_pages() {
@@ -972,6 +1164,7 @@ mod tests {
             last_time: Instant::now(),
             edge_dir: 1,
             preview_page: 0,
+            preview: None,
         };
         assert!(drag.flip_preview(b.pages.len()));
         assert_eq!(drag.preview_page, 1);

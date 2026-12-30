@@ -79,6 +79,7 @@ struct DragState {
     edge_dir: i32,
     // May equal board.pages.len() until a successful drop creates this page.
     preview_page: usize,
+    preview: Option<(deck_core::layout::DragIntent, Option<deck_core::Rect>)>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -698,7 +699,11 @@ impl App {
             dragging_id.as_deref(),
             motion,
         );
-        let marker = self.focus_bounds();
+        let marker = self
+            .dragging
+            .as_ref()
+            .and_then(|d| d.preview?.1)
+            .or_else(|| self.focus_bounds());
         self.scene.set_focus_bounds(marker);
         self.update_frame_timer();
     }

@@ -2276,7 +2276,7 @@
     "id": "UX-014",
     "milestone": "0.5",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L2",
     "scope": [
       "crates/deck-win/src/app/desktop_input.rs",
@@ -2286,7 +2286,8 @@
     "depends": [
       "UX-004"
     ],
-    "accept": "所有落点预览跟随实际释放判定，切页、取消和捕获丢失清空。"
+    "accept": "所有落点预览跟随实际释放判定，切页、取消和捕获丢失清空。",
+    "evidence": "Wine 通过落点、重复固定、文件夹、跨页和捕获丢失回归。仅目标改变时模拟，松手重新命中，取消或翻页清理。实机动画待验收。"
   },
   {
     "id": "SPACE-001",
