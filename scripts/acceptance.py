@@ -166,6 +166,7 @@ def check_times(plan, source):
                 "inconsistent desktop test clock")
         previous = row["utcMs"]
     session_window(plan, rows[0]["utcMs"], rows[-1]["utcMs"])
+    return rows[-1]["utcMs"]
 
 
 def check_group(exe, plan, group, folder):
@@ -173,9 +174,9 @@ def check_group(exe, plan, group, folder):
     if group in SUITES:
         result = audit_records(digest, folder, group)
         require(result["ok"], "incomplete or invalid desktop observations")
-        for path in FILES[group]:
-            check_times(plan, folder / path)
-        return dict(build=next(iter(result["cases"].values()))["build"], cases=len(result["cases"]))
+        latest = max(check_times(plan, folder / path) for path in FILES[group])
+        return dict(build=next(iter(result["cases"].values()))["build"], cases=len(result["cases"]),
+                    latestMs=latest)
     if group == "performance":
         path = folder / "samples.json"
         result = check_benchmark.audit(exe, path)
@@ -185,7 +186,7 @@ def check_group(exe, plan, group, folder):
         start, end = from_iso(report["capturedUtc"]), from_iso(report["finishedUtc"])
         session_window(plan, start, end)
         require(end-start >= 300_000, "benchmark capture too short")
-        return result["candidate"]
+        return dict(result["candidate"], latestMs=end)
     if group == "workspace":
         path = folder / "workspace.json"
         result = review_workspace(path, digest)
@@ -193,20 +194,22 @@ def check_group(exe, plan, group, folder):
         report = read_json(path)
         binding(plan, report)
         session_window(plan, from_iso(report["started"]), from_iso(report["finished"]))
-        return result
+        return dict(result, latestMs=from_iso(report["finished"]))
     if group == "soak":
         result = review_soak(exe, folder)
         require(result["ok"], "24-hour soak missing or inconclusive")
-        check_times(plan, folder / "quit/observations.jsonl")
+        end = check_times(plan, folder / "quit/observations.jsonl")
         session_window(plan, result["startedMs"], result["lastSampleMs"])
-        return result
+        require(end >= result["lastSampleMs"], "soak ended before its last sample")
+        return dict(result, latestMs=end)
     if group == "lifecycle":
         require(plan["publisherSha256"], "session has no trusted certificate digest")
         result = review_lifecycle(exe, folder, plan["publisherSha256"], plan["version"])
         require(result["ok"], "signed installation observations incomplete")
-        check_times(plan, folder / "trial/observations.jsonl")
+        trial_end = check_times(plan, folder / "trial/observations.jsonl")
         session_window(plan, result["startedMs"], result["finishedMs"])
-        return result
+        require(result["startedMs"] <= trial_end <= result["finishedMs"], "trial outside installation")
+        return dict(result, latestMs=result["finishedMs"])
     raise InvalidEvidence("unknown review group")
 
 
@@ -287,6 +290,7 @@ def record(exe, root, item, verdict, tester, build, note, attachment):
 
 def manual_status(plan, root):
     pending, failed, files, builds = [], [], {}, set()
+    latest = 0
     for key in MANUAL:
         path = root / "manual" / (key + ".json")
         try:
@@ -295,13 +299,14 @@ def manual_status(plan, root):
             check_entry(plan, key, report)
             require(regular(path, 16384) == raw, "manual record changed")
             builds.add(report["build"])
+            latest = max(latest, report["observedMs"])
             files[key] = raw
             if not report["passed"]:
                 failed.append(key)
         except ERRORS:
             pending.append(key)
     return dict(ok=not pending and not failed, pending=pending, failed=failed,
-                builds=sorted(builds), evidenceSha256=tree_hash(files))
+                builds=sorted(builds), evidenceSha256=tree_hash(files), latestMs=latest)
 
 
 def audit(exe, root):
@@ -317,6 +322,7 @@ def audit(exe, root):
             records = {key: group["evidenceSha256"].encode("ascii") for key, group in groups.items()}
             records["session"] = regular(root / "acceptance.json", 4096)
             report["evidenceSha256"] = tree_hash(records)
+            report["latestMs"] = max(group["latestMs"] for group in groups.values())
         return report
     except ERRORS:
         return dict(schema=1, ok=False, reason="invalid or missing session for this executable",

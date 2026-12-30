@@ -35,6 +35,8 @@ def clean_revision():
     def git(*args):
         return subprocess.check_output(["git", "--no-optional-locks", *args], cwd=ROOT)
 
+    require(Path(git("rev-parse", "--show-toplevel").decode("utf8").strip()).resolve() == ROOT,
+            "use the source checkout, not a nested copy of the tools")
     revision = git("rev-parse", "--verify", "HEAD").decode("ascii").strip()
     require(not git("status", "--porcelain", "--untracked-files=all"),
             "use a clean checkout of the exact GitHub commit and an external output directory")

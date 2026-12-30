@@ -17,3 +17,39 @@
 ## 分工
 
 Agent 可以整理包、检查程序资源与证据、定位失败和提交修复。验收人员在受控环境中执行真实操作并保存原始记录。签名服务和发布者核对签名身份、批准记录与最终附件。自动结果不能更新人工结论、合并代码或代发版本。
+
+## 生成和核对候选制品
+
+开发者先把工作区切到指定运行对应的干净提交。确认 GitHub 上 Linux 和 Windows 两个检查均为成功。在仓库根目录使用 Python 3.11 以上和已登录的 GitHub CLI，选择仓库外尚不存在的输出目录。
+
+```powershell
+$run = Read-Host 'GitHub build run ID'
+python scripts/build_provenance.py $run D:\review\unsigned
+```
+
+命令检查仓库、工作流路径、提交、运行尝试次数、两个验证步骤及 GitHub 提供的 ZIP 摘要。它保留原始 `github-artifact.zip`，按固定文件名读取并比对 EXE 校验值，记录在 `BUILD.json`。文件中的任务编号和摘要可与 Actions 页面交叉核对。GitHub 有保留期限，请保留原始归档和来自独立受信渠道的记录。自报的 BUILD.json 不能证明发布者身份。
+
+使用 `python scripts/release_gate.py D:\review\unsigned\smoothdeck.exe` 可查看当前缺项。候选版应当返回非零。`resources` 检查 x64 GUI、版本资源、DPI 和权限清单。`signature` 要求 Windows 11 校验内嵌签名、时间戳和独立取得的证书指纹。`origin` 检查原始 ZIP、干净的源代码提交和签名前后的程序内容，只接受正常签名写入的 PE 校验和、证书目录、对齐空字节与单个尾部证书。`files` 核对程序快照和发行文件范围。`acceptance` 重新读取本批次的全部证据。`roadmap` 要求此前各里程碑已完成，1.0 没有阻塞或待开发项。正式签名前需由维护者复核这些状态，工具不会修改任务清单。只有无预发布后缀的 1.0.0 及后续版本可以通过 `version`。
+
+## 正式签名和复核完成后
+
+在隔离的 Windows 11 x64 环境、正式构建的干净源码目录下，使用 PowerShell 7.2 及以上版本。路径示例中的程序已由受信服务签名。请勿在仓库中保存证据或审批单。
+
+```powershell
+$exe = 'D:\review\signed\smoothdeck.exe'
+$cert = Read-Host 'Trusted publisher certificate SHA-256'
+$artifact = Read-Host 'GitHub artifact ZIP SHA-256 from the verified run'
+$inputs = @($exe, '--session', 'D:\review\acceptance', '--publisher-sha256', $cert,
+            '--build-dir', 'D:\review\unsigned', '--artifact-sha256', $artifact)
+python scripts/release_gate.py @inputs --prepare-approval D:\review\pending.json
+```
+
+仅当除 `approval` 外的检查都通过，才会写出状态为 `pending` 的申请。此时退出码 0 只代表生成申请成功，输出仍为 `ok: false`。维护者应检查原始附件、失败与恢复日志、性能变化、源提交、Actions 运行及 SHA-256，核对 `BUILD.json` 的每个字段和签名回执。使用有访问控制、可审计的审批渠道保存身份与决定。JSON 自身不认证人员身份。
+
+同意后，由维护者在独立副本 `approved.json` 中将 `decision` 改为 `approved`、`approvedBy` 填为审阅者标识、`approvedUtc` 填为实际批准时刻的 ISO 8601 UTC 值。审批不得早于最后一项记录，其他字段保持原样。任何输入改变都需再次复核。最后由获授权的发布人员执行以下命令。
+
+```powershell
+python scripts/release_gate.py @inputs --approval D:\review\approved.json --package D:\review\SmoothDeck.zip
+```
+
+仅在全部通过后新建 ZIP，输出 `packageSha256`。包内限于最终程序、安装管理工具、文档、示例、许可和校验清单。审核者姓名、验收记录、签名前的程序与原始工作目录不会进包。输出已存在时不覆盖。该命令不会上传、打标签或创建 Release。
