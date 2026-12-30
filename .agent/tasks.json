@@ -2350,7 +2350,7 @@
     "id": "QA-023",
     "milestone": "0.5",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L2",
     "scope": [
       "scripts/check_cli.py",
@@ -2360,7 +2360,8 @@
     "depends": [
       "DESIGN-002"
     ],
-    "accept": "在隔离配置验证导入、导出、恢复、命令拒绝和布局文件不受影响，覆盖 Windows CLI。"
+    "accept": "在隔离配置验证导入、导出、恢复、命令拒绝和布局文件不受影响，覆盖 Windows CLI。",
+    "evidence": "Wine 运行 Windows Python 与 GNU Windows EXE，通过中文路径、主题快照、导入导出、损坏文件保留、配置锁及原布局未变检查。"
   },
   {
     "id": "UX-016",

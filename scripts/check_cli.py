@@ -103,6 +103,50 @@ def exercise(exe, root):
     check(not (root / "unused" / "SmoothDeck").exists(), "ignored the profile override")
 
 
+def check_themes(exe, root):
+    home = root / "theme profile"
+    home.mkdir()
+    board = home / "board.json"
+    board.write_bytes(b'{"version":2,"pages":[]}')
+    env = dict(os.environ, SMOOTHDECK_HOME=str(home), LOCALAPPDATA=str(root / "unused"))
+
+    def run(*args, expected=0):
+        result = subprocess.run([exe, *args], env=env, capture_output=True, timeout=15)
+        check(result.returncode == expected, f"{args} returned {result.returncode}, expected {expected}")
+
+    source = root / "蓝青.theme.json"
+    export = root / "portable.theme.json"
+    active = home / "theme-state.json"
+    sample = dict(version=1, accent="#206DDA", text_percent=145, spacing_percent=85, motion="reduced")
+    source.write_text(json.dumps(sample), encoding="utf-8-sig")
+    initial = snapshot(home)
+    run("--theme-import", expected=2)
+    run("--theme-import", "--try", expected=2)
+    run("--theme-restore", expected=1)
+    run("--theme-export", board, expected=1)
+    check(snapshot(home) == initial, "invalid theme command modified a layout")
+    run("--theme-import", source)
+    run("--theme-export", export)
+    check(json.loads(export.read_bytes()) == sample, "export does not match the accepted theme")
+    saved = snapshot(home)
+    for invalid in (dict(sample, version=2), dict(sample, motion="script"), dict(sample, path="../")):
+        source.write_text(json.dumps(invalid), encoding="utf8")
+        run("--theme-import", source, expected=1)
+        check(snapshot(home) == saved, "invalid import overwrote active or previous theme")
+    run("--theme-restore")
+    check(json.loads(active.read_bytes())["active"]["accent"] is None, "default theme not restored")
+    run("--theme-restore")
+    check(json.loads(active.read_bytes())["active"] == sample, "restore lost previous theme")
+    run("--theme-reset")
+    run("--theme-export", export, expected=1)
+    check(json.loads(export.read_bytes()) == sample, "export overwrote an existing file")
+    check(snapshot(home)[board.relative_to(home)] == initial[board.relative_to(home)], "theme touched layout")
+    active.write_bytes(b"unreadable")
+    damaged = snapshot(home)
+    run("--theme-import", export, expected=1)
+    check(snapshot(home) == damaged, "theme-state corruption was not preserved")
+
+
 def check_profile_lock(exe, root):
     """Use only the temporary profile's scoped mutex. Never occupy the default desktop."""
     home = root / "PRIVATE-锁定 profile"
@@ -147,6 +191,8 @@ def check_profile_lock(exe, root):
             check(report["instance_running"] is True, "alias missed the active profile")
             result = run(alias, "--recover-layout", 1)
             check(b"Cannot lock" in result.stderr, "locked profile allowed a restore attempt")
+            result = run(alias, "--theme-reset", 1)
+            check(b"Cannot lock" in result.stderr, "locked profile accepted theme action")
             check(snapshot(root) == before, "locked profile changed")
         run(other, "--recover-layout", 0)
         check((other / "board.json").read_bytes() == healthy, "independent profile locked")
@@ -167,6 +213,7 @@ def main():
         exe = args.exe.resolve(strict=True)
         exercise(exe, Path(directory))
         check_profile_lock(exe, Path(directory))
+        check_themes(exe, Path(directory))
     print("CLI checks passed with isolated profiles and no desktop commands")
 
 
