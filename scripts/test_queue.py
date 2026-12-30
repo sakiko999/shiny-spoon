@@ -248,3 +248,18 @@ class QueueTests(unittest.TestCase):
                 self.assertTrue(t["evidence"] and t["accept"] and t["risk"] and t["scope"])
             seen.update(t["id"] for t in group)
         self.assertEqual(QUEUE.read_bytes(), original)
+
+
+class CheckoutIdentityTests(unittest.TestCase):
+    def test_short_checkout_name_and_redirected_queue_are_distinct(self):
+        from pathlib import Path
+        from queue_tasks import local_path
+        short = Path.cwd() / "RUNNER~1"
+        long = Path.cwd().resolve()
+        for actual, expected in ((long / QUEUE, True), (long / "outside.json", False)):
+            with patch("pathlib.Path.cwd", return_value=short), patch(
+                    "pathlib.Path.resolve", autospec=True,
+                    side_effect=lambda p: long if p == short else actual):
+                self.assertEqual(local_path(QUEUE), expected)
+        self.assertFalse(local_path(Path("../.agent/tasks.json")))
+        self.assertFalse(local_path(QUEUE.absolute()))

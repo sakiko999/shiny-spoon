@@ -3,6 +3,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 from pathlib import Path
@@ -168,6 +169,26 @@ def show_review_plan(tasks, as_json):
         print(key, "still waiting for", ", ".join(missing))
 
 
+def local_path(path):
+    """Normalize the checkout root (Windows 8.3 names) but no child redirects."""
+    if path.anchor or ".." in path.parts:
+        return False
+    root = Path.cwd().resolve()
+    if path.resolve() != root / path:
+        return False
+    part = root
+    for name in path.parts:
+        part /= name
+        try:
+            info = part.lstat()
+        except FileNotFoundError:
+            return part == root / path  # The new test need not exist yet.
+        if (stat.S_ISLNK(info.st_mode)
+                or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+            return False
+    return True
+
+
 def install(task, data):
     if not allowed(task) or not 0 < len(data) <= 24000 or b"#[test]" not in data:
         raise ValueError("invalid test proposal")
@@ -175,7 +196,7 @@ def install(task, data):
     if b"\x00" in data:
         raise ValueError("test proposal contains NUL")
     path = Path(task["scope"][0])
-    if not path.parent.is_dir() or path.resolve() != path.absolute():
+    if not path.parent.is_dir() or not local_path(path):
         raise ValueError("missing test directory or unexpected symlink")
     output = path.open("xb")
     identity = None
@@ -186,7 +207,7 @@ def install(task, data):
             output.flush()
             os.fsync(output.fileno())
     except OSError:
-        if (identity and path.exists() and path.resolve() == path.absolute()
+        if (identity and path.exists() and local_path(path)
                 and os.path.samestat(path.stat(), identity) and data.startswith(path.read_bytes())):
             path.unlink()
         raise
@@ -213,7 +234,7 @@ def replace_queue(tasks, original):
 
 
 def apply_proposal(tasks, task, proposal, original):
-    if QUEUE.resolve() != QUEUE.absolute():
+    if not local_path(QUEUE):
         raise ValueError("unexpected queue symlink")
     with proposal.open("rb") as source:
         data = source.read(24001)
@@ -225,7 +246,7 @@ def apply_proposal(tasks, task, proposal, original):
         replace_queue(tasks, original)
     except (OSError, ValueError):
         # A different file or an intervening user edit must survive a failed commit.
-        if (path.exists() and path.resolve() == path.absolute()
+        if (path.exists() and local_path(path)
                 and os.path.samestat(path.stat(), identity) and path.read_bytes() == data):
             path.unlink()
         raise

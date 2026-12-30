@@ -2020,6 +2020,20 @@
     "evidence": "队列校验和调度测试通过。未改变自动调度或验收状态。后续功能在本地按用户指定范围开发，实测前保留 review。"
   },
   {
+    "id": "AGENT-016",
+    "milestone": "0.4",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "scripts/queue_tasks.py",
+      "scripts/test_queue.py"
+    ],
+    "depends": [],
+    "accept": "修正 Windows 临时目录使用短名时正常队列误判，继续拒绝符号链接和目录重解析点。",
+    "evidence": "GitHub 52658659709 暴露 Windows 目录短名误判。Linux 与 Wine 均通过 15 个队列测试，保留子路径重定向及重解析点拒绝。"
+  },
+  {
     "id": "UX-001",
     "milestone": "0.5",
     "priority": 1,
