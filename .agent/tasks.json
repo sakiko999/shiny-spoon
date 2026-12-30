@@ -2362,6 +2362,21 @@
     "accept": "在隔离配置验证导入、导出、恢复、命令拒绝和布局文件不受影响，覆盖 Windows CLI。"
   },
   {
+    "id": "UX-016",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "review",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-win/src/apps.rs"
+    ],
+    "depends": [
+      "UX-006"
+    ],
+    "accept": "真实 Windows 下展开长短文件名并保留启动参数与工作目录区别，修复 GitHub 52659940911 的 Shell Link 去重失败。",
+    "evidence": "GitHub 52659940911 暴露真实 COM 返回路径与拖入路径不同。Wine 通过 7 个导入相关测试，归一长短名及目录尾分隔符，参数和目录仍区分。"
+  },
+  {
     "id": "SPACE-001",
     "milestone": "0.6",
     "priority": 1,

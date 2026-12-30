@@ -536,13 +536,72 @@ impl ImportReport {
     }
 }
 
+// COM may expand an 8.3 segment that is still present in the dropped path.
+// Compare full names without resolving symlinks or rewriting saved launch data.
+fn import_path(raw: &str) -> String {
+    use windows::Win32::Storage::FileSystem::GetLongPathNameW;
+    let mut path = raw.replace('/', "\\");
+    if path.contains('~') && !path.starts_with(r"\\") && Path::new(&path).is_absolute() {
+        let source = HSTRING::from(&path);
+        let size = unsafe { GetLongPathNameW(&source, None) };
+        if (1..=32768).contains(&size) {
+            let mut buf = vec![0; size as usize];
+            let n = unsafe { GetLongPathNameW(&source, Some(&mut buf)) };
+            if n > 0 && n < size {
+                if let Ok(full) = String::from_utf16(&buf[..n as usize]) {
+                    path = full;
+                }
+            }
+        }
+    }
+    if path.len() > 3 {
+        path.truncate(path.trim_end_matches('\\').len());
+    }
+    path
+}
+
+fn import_key(target: &AppTarget) -> String {
+    match target {
+        AppTarget::Executable {
+            path,
+            args,
+            workdir,
+        } => AppTarget::Executable {
+            path: import_path(path),
+            args: args.clone(),
+            workdir: import_path(workdir),
+        }
+        .dedup_key(),
+        AppTarget::FolderPath { path } => AppTarget::FolderPath {
+            path: import_path(path),
+        }
+        .dedup_key(),
+        _ => target.dedup_key(),
+    }
+}
+
+fn known_imports(board: &deck_core::Board) -> std::collections::HashSet<String> {
+    let mut keys = std::collections::HashSet::new();
+    let mut add = |item: &AppItem| {
+        keys.insert(import_key(&item.target));
+    };
+    board.dock.iter().for_each(&mut add);
+    for slot in board.pages.iter().flat_map(|p| &p.slots) {
+        match slot {
+            deck_core::Slot::App(item) => add(item),
+            deck_core::Slot::Folder(f) => f.items.iter().for_each(&mut add),
+        }
+    }
+    keys
+}
+
 /// The board is borrowed read-only. The caller saves all accepted targets once.
 pub fn import_paths(board: &deck_core::Board, paths: &[std::path::PathBuf]) -> ImportReport {
-    let mut known = deck_core::edit::all_board_keys(board);
+    let mut known = known_imports(board);
     let mut report = ImportReport::default();
     for path in paths {
         match resolve_dropped_path(path) {
-            Some(item) if known.insert(item.dedup_key()) => report.items.push(item),
+            Some(item) if known.insert(import_key(&item.target)) => report.items.push(item),
             Some(_) => report.duplicates += 1,
             None => report.invalid += 1,
         }
@@ -964,7 +1023,9 @@ mod import_tests {
             );
             assert_eq!(
                 (report.items.len(), report.duplicates, report.invalid),
-                (2, 1, 0)
+                (2, 1, 0),
+                "unexpected fixture targets: {:?}",
+                report.items.iter().map(|a| &a.target).collect::<Vec<_>>()
             );
             assert!(
                 matches!(&report.items[1].target, AppTarget::Executable{args,..} if args=="--profile Other")
@@ -1003,5 +1064,23 @@ mod import_summary_tests {
         assert_eq!(report.summary(), None);
         report.items.push(report.items[0].clone());
         assert!(report.summary().unwrap().contains("Added 2"));
+    }
+}
+
+#[cfg(test)]
+mod target_identity {
+    use super::*;
+    #[test]
+    fn directory_separators_do_not_disguise_equivalent_launch_settings() {
+        let make = |dir: &str, args: &str| AppTarget::Executable {
+            path: r"C:\Apps\App.exe".into(),
+            args: args.into(),
+            workdir: dir.into(),
+        };
+        let target = import_key(&make("C:/Apps", "-p"));
+        assert_eq!(target, import_key(&make(r"C:\Apps\", "-p")));
+        assert_ne!(target, import_key(&make(r"C:\Users", "-p")));
+        assert_ne!(target, import_key(&make(r"C:\Apps", "-P")));
+        assert_ne!(target, import_key(&make("", "-p")));
     }
 }
