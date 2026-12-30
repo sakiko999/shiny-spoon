@@ -2595,7 +2595,7 @@
     "id": "RELEASE-003",
     "milestone": "1.0",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L4",
     "scope": [
       "scripts",
@@ -2606,7 +2606,8 @@
     "depends": [
       "RELEASE-002"
     ],
-    "accept": "为当前用户提供本地安装、升级、回滚、卸载与配置备份。先检查有效签名和完整性，保留用户数据，在隔离配置验证拒绝路径和事务。"
+    "accept": "为当前用户提供本地安装、升级、回滚、卸载与配置备份。先检查有效签名和完整性，保留用户数据，在隔离配置验证拒绝路径和事务。",
+    "evidence": "PowerShell 7 临时目录测试通过，覆盖签名与摘要拒绝、语义版本、快照改写、未知文件、恢复记录、目录切换故障、升级回滚及卸载保留配置。未用真实签名或桌面。"
   },
   {
     "id": "RELEASE-004",
@@ -2642,5 +2643,57 @@
       "RELEASE-001"
     ],
     "accept": "打包时核对候选构建、签名与所有实测证据。正式交付须有维护者批准，拒绝误用历史或模拟数据，不自动发布。"
+  },
+  {
+    "id": "RELEASE-006",
+    "milestone": "1.0",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L4",
+    "scope": [
+      "tests/windows",
+      "scripts",
+      "packaging",
+      "docs"
+    ],
+    "depends": [
+      "RELEASE-003"
+    ],
+    "accept": "为两份同一发布者的真实签名 EXE 提供一次性 Windows 11 升级与回滚验收，交叉核对保留的应用和配置、退出状态与时间，缺签名、缺运行、中途失败不得作为通过证据。"
+  },
+  {
+    "id": "RELEASE-007",
+    "milestone": "1.0",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "scripts",
+      "tests/windows",
+      "docs",
+      "README.md",
+      "CHANGELOG.md",
+      "ROADMAP.md"
+    ],
+    "depends": [
+      "RELEASE-002"
+    ],
+    "accept": "便携候选验收包包含必要示例、许可、检查工具和可复现的检查清单。新目录解压后可离线核对 Windows 资源、摘要和缺失证据，无需 Rust。"
+  },
+  {
+    "id": "RELEASE-008",
+    "milestone": "1.0",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L4",
+    "scope": [
+      ".github/workflows/build.yml",
+      "scripts",
+      "docs"
+    ],
+    "depends": [
+      "RELEASE-002"
+    ],
+    "accept": "保留双平台验证与手动构建，阻止 v1 标签绕过签名、实测和人工发布批准，不覆盖已有发行资产。"
   }
 ]
