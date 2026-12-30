@@ -1927,7 +1927,7 @@
     "id": "QA-020",
     "milestone": "0.4",
     "priority": 2,
-    "status": "ready",
+    "status": "done",
     "risk": "L1",
     "scope": [
       "crates/deck-core/tests/background_restore_chain.rs"
@@ -1935,7 +1935,8 @@
     "depends": [
       "QA-018"
     ],
-    "accept": "用临时目录、模拟渲染器和真实 BoardFile 交错导入、移除和恢复自定义背景。验证恢复到的历史布局仍能逐字节读取旧素材，覆盖写入冲突、重名源和删除原来源后恢复。禁止访问系统桌面。"
+    "accept": "用临时目录、模拟渲染器和真实 BoardFile 交错导入、移除和恢复自定义背景。验证恢复到的历史布局仍能逐字节读取旧素材，覆盖写入冲突、重名源和删除原来源后恢复。禁止访问系统桌面。",
+    "evidence": "crates/deck-core/tests/background_restore_chain.rs"
   },
   {
     "id": "QA-021",
