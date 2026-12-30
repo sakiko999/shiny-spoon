@@ -2051,7 +2051,7 @@
     "id": "UX-002",
     "milestone": "0.5",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-core/src/search.rs"
@@ -2060,7 +2060,8 @@
       "QA-003",
       "UX-009"
     ],
-    "accept": "拼音和首字母检索不挤掉精确匹配"
+    "accept": "拼音和首字母检索不挤掉精确匹配",
+    "evidence": "覆盖微信、计算器、中英混排、音乐、银行、重庆、文件夹、同目标别名和原名精确排序。Linux 搜索语料、排列与文件夹测试及 Wine 新测试通过。采用常见读音，未提供完整分词。"
   },
   {
     "id": "UX-003",
