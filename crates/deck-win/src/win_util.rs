@@ -377,6 +377,29 @@ pub fn open_file_dialog(
     }
 }
 
+pub fn save_json_dialog(owner: isize, title: &str, default_name: &str) -> Option<PathBuf> {
+    use windows::Win32::UI::Controls::Dialogs::{GetSaveFileNameW, OFN_PATHMUSTEXIST};
+    let mut filename = wide(default_name);
+    filename.resize(32768, 0);
+    let title = wide(title);
+    let mut ofn = OPENFILENAMEW {
+        lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
+        hwndOwner: hwnd(owner),
+        lpstrFile: PWSTR(filename.as_mut_ptr()),
+        nMaxFile: filename.len() as u32,
+        lpstrTitle: windows::core::PCWSTR(title.as_ptr()),
+        lpstrDefExt: windows::core::w!("json"),
+        lpstrFilter: windows::core::w!("JSON\0*.json\0"),
+        Flags: OFN_HIDEREADONLY | OFN_NOCHANGEDIR | OFN_PATHMUSTEXIST,
+        ..Default::default()
+    };
+    if !unsafe { GetSaveFileNameW(&mut ofn) }.as_bool() {
+        return None;
+    }
+    let end = filename.iter().position(|c| *c == 0)?;
+    Some(PathBuf::from(String::from_utf16(&filename[..end]).ok()?))
+}
+
 pub fn file_uri(path: &str) -> String {
     let norm = path.replace('\\', "/");
     let mut encoded = String::with_capacity(norm.len() + 16);

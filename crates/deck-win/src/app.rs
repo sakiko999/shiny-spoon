@@ -18,7 +18,8 @@ use crate::taskbar_ui::{TaskbarRenderState, TaskbarUi};
 use crate::tray::{
     TrayIcon, CMD_BG_AURORA, CMD_BG_CRYSTAL, CMD_BG_CYBER, CMD_BG_GLASS, CMD_BG_LIVE,
     CMD_BG_NEBULA, CMD_BG_STUDIO, CMD_EDIT, CMD_QUIT, CMD_RESCAN, CMD_RESTORE_SHELL, CMD_SETTINGS,
-    CMD_STARTUP, CMD_TOGGLE,
+    CMD_STARTUP, CMD_THEME_EXPORT, CMD_THEME_IMPORT, CMD_THEME_RESET, CMD_THEME_RESTORE,
+    CMD_TOGGLE,
 };
 use crate::win_tracker::{self, TrackerEvent, WindowTracker};
 use crate::win_util::{
@@ -1349,6 +1350,43 @@ impl App {
         self.dirty = true;
     }
 
+    fn theme_action(&mut self, cmd: usize) {
+        use crate::configuration::FileAction;
+        let action = match cmd {
+            CMD_THEME_IMPORT => {
+                let Some(file) = open_file_dialog(
+                    self.host,
+                    "Import SmoothDeck theme",
+                    &[("Themes", "*.json")],
+                ) else {
+                    return;
+                };
+                FileAction::Import(file)
+            }
+            CMD_THEME_EXPORT => {
+                let Some(file) = crate::win_util::save_json_dialog(
+                    self.host,
+                    "Export to a new theme file",
+                    "SmoothDeck.theme.json",
+                ) else {
+                    return;
+                };
+                FileAction::Export(file)
+            }
+            CMD_THEME_RESTORE => FileAction::Restore,
+            CMD_THEME_RESET => FileAction::Reset,
+            _ => return,
+        };
+        match crate::configuration::theme(crate::win_util::profile_dir(), &action) {
+            Ok(theme) if !matches!(action, FileAction::Export(_)) => {
+                self.theme = theme;
+                self.handle_settings_change();
+            }
+            Ok(_) => {}
+            Err(error) => crate::report_error(&format!("Theme operation failed. {error}")),
+        }
+    }
+
     fn handle_tray_cmd(&mut self, cmd: usize) {
         match cmd {
             CMD_TOGGLE => self.toggle_overlay(),
@@ -1365,6 +1403,9 @@ impl App {
                 self.board.settings.launch_at_startup = next;
                 self.save();
                 self.dirty = true;
+            }
+            CMD_THEME_IMPORT | CMD_THEME_EXPORT | CMD_THEME_RESTORE | CMD_THEME_RESET => {
+                self.theme_action(cmd)
             }
             CMD_SETTINGS => {
                 self.open_drawer(DrawerMode::Settings);

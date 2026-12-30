@@ -2179,7 +2179,7 @@
     "id": "DESIGN-002",
     "milestone": "0.5",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-win/src"
@@ -2188,7 +2188,8 @@
       "DESIGN-001",
       "DESIGN-004"
     ],
-    "accept": "主题可往返导入导出，失败恢复原主题"
+    "accept": "主题可往返导入导出，失败恢复原主题",
+    "evidence": "Wine 通过命令行参数、中文路径、拒绝混合命令和危险导出目标测试。托盘导入实时更新，CLI 使用独占配置锁，端到端测试见 QA-023。"
   },
   {
     "id": "DESIGN-003",

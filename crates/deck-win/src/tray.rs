@@ -28,6 +28,11 @@ pub const CMD_SETTINGS: usize = 1005;
 pub const CMD_QUIT: usize = 1006;
 pub const CMD_RESTORE_SHELL: usize = 1007;
 
+pub const CMD_THEME_IMPORT: usize = 1010;
+pub const CMD_THEME_EXPORT: usize = 1011;
+pub const CMD_THEME_RESTORE: usize = 1012;
+pub const CMD_THEME_RESET: usize = 1013;
+
 pub const CMD_BG_GLASS: usize = 1099;
 pub const CMD_BG_LIVE: usize = 1100;
 pub const CMD_BG_AURORA: usize = 1101;
@@ -162,6 +167,21 @@ impl TrayIcon {
                 CMD_STARTUP,
                 w!("Launch at Startup"),
             );
+            if let Ok(themes) = CreatePopupMenu() {
+                let _ = AppendMenuW(themes, MF_STRING, CMD_THEME_IMPORT, w!("Import theme..."));
+                let _ = AppendMenuW(themes, MF_STRING, CMD_THEME_EXPORT, w!("Export theme..."));
+                let _ = AppendMenuW(themes, MF_SEPARATOR, 0, None);
+                let _ = AppendMenuW(
+                    themes,
+                    MF_STRING,
+                    CMD_THEME_RESTORE,
+                    w!("Restore previous theme"),
+                );
+                let _ = AppendMenuW(themes, MF_STRING, CMD_THEME_RESET, w!("Use defaults"));
+                if AppendMenuW(menu, MF_POPUP, themes.0 as usize, w!("Themes")).is_err() {
+                    let _ = DestroyMenu(themes);
+                }
+            }
             let _ = AppendMenuW(menu, MF_STRING, CMD_SETTINGS, w!("Settings..."));
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, None);
             let _ = AppendMenuW(

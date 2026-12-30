@@ -4,6 +4,7 @@ mod app;
 mod appearance;
 mod apps;
 mod background;
+mod configuration;
 mod guard;
 mod hotkey;
 mod icons;
@@ -78,6 +79,20 @@ fn main() {
             if !report.ok() {
                 std::process::exit(1);
             }
+        }
+        CliCommand::Theme(action) => {
+            guard::attach_parent_console();
+            let Some(_lock) = SingleInstanceGuard::try_acquire() else {
+                eprintln!(
+                    "Cannot lock the profile. Use Themes in the tray or exit SmoothDeck first."
+                );
+                std::process::exit(1);
+            };
+            if let Err(error) = configuration::theme(win_util::profile_dir(), &action) {
+                eprintln!("Theme operation failed: {error}");
+                std::process::exit(1);
+            }
+            println!("Theme operation completed.");
         }
         CliCommand::RecoverLayout => {
             guard::attach_parent_console();

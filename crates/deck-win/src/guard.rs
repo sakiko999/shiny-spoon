@@ -2,7 +2,7 @@
 //! The watcher must open the parent process and shell lease and signal
 //! readiness before any Explorer window may be hidden.
 
-use crate::{shell_native, win_util};
+use crate::{configuration::FileAction, shell_native, win_util};
 use std::io;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
@@ -25,17 +25,22 @@ const BASE_MUTEX_NAME: &str = "Local\\SmoothDeckSingleInstance";
 const SHELL_LEASE: PCWSTR = w!("Local\\SmoothDeckNativeShell");
 
 /// Parsed command-line mode for `smoothdeck.exe`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CliCommand {
     Run { trial: bool },
     Restore,
     RecoverLayout,
+    Theme(FileAction),
     Diagnose,
     Quit,
     Guard { pid: u32 },
     Watch { pid: u32 },
     Help,
     Version,
+}
+
+fn argument_path(value: &str) -> bool {
+    !value.trim().is_empty() && !value.starts_with('-') && !value.contains('\0')
 }
 
 /// Parses command-line arguments (excluding `argv[0]`).
@@ -47,6 +52,16 @@ pub fn parse_cli(args: &[String]) -> Result<CliCommand, String> {
         ("--restore", 1) => Ok(CliCommand::Restore),
         ("--diagnose", 1) => Ok(CliCommand::Diagnose),
         ("--recover-layout", 1) => Ok(CliCommand::RecoverLayout),
+        ("--theme-import" | "--theme-export", 2) if argument_path(&args[1]) => {
+            let path = std::path::PathBuf::from(&args[1]);
+            Ok(CliCommand::Theme(if first == "--theme-import" {
+                FileAction::Import(path)
+            } else {
+                FileAction::Export(path)
+            }))
+        }
+        ("--theme-restore", 1) => Ok(CliCommand::Theme(FileAction::Restore)),
+        ("--theme-reset", 1) => Ok(CliCommand::Theme(FileAction::Reset)),
         ("--quit", 1) => Ok(CliCommand::Quit),
         ("--guard" | "--watch", 2) => {
             let pid = args[1]
@@ -76,6 +91,10 @@ pub fn usage_text() -> &'static str {
        --restore   Quit this profile and restore pending native desktop state\n\
        --diagnose  Inspect this profile and print a read-only JSON report\n\
        --recover-layout  Recover a missing or corrupt board from local backups\n\
+       --theme-import FILE  Import a local theme JSON after exiting SmoothDeck\n\
+       --theme-export FILE  Export to a new JSON file\n\
+       --theme-restore  Switch back to the previous theme\n\
+       --theme-reset    Use system accent, spacing, motion and text defaults\n\
        --quit      Gracefully exit the running SmoothDeck instance\n\
        --version   Print version information\n\
        --help      Show this help message\n\
