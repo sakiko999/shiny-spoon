@@ -81,6 +81,8 @@ class Case:
         self.exe = exe
         self.home = root / name
         self.home.mkdir()
+        self.logfile = self.home / "observations.jsonl"
+        self.run_id = self.home.parent.name
         self.env = dict(os.environ, SMOOTHDECK_HOME=str(self.home))
         self.journal = self.home / JOURNAL
         self.before = snapshot()
@@ -93,7 +95,7 @@ class Case:
 
     def record(self, phase, **values):
         event = dict(phase=phase, seconds=round(time.monotonic() - self.started, 3), **values)
-        with (self.home / "observations.jsonl").open("a", encoding="utf8") as output:
+        with self.logfile.open("a", encoding="utf8") as output:
             print(json.dumps(event, ensure_ascii=False), file=output)
 
     def observe(self):
@@ -127,7 +129,7 @@ class Case:
             raise RuntimeError("Close all existing SmoothDeck instances first")
         self.digest = fingerprint(self.exe)
         self.started = time.monotonic()
-        self.record("before", version=1, case=self.name, run=self.home.parent.name, sha256=self.digest,
+        self.record("before", version=1, case=self.name, run=self.run_id, sha256=self.digest,
                     shell=self.before, build=sys.getwindowsversion().build)
         options = ["--try"] if self.trial else []
         self.app = subprocess.Popen([self.exe, *options], env=self.env)

@@ -177,3 +177,7 @@ python scripts/review_evidence.py target/release/smoothdeck.exe C:\VMLogs\recove
 ## 连续运行
 
 [24 小时稳定性验收](../../docs/performance/SOAK.md) 包含一次短演练、接管模式下的实际采样和独立的离线判定。该用例与试用模式性能基线分开执行。
+
+## 发行签名与安装
+
+在干净的快照上按[签名后安装验收](lifecycle.md)核对安装、迁移、回滚和卸载。未签名的验收包不能代替这一步。
