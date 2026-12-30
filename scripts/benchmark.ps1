@@ -46,6 +46,13 @@ if (!$DisposableVm -or $env:OS -ne 'Windows_NT' -or ![Environment]::UserInteract
     throw 'NOT RUN: use -DisposableVm only on an isolated interactive Windows 11 VM.'
 }
 
+if (-not [Environment]::Is64BitProcess -or (Get-CimInstance Win32_OperatingSystem).ProductType -ne 1) {
+    throw 'NOT RUN: requires 64-bit PowerShell on a Windows client.'
+}
+if ($env:SMOOTHDECK_REVIEW_ID -and $env:SMOOTHDECK_REVIEW_ID -cnotmatch '^[0-9a-f]{32}\z') {
+    throw 'Invalid SMOOTHDECK_REVIEW_ID.'
+}
+
 Add-Type -TypeDefinition @'
 using System;
 using System.Diagnostics;
@@ -114,6 +121,9 @@ Write-Host "Evidence directory: $root"
 $report = [ordered]@{
     schema = 1
     capturedUtc = [DateTime]::UtcNow.ToString('o')
+    finishedUtc = $null
+    runtime = 'windows11'
+    reviewId = $env:SMOOTHDECK_REVIEW_ID
     binarySha256 = (Get-FileHash -Algorithm SHA256 -LiteralPath $binary).Hash
     windowsBuild = [Environment]::OSVersion.Version.ToString()
     cpu = @(Get-CimInstance Win32_Processor | Select-Object -ExpandProperty Name)
@@ -179,6 +189,7 @@ foreach ($round in 1..$Rounds) {
             toggleMs = @($times)
             toggleP95Ms = Get-Percentile $times 0.95
         }
+        $report.finishedUtc = [DateTime]::UtcNow.ToString('o')
         $report | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath (Join-Path $root 'samples.json') -Encoding utf8
     } finally {
         if (!$app.HasExited) { $app.Kill(); $app.WaitForExit(5000) | Out-Null }

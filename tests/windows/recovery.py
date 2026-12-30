@@ -11,6 +11,8 @@ import sys
 import tempfile
 import time
 
+from review_session import review_id
+from workspace import current_runtime
 from shell_probe import hosts, owner, processes, require_vm, snapshot, visible, windows
 
 
@@ -94,7 +96,9 @@ class Case:
         return self.name == "trial"
 
     def record(self, phase, **values):
-        event = dict(phase=phase, seconds=round(time.monotonic() - self.started, 3), **values)
+        if phase == "before":
+            values.update(runtime=current_runtime(), reviewId=review_id())
+        event = dict(phase=phase, utcMs=time.time_ns() // 1_000_000, seconds=round(time.monotonic() - self.started, 3), **values)
         with self.logfile.open("a", encoding="utf8") as output:
             print(json.dumps(event, ensure_ascii=False), file=output)
 

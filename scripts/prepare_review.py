@@ -19,6 +19,7 @@ INPUTS = (
     "tests/windows/README.md", "tests/windows/shell_probe.py", "tests/windows/trial.py",
     "tests/windows/recovery.py", "tests/windows/session.py", "tests/windows/shortcut.py",
     "tests/windows/display.py", "tests/windows/evidence.py",
+    "tests/windows/workspace.py", "tests/windows/review_session.py",
 )
 BINARY = "target/release/smoothdeck.exe"
 PREFIX = "SmoothDeck-review/"

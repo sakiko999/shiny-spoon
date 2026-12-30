@@ -2698,5 +2698,40 @@
     ],
     "accept": "保留双平台验证与手动构建，阻止 v1 标签绕过签名、实测和人工发布批准，不覆盖已有发行资产。",
     "evidence": "回归测试在旧流程失败，调整后通过。仍保留标签触发、双平台验证、手动运行和 MSVC 下载，构建没有写权限且不持有发布凭据。"
+  },
+  {
+    "id": "RELEASE-009",
+    "milestone": "1.0",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "scripts",
+      "tests/windows",
+      "docs"
+    ],
+    "depends": [
+      "RELEASE-002"
+    ],
+    "accept": "原生日志附带平台、起止时间和本轮标识。只收集本轮指定 EXE 的已核对记录，不打包配置、个人数据或旧批次，生成待填的交互核对表，保留单独复核兼容性。",
+    "evidence": "统一批次 4 组回归在 Linux 与 Wine 均通过，拒绝过期、跨程序、混合批次、重定向和重复导入。人工项只记录实际结论及附件摘要，不自动通过。验收包补齐复核依赖。"
+  },
+  {
+    "id": "RELEASE-010",
+    "milestone": "1.0",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "scripts",
+      "tests/windows",
+      "docs",
+      ".agent/tasks.json",
+      "ROADMAP.md"
+    ],
+    "depends": [
+      "RELEASE-009"
+    ],
+    "accept": "验收交接按任务与用例给出原始证据要求和依赖关系，独立标明双平台结果。手动审核留在维护者手中，不用自动测试代签。"
   }
 ]

@@ -14,6 +14,8 @@ import tempfile
 import threading
 import time
 
+from review_session import review_id
+
 
 def require(condition, detail):
     if not condition:
@@ -270,7 +272,7 @@ def main():
         parser.error("Choose a new output file")
     exe = args.exe.resolve(strict=True)
     start = datetime.now(timezone.utc).isoformat()
-    summary = dict(version=1, runtime=runtime, simulation=args.simulation,
+    summary = dict(version=1, runtime=runtime, simulation=args.simulation, reviewId=review_id(),
                    os_build=sys.getwindowsversion().build, started=start, sha256=fingerprint(exe))
     with tempfile.TemporaryDirectory(prefix="smoothdeck-workspace-") as temp:
         summary["test"] = exercise(exe, Path(temp), args.unplug)
