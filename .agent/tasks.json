@@ -2452,7 +2452,7 @@
     "id": "SPACE-004",
     "milestone": "0.6",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-core/src/workspace.rs",
@@ -2462,7 +2462,8 @@
     "depends": [
       "SPACE-003"
     ],
-    "accept": "首个移动前持久化恢复记录，核对窗口身份与实测，局部失败逆序回退；恢复不重写用户后来改变的坐标。"
+    "accept": "首个移动前持久化恢复记录，核对窗口身份与实测，局部失败逆序回退；恢复不重写用户后来改变的坐标。",
+    "evidence": "6 组事务测试覆盖写前记录、模拟中断、尺寸受限、权限拒绝、逆序回退、手动移动与断屏恢复。失败保留可重试记录。"
   },
   {
     "id": "SPACE-005",

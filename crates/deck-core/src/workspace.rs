@@ -435,3 +435,6 @@ impl Workspace {
         })
     }
 }
+
+mod transaction;
+pub use transaction::{keep, restore, WindowHost};
