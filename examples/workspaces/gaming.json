@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "name": "Gaming",
+  "placements": [
+    { "process": "steam.exe", "display": "primary", "frame": [0, 0, 6000, 10000] },
+    { "process": "Discord.exe", "display": "secondary", "frame": [6000, 0, 10000, 10000] }
+  ]
+}

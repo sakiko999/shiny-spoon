@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "displays": [
+    { "id": "display-0000000000000001", "primary": true, "work": [0, 0, 1920, 1040] },
+    { "id": "display-0000000000000002", "primary": false, "work": [-1600, -60, 0, 800] }
+  ],
+  "windows": [
+    { "id": "window-0000000000000001", "process": "Code.exe", "bounds": [20, 40, 820, 640], "state": "normal" },
+    { "id": "window-0000000000000002", "process": "WindowsTerminal.exe", "bounds": [600, 140, 1780, 960], "state": "normal" },
+    { "id": "window-0000000000000003", "process": "steam.exe", "bounds": [80, 30, 1320, 800], "state": "normal" },
+    { "id": "window-0000000000000004", "process": "Discord.exe", "bounds": [680, 70, 1620, 940], "state": "normal" }
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "name": "Development",
+  "placements": [
+    { "process": "Code.exe", "display": "primary", "frame": [0, 0, 6200, 10000] },
+    { "process": "WindowsTerminal.exe", "display": "primary", "frame": [6200, 6000, 10000, 10000] },
+    { "process": "msedge.exe", "display": "primary", "frame": [6200, 0, 10000, 6000] }
+  ]
+}

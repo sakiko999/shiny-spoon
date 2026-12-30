@@ -103,6 +103,30 @@ def exercise(exe, root):
     check(not (root / "unused" / "SmoothDeck").exists(), "ignored the profile override")
 
 
+def check_workspace_plans(exe, root):
+    examples = Path(__file__).resolve().parents[1] / "examples" / "workspaces"
+    inventory = examples / "inventory.example.json"
+    env = dict(os.environ, SMOOTHDECK_HOME=str(root / "unused-workspace-profile"))
+    before = snapshot(root)
+    for name, targets in (
+        ("development", [[0, 0, 1190, 1040], [1190, 624, 1920, 1040], None]),
+        ("gaming", [[0, 0, 1152, 1040], [-640, -60, 0, 800]]),
+    ):
+        proc = subprocess.run(
+            [exe, "--workspace-plan", examples / (name + ".json"), inventory],
+            env=env, check=True, capture_output=True, timeout=15,
+        )
+        plan = json.loads(proc.stdout)
+        check(plan["operation"] == "preview", "expected an offline preview")
+        check([step["target"] for step in plan["items"]] == targets, "workspace geometry drift")
+        check(plan["pending"] == 0 and plan["success"], "planner has unexpected pending moves")
+    invalid = subprocess.run(
+        [exe, "--workspace-plan", inventory, inventory], env=env, capture_output=True, timeout=15,
+    )
+    check(invalid.returncode == 1, "inventory accepted as a workspace")
+    check(before == snapshot(root), "offline planning wrote to the profile")
+
+
 def check_themes(exe, root):
     home = root / "theme profile"
     home.mkdir()
@@ -214,6 +238,7 @@ def main():
         exercise(exe, Path(directory))
         check_profile_lock(exe, Path(directory))
         check_themes(exe, Path(directory))
+        check_workspace_plans(exe, Path(directory))
     print("CLI checks passed with isolated profiles and no desktop commands")
 
 

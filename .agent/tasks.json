@@ -2418,7 +2418,7 @@
     "id": "SPACE-002",
     "milestone": "0.6",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "examples/workspaces",
@@ -2429,7 +2429,8 @@
     "depends": [
       "SPACE-001"
     ],
-    "accept": "同一台设备对比工作区预览、应用、恢复记录，验证断屏、失效目标、手动移动和局部失败。"
+    "accept": "同一台设备对比工作区预览、应用、恢复记录，验证断屏、失效目标、手动移动和局部失败。",
+    "evidence": "隔离 Xvfb 和 Wine 双窗口实测两轮通过，第二轮含失效标识、手动移动、24 像素约束和回退，模拟证据被原生门禁拒绝。见 docs/WORKSPACES.md，Win11 双屏拔插待验收。"
   },
   {
     "id": "SPACE-003",
