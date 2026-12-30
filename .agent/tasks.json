@@ -2152,14 +2152,15 @@
     "id": "DESIGN-004",
     "milestone": "0.5",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-core/src",
       "crates/deck-core/tests/theme_files.rs"
     ],
     "depends": [],
-    "accept": "主题文件限定版本、强调色、字号、间距和动效范围。拒绝无效输入，采用独立持久化和可回退快照。"
+    "accept": "主题文件限定版本、强调色、字号、间距和动效范围。拒绝无效输入，采用独立持久化和可回退快照。",
+    "evidence": "4 组测试覆盖版本、取值、符号链接、未知字段、恢复、导出防覆盖和外部替换。主题独立保存，导入不改布局。"
   },
   {
     "id": "DESIGN-001",
@@ -2325,6 +2326,38 @@
     ],
     "accept": "按文件数量和总路径长度限制原生投递，一次拒绝畸形或过大输入，避免对不完整路径执行导入。",
     "evidence": "Wine 通过数量、总长度、无效 UTF-16、短读和正常投递回归，失败整批拒绝。"
+  },
+  {
+    "id": "DESIGN-005",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L2",
+    "scope": [
+      "crates/deck-core/src/layout.rs",
+      "crates/deck-core/src/taskbar.rs",
+      "crates/deck-core/tests/theme_geometry.rs"
+    ],
+    "depends": [
+      "DESIGN-004"
+    ],
+    "accept": "统一的主题间距参与桌面、Dock 和任务栏布局与命中测试。各字号与缩放下可用宽度、时钟、溢出和操作区均在屏内。"
+  },
+  {
+    "id": "QA-023",
+    "milestone": "0.5",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L2",
+    "scope": [
+      "scripts/check_cli.py",
+      "scripts/test_cli_files.py",
+      "tests/windows"
+    ],
+    "depends": [
+      "DESIGN-002"
+    ],
+    "accept": "在隔离配置验证导入、导出、恢复、命令拒绝和布局文件不受影响，覆盖 Windows CLI。"
   },
   {
     "id": "SPACE-001",

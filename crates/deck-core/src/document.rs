@@ -35,3 +35,11 @@ pub(crate) fn read(path: &Path, limit: usize) -> io::Result<Option<Vec<u8>>> {
     }
     Ok(Some(bytes))
 }
+
+/// Publish an export without truncating an existing destination.
+pub(crate) fn export_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::io::Write;
+    let mut file = fs::File::create_new(path)?;
+    file.write_all(bytes)?;
+    file.sync_all()
+}
