@@ -791,6 +791,7 @@ pub struct Scene {
     menu_sig: u64,
 
     // Drag & FX layers
+    overview: Layer,
     key_ring: Layer,
     ring_sig: u64,
     drag_layer: ContainerVisual,
@@ -1048,6 +1049,9 @@ impl Scene {
         fx_layer.SetSize(Vector2 { X: pw, Y: ph })?;
         root.Children()?.InsertAtTop(&fx_layer)?;
 
+        let overview = gfx.layer()?;
+        overview.visual.SetIsVisible(false)?;
+        root.Children()?.InsertAtTop(&overview.visual)?;
         let key_ring = gfx.layer()?;
         key_ring.visual.SetIsVisible(false)?;
         root.Children()?.InsertAtTop(&key_ring.visual)?;
@@ -1122,6 +1126,7 @@ impl Scene {
             menu_glass,
             menu_layer,
             menu_sig: 0,
+            overview,
             key_ring,
             ring_sig: 0,
             drag_layer,
@@ -3657,5 +3662,257 @@ mod marker_tests {
             marker_bounds(rect(900., 0., 10., 10.), true, 800., 600.),
             None
         );
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OverviewHit {
+    Page(usize),
+    Previous,
+    Next,
+    Close,
+}
+
+/// In panel coordinates. Painting, keyboard paging and pointer dispatch must
+/// agree even when the text scale or aspect ratio changes.
+pub(crate) struct OverviewLayout {
+    panel: Rect,
+    header: f32,
+    pub cols: usize,
+    pub capacity: usize,
+    pub first: usize,
+    pub count: usize,
+    cells: Vec<(OverviewHit, Rect)>,
+}
+impl OverviewLayout {
+    pub fn new(l: &ScreenLayout, count: usize, selected: usize) -> Self {
+        let width = (l.screen_w - 48.).min(1152.);
+        let available = (l.screen_h - l.bottom_inset).max(280.);
+        let height = (available - 48.).min(828.);
+        let panel = rect(
+            (l.screen_w - width) * 0.5,
+            (available - height) * 0.5,
+            width,
+            height,
+        );
+        let header = (l.typo.drawer_title_size * 1.6 + 24.).ceil();
+        let cols = ((width - 20.) / 205.).floor().clamp(1., 3.) as usize;
+        let rows = ((height - header - 10.) / 144.).floor().clamp(1., 3.) as usize;
+        let capacity = cols * rows;
+        let first = selected.min(count.saturating_sub(1)) / capacity * capacity;
+        let mut cells = Vec::new();
+        let w = (width - 20.) / cols as f32;
+        let h = (height - header - 10.) / rows as f32;
+        for (i, page) in (first..count.min(first.saturating_add(capacity))).enumerate() {
+            cells.push((
+                OverviewHit::Page(page),
+                rect(
+                    10. + w * (i % cols) as f32,
+                    header + h * (i / cols) as f32,
+                    w,
+                    h,
+                )
+                .inset(6., 6.),
+            ));
+        }
+        let button = |offset: f32| rect(width - 60. - offset * 50., (header - 40.) * 0.5, 42., 40.);
+        if first > 0 {
+            cells.push((OverviewHit::Previous, button(2.)));
+        }
+        if first + capacity < count {
+            cells.push((OverviewHit::Next, button(1.)));
+        }
+        cells.push((OverviewHit::Close, button(0.)));
+        Self {
+            panel,
+            header,
+            cols,
+            capacity,
+            first,
+            count,
+            cells,
+        }
+    }
+
+    pub fn hit(&self, x: f32, y: f32) -> Option<OverviewHit> {
+        if !self.panel.contains(x, y) {
+            return Some(OverviewHit::Close);
+        }
+        self.cells
+            .iter()
+            .find(|(_, r)| r.contains(x - self.panel.x, y - self.panel.y))
+            .map(|(target, _)| *target)
+    }
+}
+
+#[cfg(test)]
+mod overview_geometry {
+    use super::*;
+    #[test]
+    fn visible_thumbnails_share_click_targets_at_minimum_and_large_sizes() {
+        for (w, h) in [(640., 460.), (1366., 768.), (3840., 2160.)] {
+            for text_scale in [1., 2.25] {
+                let l = ScreenLayout::compute_with_options(
+                    w,
+                    h,
+                    ScreenLayoutOptions {
+                        text_scale,
+                        bottom_inset: 94.,
+                        ..Default::default()
+                    },
+                );
+                for selected in [0, 2, 12, 126] {
+                    let grid = OverviewLayout::new(&l, 127, selected);
+                    assert!(grid
+                        .cells
+                        .iter()
+                        .any(|(t, _)| *t == OverviewHit::Page(selected)));
+                    assert!(grid.panel.bottom() <= h - 94.);
+                    for (target, r) in &grid.cells {
+                        assert!(
+                            r.w >= 40.
+                                && r.h >= 40.
+                                && r.right() <= grid.panel.w
+                                && r.bottom() <= grid.panel.h
+                        );
+                        assert_eq!(
+                            grid.hit(grid.panel.x + r.cx(), grid.panel.y + r.cy()),
+                            Some(*target)
+                        );
+                    }
+                    assert_eq!(grid.hit(0., 0.), Some(OverviewHit::Close));
+                }
+            }
+        }
+    }
+}
+
+impl Scene {
+    pub fn set_overview(
+        &mut self,
+        selected: Option<usize>,
+        board: &Board,
+        icons: &mut IconStore,
+    ) -> bool {
+        let Some(selected) = selected else {
+            let _ = self.overview.visual.SetIsVisible(false);
+            return true;
+        };
+        let grid = OverviewLayout::new(&self.layout, board.pages.len(), selected);
+        let panel = grid.panel;
+        let k = self.scale;
+        let _ = self.overview.visual.SetOffset(Vector3 {
+            X: panel.x * k,
+            Y: panel.y * k,
+            Z: 0.,
+        });
+        let pal = &self.pal;
+        let t = &self.layout.typo;
+        let title = if panel.w > 780. {
+            format!(
+                "Pages   {} / {}     ·     Enter to open     ·     Esc to return",
+                selected + 1,
+                grid.count
+            )
+        } else {
+            format!("Pages   {} / {}", selected + 1, grid.count)
+        };
+        let painted = self
+            .overview
+            .paint(panel.w, panel.h, k, |p| {
+                p.fill(p.area(), 22., pal.solid);
+                p.stroke(p.area().inset(1., 1.), 22., 2., pal.line);
+                p.text(
+                    &title,
+                    rect(24., 0., panel.w - 200., grid.header),
+                    TextStyle {
+                        size: t.drawer_title_size,
+                        weight: 600,
+                        align: Align::Left,
+                        color: pal.text,
+                        wrap: false,
+                    },
+                );
+                for (target, r) in &grid.cells {
+                    let r = *r;
+                    match *target {
+                        OverviewHit::Page(page) => {
+                            let active = page == selected;
+                            let slots = &board.pages[page].slots;
+                            p.fill(
+                                r,
+                                14.,
+                                if active {
+                                    pal.accent.alpha(0.18)
+                                } else {
+                                    pal.well
+                                },
+                            );
+                            p.stroke(
+                                r.inset(2., 2.),
+                                13.,
+                                if active { 3. } else { 1. },
+                                if active { pal.accent } else { pal.line },
+                            );
+                            let label_h = t.bar_btn_text_size * 1.8 + 5.;
+                            let canvas = rect(r.x + 9., r.y + 9., r.w - 18., r.h - label_h - 10.);
+                            let cw = canvas.w / self.layout.cols as f32;
+                            let ch = canvas.h / self.layout.rows as f32;
+                            for pos in pack_page_slots(slots, self.layout.cols, self.layout.rows) {
+                                let tile = rect(
+                                    canvas.x + cw * pos.col as f32,
+                                    canvas.y + ch * pos.row as f32,
+                                    cw * pos.span_w as f32,
+                                    ch * pos.span_h as f32,
+                                );
+                                let size = (tile.w.min(tile.h) * 0.82).min(50.);
+                                if size >= 3. {
+                                    paint_slot_icon_only(
+                                        p,
+                                        &slots[pos.slot_idx],
+                                        rect(
+                                            tile.cx() - size * 0.5,
+                                            tile.cy() - size * 0.5,
+                                            size,
+                                            size,
+                                        ),
+                                        icons,
+                                        pal,
+                                    );
+                                }
+                            }
+                            let lead = match slots.first() {
+                                Some(Slot::App(a)) => &a.name,
+                                Some(Slot::Folder(f)) => &f.name,
+                                None => "Empty page",
+                            };
+                            let label = format!("{}   ·   {}", page + 1, lead);
+                            p.text(
+                                &label,
+                                rect(r.x + 12., r.bottom() - label_h - 2., r.w - 24., label_h),
+                                TextStyle {
+                                    size: t.bar_btn_text_size,
+                                    weight: 600,
+                                    align: Align::Left,
+                                    color: pal.text,
+                                    wrap: false,
+                                },
+                            );
+                        }
+                        other => {
+                            p.fill(r, 12., pal.track);
+                            let glyph = match other {
+                                OverviewHit::Previous => '\u{e76b}',
+                                OverviewHit::Next => '\u{e76c}',
+                                _ => '\u{e711}',
+                            };
+                            p.icon(glyph, r, 17., pal.text);
+                        }
+                    }
+                }
+            })
+            .is_ok();
+        let shown = self.overview.visual.SetIsVisible(painted).is_ok();
+        painted && shown
     }
 }

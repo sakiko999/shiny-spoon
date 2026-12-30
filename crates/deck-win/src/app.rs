@@ -181,6 +181,8 @@ pub struct App {
 
     // Desktop interactive state
     current_page: usize,
+    overview: Option<usize>,
+    overview_press: Option<crate::scene::OverviewHit>,
     key_focus: Option<navigation::Focus>,
     edit_mode: bool,
     search_query: String,
@@ -372,6 +374,8 @@ impl App {
             zorder_followups_left: 0,
             shell_followups_left: 0,
             current_page,
+            overview: None,
+            overview_press: None,
             key_focus: None,
             edit_mode: false,
             search_query: String::new(),
@@ -728,7 +732,15 @@ impl App {
             .as_ref()
             .and_then(|d| d.preview?.1)
             .or_else(|| self.focus_bounds());
-        self.scene.set_focus_bounds(marker);
+        if !self
+            .scene
+            .set_overview(self.overview, &self.board, &mut self.icons)
+        {
+            self.overview = None;
+            self.overview_press = None;
+        }
+        self.scene
+            .set_focus_bounds(marker.filter(|_| self.overview.is_none()));
         self.update_frame_timer();
     }
 

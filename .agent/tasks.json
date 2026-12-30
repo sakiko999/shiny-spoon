@@ -2135,7 +2135,7 @@
     "id": "UX-007",
     "milestone": "0.5",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L2",
     "scope": [
       "crates/deck-win/src/scene.rs",
@@ -2145,7 +2145,8 @@
     "depends": [
       "UX-003"
     ],
-    "accept": "原型对比从三个 Bento 页面定位同一应用的操作次数。可选缩放总览支持键盘进入和取消，返回原页及原焦点，不改布局或默认接管 Win、Alt+Tab"
+    "accept": "原型对比从三个 Bento 页面定位同一应用的操作次数。可选缩放总览支持键盘进入和取消，返回原页及原焦点，不改布局或默认接管 Win、Alt+Tab",
+    "evidence": "Wine 通过 640×460 至 3840×2160 和 225% 字号下点击区域测试。三页操作次数为理论值，实机记录步骤见 tests/windows/overview.md。"
   },
   {
     "id": "DESIGN-004",
