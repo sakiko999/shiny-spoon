@@ -3,7 +3,10 @@
 //! readiness before any Explorer window may be hidden.
 
 use crate::workspaces::Command as WorkspaceCommand;
-use crate::{configuration::FileAction, shell_native, win_util};
+use crate::{
+    configuration::{CardCommand, FileAction},
+    shell_native, win_util,
+};
 use std::io;
 use std::os::windows::process::CommandExt;
 use std::path::Path;
@@ -32,6 +35,7 @@ pub enum CliCommand {
     Restore,
     RecoverLayout,
     Theme(FileAction),
+    Cards(CardCommand),
     Workspace(WorkspaceCommand),
     Diagnose,
     Quit,
@@ -64,6 +68,16 @@ pub fn parse_cli(args: &[String]) -> Result<CliCommand, String> {
         }
         ("--theme-restore", 1) => Ok(CliCommand::Theme(FileAction::Restore)),
         ("--theme-reset", 1) => Ok(CliCommand::Theme(FileAction::Reset)),
+        ("--cards-install" | "--cards-export", 2) if argument_path(&args[1]) => {
+            let path = (&args[1]).into();
+            Ok(CliCommand::Cards(if first == "--cards-install" {
+                CardCommand::Install(path)
+            } else {
+                CardCommand::Export(path)
+            }))
+        }
+        ("--cards-list", 1) => Ok(CliCommand::Cards(CardCommand::List)),
+        ("--cards-remove", 1) => Ok(CliCommand::Cards(CardCommand::Remove)),
         ("--workspace-inventory", 1) => Ok(CliCommand::Workspace(WorkspaceCommand::Inventory)),
         ("--workspace-plan", 3) if argument_path(&args[1]) && argument_path(&args[2]) => Ok(
             CliCommand::Workspace(WorkspaceCommand::Plan((&args[1]).into(), (&args[2]).into())),
@@ -113,6 +127,10 @@ pub fn usage_text() -> &'static str {
        --theme-export FILE  Export to a new JSON file\n\
        --theme-restore  Switch back to the previous theme\n\
        --theme-reset    Use system accent, spacing, motion and text defaults\n\
+       --cards-install FILE  Install local cards after exiting SmoothDeck\n\
+       --cards-list     Print counts without private text or checkmarks\n\
+       --cards-export FILE  Export a self-contained pack to a new JSON file\n\
+       --cards-remove   Remove cards and their local checkmarks\n\
        --workspace-inventory  Print current display and window bounds as JSON\n\
        --workspace-plan FILE INVENTORY  Plan offline from two JSON documents\n\
        --workspace-preview FILE  Preview changes to open windows\n\

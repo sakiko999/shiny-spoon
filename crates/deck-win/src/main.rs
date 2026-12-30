@@ -96,6 +96,22 @@ fn main() {
                 }
             }
         }
+        CliCommand::Cards(action) => {
+            guard::attach_parent_console();
+            let Some(_lock) = SingleInstanceGuard::try_acquire() else {
+                eprintln!(
+                    "Cannot lock the profile. Use Cards in the tray or exit SmoothDeck first."
+                );
+                std::process::exit(1);
+            };
+            match configuration::cards(win_util::profile_dir(), &action) {
+                Ok(summary) => println!("{summary}"),
+                Err(error) => {
+                    eprintln!("Cards operation failed: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
         CliCommand::Theme(action) => {
             guard::attach_parent_console();
             let Some(_lock) = SingleInstanceGuard::try_acquire() else {

@@ -1,5 +1,6 @@
 //! Shared tray and CLI operations. A caller must own the profile guard
 //! before changing a document or exporting into a new file.
+use deck_core::cards::CardFile;
 use deck_core::theme::{Theme, ThemeFile};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -10,6 +11,35 @@ pub enum FileAction {
     Export(PathBuf),
     Restore,
     Reset,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CardCommand {
+    Install(PathBuf),
+    Export(PathBuf),
+    List,
+    Remove,
+}
+
+pub fn cards(root: &Path, command: &CardCommand) -> io::Result<String> {
+    let mut state = CardFile::open(&root.join("cards-state.json"))?;
+    match command {
+        CardCommand::Install(path) => state.install(path)?,
+        CardCommand::Export(path) => {
+            export_destination(path)?;
+            state.export(path)?;
+        }
+        CardCommand::List => {}
+        CardCommand::Remove => state.remove()?,
+    }
+    let cards = state.pack().map_or(&[][..], |pack| pack.cards());
+    let installed = state.pack().is_some();
+    let count = cards.len();
+    let tasks: usize = cards.iter().map(|card| card.content().tasks().len()).sum();
+    // Only booleans and counts. Do not expose text or completion state in logs.
+    Ok(format!(
+        r#"{{"installed":{installed},"cards":{count},"tasks":{tasks}}}"#
+    ))
 }
 
 pub fn export_destination(path: &Path) -> io::Result<()> {
@@ -110,5 +140,33 @@ mod tests {
             assert!(export_destination(Path::new(reserved)).is_err());
         }
         assert!(export_destination(Path::new("用户.theme.JSON")).is_ok());
+    }
+
+    #[test]
+    fn exact_card_commands_require_the_right_arguments_and_protect_state_files() {
+        let file = "C:\\private\\一周安排.json";
+        for action in ["--cards-install", "--cards-export"] {
+            let result = parse_cli(&[action.into(), file.into()]);
+            assert_eq!(
+                result,
+                Ok(CliCommand::Cards(if action.ends_with("install") {
+                    CardCommand::Install(file.into())
+                } else {
+                    CardCommand::Export(file.into())
+                }))
+            );
+            for wrong in ["", " ", "--try", "--restore", "--cards-remove"] {
+                assert!(parse_cli(&[action.into(), wrong.into()]).is_err());
+            }
+            assert!(parse_cli(&[action.into()]).is_err());
+        }
+        for (action, expected) in [
+            ("--cards-list", CardCommand::List),
+            ("--cards-remove", CardCommand::Remove),
+        ] {
+            assert_eq!(parse_cli(&[action.into()]), Ok(CliCommand::Cards(expected)));
+            assert!(parse_cli(&[action.into(), file.into()]).is_err());
+        }
+        assert!(export_destination(Path::new("Cards-State.JSON")).is_err());
     }
 }

@@ -2539,7 +2539,7 @@
     "id": "EXT-004",
     "milestone": "0.7-0.9",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L2",
     "scope": [
       "crates/deck-win/src/configuration.rs",
@@ -2549,7 +2549,8 @@
     "depends": [
       "EXT-003"
     ],
-    "accept": "独占配置 CLI 支持安装、无个人勾选状态的导出、只读计数和显式移除，保留无效配置。"
+    "accept": "独占配置 CLI 支持安装、无个人勾选状态的导出、只读计数和显式移除，保留无效配置。",
+    "evidence": "Wine 上两项命令解析测试通过，CLI 只输出安装标志、卡片数与条目数。导出保护配置路径，所有操作持有配置互斥锁。"
   },
   {
     "id": "RELEASE-001",
