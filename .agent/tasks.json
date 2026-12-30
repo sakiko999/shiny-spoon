@@ -2185,7 +2185,7 @@
     "id": "UX-008",
     "milestone": "0.5",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-win/src/app.rs",
@@ -2195,7 +2195,8 @@
     "depends": [
       "UX-001"
     ],
-    "accept": "把撤销与重做接入编辑、网格和任务栏的统一保存路径。文本编辑、弹窗、拖动和选区失效时不执行，恢复后刷新两块界面。"
+    "accept": "把撤销与重做接入编辑、网格和任务栏的统一保存路径。文本编辑、弹窗、拖动和选区失效时不执行，恢复后刷新两块界面。",
+    "evidence": "Ctrl+Z、Ctrl+Y 与 Ctrl+Shift+Z 仅作用于当前桌面和非输入状态，恢复后保存并重建任务栏目标。Wine 快捷键映射测试通过，实际输入和焦点待 Win11 验收。"
   },
   {
     "id": "UX-010",

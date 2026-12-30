@@ -35,7 +35,7 @@ use deck_core::assets::{change_background, BackgroundChange};
 use deck_core::edit::{
     add_apps, add_empty_page, change_grid, create_empty_folder, get_app, get_folder,
     pin_app_to_dock, populate_initial_board, reflow_pages, regroup_board_into_folders, remove_item,
-    resize_folder, EditError,
+    resize_folder, EditError, EditHistory,
 };
 use deck_core::layout::SearchMove;
 use deck_core::model::{
@@ -163,6 +163,7 @@ pub struct App {
     icons: IconStore,
     board: Board,
     layout: BoardFile,
+    history: EditHistory,
     save_warned: bool,
     catalog: Vec<AppItem>,
 
@@ -332,6 +333,7 @@ impl App {
             tray,
             hotkey,
             icons,
+            history: EditHistory::new(&board),
             board,
             layout,
             save_warned: false,
@@ -463,7 +465,27 @@ impl App {
         self.board.settings.motion(reduced_motion())
     }
 
+    fn travel_history(&mut self, redo: bool) {
+        let page = if redo {
+            self.history.redo(&mut self.board)
+        } else {
+            self.history.undo(&mut self.board)
+        };
+        let Some(page) = page else {
+            return;
+        };
+        self.open_folder = None;
+        self.current_page = page;
+        self.on_taskbar_leave();
+        self.scene.set_hover(None, self.motion());
+        self.save();
+        self.refresh_windows();
+        self.dirty = true;
+        self.taskbar_dirty = true;
+    }
+
     fn save(&mut self) {
+        self.history.record(&self.board, self.current_page);
         self.refresh_search();
         self.scene.update_tile_keys(&self.board);
         // A single notification per failed-save streak avoids repeated dialogs

@@ -23,6 +23,17 @@ fn first_background(paths: &[PathBuf]) -> Option<(&Path, CustomBgType)> {
     })
 }
 
+fn history_shortcut(vk: u16, ctrl: bool, alt: bool, shift: bool) -> Option<bool> {
+    if !ctrl || alt {
+        return None;
+    }
+    match vk {
+        0x5a => Some(shift),
+        0x59 if !shift => Some(true),
+        _ => None,
+    }
+}
+
 fn list_key(vk: u16) -> Option<SearchMove> {
     Some(match vk {
         0x21 => SearchMove::Page(-1),
@@ -169,6 +180,25 @@ impl App {
         }
         if self.dragging.is_some() || self.dim_drag_origin.is_some() {
             return;
+        }
+        if matches!(vk, 0x59 | 0x5a) {
+            use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState;
+            let down = |key| unsafe { GetKeyState(key) < 0 };
+            if let Some(redo) = history_shortcut(vk, down(0x11), down(0x12), down(0x10)) {
+                if !self.is_typing()
+                    && !self.search_focused
+                    && !self.taskbar_list_open()
+                    && self.pending_press.is_none()
+                    && self.pending_tb_press.is_none()
+                    && self.tb_pin_drag.is_none()
+                    && self.context_menu.is_none()
+                    && self.drawer.is_none()
+                    && !self.session_locked
+                {
+                    self.travel_history(redo);
+                }
+                return;
+            }
         }
         if self.pending_press.is_some() {
             self.cancel_drag();
@@ -534,5 +564,22 @@ mod tests {
         }
         assert_eq!(drawer_key(&edit, 0x08), DrawerKey::Erase);
         assert_eq!(drawer_key(&edit, 0x0d), DrawerKey::Save);
+    }
+}
+
+#[cfg(test)]
+mod history_shortcut_tests {
+    use super::*;
+    #[test]
+    fn ctrl_z_and_ctrl_y_leave_altgr_and_unmodified_text_alone() {
+        for key in [0x59, 0x5a] {
+            assert_eq!(history_shortcut(key, false, false, false), None);
+            assert_eq!(history_shortcut(key, true, true, false), None);
+        }
+        assert_eq!(history_shortcut(0x5a, true, false, false), Some(false));
+        assert_eq!(history_shortcut(0x5a, true, false, true), Some(true));
+        assert_eq!(history_shortcut(0x59, true, false, false), Some(true));
+        assert_eq!(history_shortcut(0x59, true, false, true), None);
+        assert_eq!(history_shortcut(0x58, true, false, false), None);
     }
 }
