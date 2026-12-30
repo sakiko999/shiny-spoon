@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "deck-core"
-version = "0.3.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "pinyin",
  "serde",
@@ -15,7 +15,7 @@ dependencies = [
 
 [[package]]
 name = "deck-win"
-version = "0.3.0"
+version = "1.0.0-rc.1"
 dependencies = [
  "deck-core",
  "smooth-compose",

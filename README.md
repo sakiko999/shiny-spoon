@@ -2,13 +2,21 @@
 
 A **Windows 11** native Bento Desktop and floating Glass Taskbar replacement built in Rust directly on top of the MIT/Apache-2.0 rendering, animation, and color crates from [`fursonek/smooth`](https://github.com/fursonek/smooth) (`smooth-compose`, `smooth-motion`, `smooth-shapes`, pinned to rev `f8599a83c7216d11eca02cb884f4af203839281f`).
 
-## Trying this development build
+## 1.0.0-rc.1 · 供隔离验收
 
-The roadmap targets 0.4. The executable still reports 0.3.0. The changes
-to Explorer recovery, display handling, input and playback need validation
-in an interactive Windows 11 session. Use a disposable VM with a snapshot
-and a fresh profile. Starting the executable without flags can hide the
-native desktop icons and taskbar.
+这是 Windows 11 x64 候选版。尚未完成正式签名、交互式桌面验收、升级回滚复测和 24 小时观测。请使用有快照的测试虚拟机与全新配置。**直接双击会启动桌面接管**。初次试用请用下面的 `--try` 命令。查看[变更记录](CHANGELOG.md)、[同类工具调研](docs/RESEARCH.md)和[路线图](ROADMAP.md)。
+
+- 在桌面使用 Ctrl+Z 撤销布局编辑，Ctrl+Y 或 Ctrl+Shift+Z 重做。支持拼音首字母搜索、多文件拖入和键盘焦点。
+- 按 F3 或在桌面中键单击查看页面缩略图。方向键预选，回车跳页，Esc 返回。
+- [工作空间](docs/WORKSPACES.md)提供窗口位置预览、确认应用和还原。只操作已经打开且能唯一识别的窗口。
+- [卡片和主题](docs/EXTENSIONS.md)从本机 JSON 加载，托盘菜单可管理。F6 打开卡片，F1 查看全文。高对比度与减少动画选项优先。
+
+## Trying the release candidate
+
+This unsigned candidate needs a disposable Windows 11 VM with a snapshot.
+Use a new profile. Starting the executable without flags can hide the native
+desktop icons and taskbar. Review the [changes](CHANGELOG.md) and
+[licensing notices](docs/THIRD_PARTY.md) before redistributing builds.
 
 In PowerShell, from the directory containing the executable, run the following
 commands one at a time. Keep the same terminal open so the profile stays selected.
@@ -81,6 +89,14 @@ journal leaves Explorer unchanged.
 | `smoothdeck.exe --restore` | Quit this profile and retry pending Explorer recovery |
 | `smoothdeck.exe --diagnose` | Inspect this profile and print a read-only JSON report |
 | `smoothdeck.exe --recover-layout` | Restore a missing or damaged layout from the newest readable local backup with SmoothDeck closed |
+| `smoothdeck.exe --theme-import FILE` / `--theme-export FILE` | Import a local JSON theme or export to a new file |
+| `smoothdeck.exe --theme-restore` / `--theme-reset` | Swap with the previous theme or restore defaults |
+| `smoothdeck.exe --cards-install FILE` / `--cards-export FILE` | Replace the pack or export without checkmarks |
+| `smoothdeck.exe --cards-list` / `--cards-remove` | List counts or delete cards including local checkmarks |
+| `smoothdeck.exe --workspace-inventory` / `--workspace-capture FILE` | Inspect eligible windows or capture positions to a new file |
+| `smoothdeck.exe --workspace-plan FILE INVENTORY` / `--workspace-preview FILE` | Plan offline or preview against open windows |
+| `smoothdeck.exe --workspace-apply FILE` | Apply a reviewed plan to matching open windows |
+| `smoothdeck.exe --workspace-restore` / `--workspace-keep` | Undo the last move or discard the undo record |
 | `smoothdeck.exe --quit` | Close this profile, wait for exit and report pending recovery |
 | `smoothdeck.exe --version` | Print version information |
 | `smoothdeck.exe --help` | Show CLI usage |

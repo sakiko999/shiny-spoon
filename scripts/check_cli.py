@@ -5,7 +5,11 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from check_release import project_version
 
 
 def check(condition, message):
@@ -51,6 +55,7 @@ def exercise(exe, root):
     version_line = run("--version", expected=0).stdout.decode("ascii").strip()
     check(version_line.startswith("SmoothDeck "), "missing version")
     version = version_line.split()[-1]
+    check(version == project_version(), "CLI version does not match Cargo.toml")
     check(b"--diagnose" in run("--help", expected=0).stdout, "missing diagnostic help")
     run("--diagnose", "extra", expected=2)
     diagnose(0, "missing", "first_run")

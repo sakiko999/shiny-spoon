@@ -2573,7 +2573,7 @@
     "id": "RELEASE-002",
     "milestone": "1.0",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "Cargo.toml",
@@ -2588,7 +2588,8 @@
     "depends": [
       "EXT-001"
     ],
-    "accept": "候选版本、Windows 资源、命令行、依赖许可证和说明一致。未通过原生签名与稳定性验收时明确标为预发布。"
+    "accept": "候选版本、Windows 资源、命令行、依赖许可证和说明一致。未通过原生签名与稳定性验收时明确标为预发布。",
+    "evidence": "Windows GNU release、预发布位与 PE 版本、Wine CLI、38 个第三方包声明及 36 项脚本测试通过。仅候选版，等待独立 Windows 11 验收和签名。"
   },
   {
     "id": "RELEASE-003",

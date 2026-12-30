@@ -14,7 +14,10 @@ fn main() {
             "LegalCopyright",
             "SmoothDeck contributors, MIT OR Apache-2.0",
         );
-    if let Err(e) = res.compile() {
-        println!("cargo:warning=windows resource compile skipped: {e}");
+    if !env!("CARGO_PKG_VERSION_PRE").is_empty() {
+        use winresource::VersionInfo;
+        res.set_version_info(VersionInfo::FILEFLAGS, VersionInfo::VS_FF_PRERELEASE);
     }
+    res.compile()
+        .expect("Windows version metadata and application manifest are required");
 }

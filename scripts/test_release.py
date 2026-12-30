@@ -17,9 +17,9 @@ def block(key, value=b"", children=b"", text=False):
     return struct.pack("<H", len(body)) + body[2:] + bytes(-len(body) % 4)
 
 
-def version_fixture():
-    fixed = struct.pack("<6I28x", 0xFEEF04BD, 0x10000, 0x10002, 0x30000, 0x10002, 0x30000)
-    fields = {"FileVersion": "1.2.3", "ProductVersion": "1.2.3",
+def version_fixture(version="1.2.3", flags=0, mask=0x3f):
+    fixed = struct.pack("<8I20x", 0xFEEF04BD, 0x10000, 0x10002, 0x30000, 0x10002, 0x30000, mask, flags)
+    fields = {"FileVersion": version, "ProductVersion": version,
               "OriginalFilename": "smoothdeck.exe", "ProductName": "SmoothDeck"}
     strings = b"".join(block(key, (value + "\0").encode("utf-16-le"), text=True)
                        for key, value in fields.items())
@@ -44,6 +44,15 @@ class ReleaseTests(unittest.TestCase):
                          (b"asm.v3", b"asm.v1")):
             with self.subTest(old=old), self.assertRaises(ValueError):
                 check_manifest(xml.replace(old, new))
+
+    def test_prerelease_requires_both_a_visible_version_and_active_flag(self):
+        rc = "1.2.3-rc.1"
+        check_version(version_fixture(rc, 2), rc)
+        for data, version in ((version_fixture(), rc), (version_fixture(rc), rc),
+                              (version_fixture(rc, 2, mask=1), rc), (version_fixture(flags=2), "1.2.3"),
+                              (version_fixture(rc, 2), "1.2.3-rc.2")):
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                check_version(data, version)
 
     def test_fixed_and_display_versions_must_agree(self):
         data = version_fixture()

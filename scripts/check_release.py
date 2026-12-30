@@ -101,6 +101,10 @@ def check_version(data, version):
     pair = ((major << 16) | minor, patch << 16)
     if struct.unpack_from("<6I", data, 40) != (0xFEEF04BD, 0x10000, *pair, *pair):
         raise ValueError(f"expected Windows file and product versions {version}")
+    mask, flags = struct.unpack_from("<II", data, 64)
+    prerelease = "-" in version.partition("+")[0]
+    if bool(flags & 2) != prerelease or (prerelease and not mask & 2):
+        raise ValueError(f"wrong Windows prerelease flag for {version}")
     data = data[:struct.unpack_from("<H", data)[0]]
     fields = {"ProductName": "SmoothDeck", "OriginalFilename": "smoothdeck.exe",
               "FileVersion": version, "ProductVersion": version}
@@ -117,9 +121,13 @@ def check_version(data, version):
             raise ValueError(f"expected Windows {key}={value}")
 
 
+def project_version():
+    with (Path(__file__).resolve().parents[1] / "Cargo.toml").open("rb") as cargo:
+        return tomllib.load(cargo)["workspace"]["package"]["version"]
+
+
 def main(path):
-    with Path("Cargo.toml").open("rb") as cargo:
-        version = tomllib.load(cargo)["workspace"]["package"]["version"]
+    version = project_version()
     resources = windows_resources(path) if os.name == "nt" else cross_resources(path)
     check_manifest(resources[MANIFEST])
     check_version(resources[VERSION], version)

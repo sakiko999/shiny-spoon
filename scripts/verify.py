@@ -16,6 +16,7 @@ def run(*cmd):
 run(sys.executable, "scripts/queue_tasks.py", "check")
 run(sys.executable, "-m", "unittest", "discover", "-s", "scripts", "-v")
 run(sys.executable, "-m", "unittest", "discover", "-s", "tests/windows", "-v")
+run(sys.executable, "scripts/check_notices.py")
 run("cargo", "fmt", "--all", "--", "--check")
 run("cargo", "test", "--locked", "-p", "deck-core")
 if os.name == "nt":
