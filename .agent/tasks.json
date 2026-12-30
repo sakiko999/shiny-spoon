@@ -2080,13 +2080,14 @@
     "id": "UX-004",
     "milestone": "0.5",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-win/src/scene.rs"
     ],
     "depends": [],
-    "accept": "拖动有落点预览，取消不改布局"
+    "accept": "拖动有落点预览，取消不改布局",
+    "evidence": "落点图层跟随拖动状态变色、扩边并限制在视口内，Wine 通过边界测试。实际位置和撤销由 UX-014 接入。"
   },
   {
     "id": "UX-005",

@@ -182,6 +182,15 @@ fn shape_close(a: Shape, b: Shape) -> bool {
         && (a.radius - b.radius).abs() < 0.5
 }
 
+fn marker_bounds(r: Rect, dragging: bool, w: f32, h: f32) -> Option<Rect> {
+    let pad = if dragging { 4. } else { 0. };
+    let x = (r.x - pad).max(0.);
+    let y = (r.y - pad).max(0.);
+    let width = (r.right() + pad).min(w) - x;
+    let height = (r.bottom() + pad).min(h) - y;
+    (width >= 8. && height >= 8.).then(|| rect(x, y, width, height))
+}
+
 fn rect_close(a: Rect, b: Rect) -> bool {
     (a.x - b.x).abs() < 0.1
         && (a.y - b.y).abs() < 0.1
@@ -1485,6 +1494,9 @@ impl Scene {
     }
 
     pub fn set_focus_bounds(&mut self, bounds: Option<Rect>) {
+        let dragging = self.held.is_some();
+        let bounds = bounds
+            .and_then(|r| marker_bounds(r, dragging, self.layout.screen_w, self.layout.screen_h));
         let _ = self.key_ring.visual.SetIsVisible(bounds.is_some());
         let Some(r) = bounds else {
             return;
@@ -1500,16 +1512,28 @@ impl Scene {
         h.mix_f32(r.h);
         h.mix_f32(k);
         h.mix_color(self.pal.accent);
+        h.mix_bool(dragging);
         let sig = h.finish();
         if sig != self.ring_sig || self.key_ring.stale() {
-            self.ring_sig = sig;
             let accent = self.pal.accent;
-            let _ = self.key_ring.paint(r.w, r.h, k, |p| {
-                let rect = p.area().inset(2., 2.);
-                p.stroke(rect, 13., 4., rgb(0x000000).alpha(0.9));
-                p.stroke(rect, 13., 2., rgb(0xffffff));
-                p.fill(rect, 13., accent.alpha(0.10));
-            });
+            if self
+                .key_ring
+                .paint(r.w, r.h, k, |p| {
+                    let rect = p.area().inset(2., 2.);
+                    p.stroke(rect, 13., 4., rgb(0x000000).alpha(0.9));
+                    p.stroke(rect, 13., 2., rgb(0xffffff));
+                    p.fill(rect, 13., accent.alpha(if dragging { 0.26 } else { 0.10 }));
+                    if dragging {
+                        p.stroke(rect.inset(3., 3.), 10., 3., accent);
+                    }
+                })
+                .is_ok()
+            {
+                self.ring_sig = sig;
+            } else {
+                let _ = self.key_ring.visual.SetIsVisible(false);
+                self.ring_sig = 0;
+            }
         }
     }
 
@@ -1662,6 +1686,7 @@ impl Scene {
     }
 
     pub fn stop_drag_visual(&mut self, motion: Motion) {
+        self.set_focus_bounds(None);
         if let Some(h) = self.held.take() {
             let _ = h.leave(motion.retreat(), Duration::from_millis(120));
             if let Ok(kids) = self.drag_layer.Children() {
@@ -3612,6 +3637,25 @@ fn paint_option_row(
             rect(r.right() - 30.0, r.y, 24.0, r.h),
             13.0,
             pal.accent,
+        );
+    }
+}
+
+#[cfg(test)]
+mod marker_tests {
+    use super::*;
+
+    #[test]
+    fn drop_markers_leave_space_for_the_dragged_tile_and_fit_the_surface() {
+        let bounds = rect(80., 42., 72., 72.);
+        assert_eq!(marker_bounds(bounds, false, 800., 600.), Some(bounds));
+        let expanded = marker_bounds(bounds, true, 800., 600.).unwrap();
+        assert!(expanded.w > bounds.w && expanded.cx() == bounds.cx());
+        let edge = marker_bounds(rect(795., 580., 50., 40.), true, 800., 600.).unwrap();
+        assert!(edge.right() <= 800. && edge.bottom() <= 600.);
+        assert_eq!(
+            marker_bounds(rect(900., 0., 10., 10.), true, 800., 600.),
+            None
         );
     }
 }
