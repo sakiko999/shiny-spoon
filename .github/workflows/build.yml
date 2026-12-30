@@ -3,6 +3,7 @@ name: Build SmoothDeck
 on:
   push:
     branches: [main]
+    # Tag builds only verify and upload CI artifacts. Publication is manual.
     tags: ['v*']
   pull_request:
     branches: [main]
@@ -46,31 +47,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: smoothdeck-windows-x64
+          if-no-files-found: error
           path: |
             target/release/smoothdeck.exe
             target/release/smoothdeck.exe.sha256
-
-  release:
-    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: verify
-    runs-on: windows-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: smoothdeck-windows-x64
-          path: target/release
-      - name: Publish GitHub Release
-        shell: pwsh
-        env:
-          GH_REPO: ${{ github.repository }}
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          $tag = $env:GITHUB_REF_NAME
-          gh release view $tag *> $null
-          if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag target/release/smoothdeck.exe target/release/smoothdeck.exe.sha256 --clobber
-          } else {
-            gh release create $tag target/release/smoothdeck.exe target/release/smoothdeck.exe.sha256 --title "SmoothDeck $tag" --generate-notes
-          }

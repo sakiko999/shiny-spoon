@@ -2686,7 +2686,7 @@
     "id": "RELEASE-008",
     "milestone": "1.0",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L4",
     "scope": [
       ".github/workflows/build.yml",
@@ -2696,6 +2696,7 @@
     "depends": [
       "RELEASE-002"
     ],
-    "accept": "保留双平台验证与手动构建，阻止 v1 标签绕过签名、实测和人工发布批准，不覆盖已有发行资产。"
+    "accept": "保留双平台验证与手动构建，阻止 v1 标签绕过签名、实测和人工发布批准，不覆盖已有发行资产。",
+    "evidence": "回归测试在旧流程失败，调整后通过。仍保留标签触发、双平台验证、手动运行和 MSVC 下载，构建没有写权限且不持有发布凭据。"
   }
 ]
