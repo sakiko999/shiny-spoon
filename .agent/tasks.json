@@ -1942,7 +1942,7 @@
     "id": "QA-021",
     "milestone": "0.4",
     "priority": 2,
-    "status": "ready",
+    "status": "done",
     "risk": "L1",
     "scope": [
       "crates/deck-core/tests/selection_after_layout_edits.rs"
@@ -1951,7 +1951,8 @@
       "QA-013",
       "QA-017"
     ],
-    "accept": "为同一应用保留不同启动参数的多个入口。交错编辑、删除、重排与重新搜索，用返回的位置反查结果原项，核对已过期的 EditTarget 不会保存或删除新目标，覆盖文件夹、页面和 Dock。"
+    "accept": "为同一应用保留不同启动参数的多个入口。交错编辑、删除、重排与重新搜索，用返回的位置反查结果原项，核对已过期的 EditTarget 不会保存或删除新目标，覆盖文件夹、页面和 Dock。",
+    "evidence": "crates/deck-core/tests/selection_after_layout_edits.rs"
   },
   {
     "id": "QA-022",
