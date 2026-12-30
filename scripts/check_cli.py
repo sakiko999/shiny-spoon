@@ -127,6 +127,58 @@ def check_workspace_plans(exe, root):
     check(before == snapshot(root), "offline planning wrote to the profile")
 
 
+def check_cards(exe, root):
+    examples = Path(__file__).resolve().parents[1] / "examples" / "extensions"
+    home = root / "isolated cards"
+    home.mkdir()
+    board = home / "board.json"
+    board.write_bytes(b'{"version":2,"pages":[]}')
+    state = home / "cards-state.json"
+    env = dict(os.environ, SMOOTHDECK_HOME=str(home), LOCALAPPDATA=str(root / "unused"))
+
+    def run(*args, expected=0):
+        result = subprocess.run([exe, *args], env=env, capture_output=True, timeout=15)
+        check(result.returncode == expected, f"{args} returned {result.returncode}, expected {expected}")
+        if expected == 0 and args[0].startswith("--cards-"):
+            return json.loads(result.stdout)
+
+    run("--theme-import", examples / "harbor.theme.json")
+    original = snapshot(home)
+    portable = root / "单文件 cards.json"
+    empty = {"installed": False, "cards": 0, "tasks": 0}
+    installed = {"installed": True, "cards": 5, "tasks": 3}
+    check(run("--cards-list") == empty, "unexpected initial cards")
+    run("--cards-install", expected=2)
+    run("--cards-export", portable, expected=1)
+    check(not portable.exists() and snapshot(home) == original, "listing or failed export wrote files")
+    check(run("--cards-install", examples / "today.cards.json") == installed, "unexpected card summary")
+    saved = json.loads(state.read_bytes())
+    saved["checked"][0][1] = True
+    state.write_text(json.dumps(saved), encoding="utf8")
+    active = snapshot(home)
+    check(run("--cards-list") == installed, "listing leaked a task or text")
+    run("--cards-export", portable)
+    exported = json.loads(portable.read_bytes())
+    check(exported == saved["pack"], "export must only include the pack")
+    check("rows" in exported["cards"][0]["icon"], "external icon was not embedded")
+    run("--cards-export", portable, expected=1)
+    run("--cards-export", home / "workspace-state.json", expected=1)
+    bad = root / "bad.cards.json"
+    for extra in ({"version": 0}, {"script": "never"}, {"checked": [[]]}, {"cards": []}):
+        bad.write_text(json.dumps(dict(exported, **extra)), encoding="utf8")
+        run("--cards-install", bad, expected=1)
+    check(snapshot(home) == active, "invalid card request modified state")
+    check(run("--cards-remove") == empty, "removal did not clear the pack")
+    check(snapshot(home) == original, "removal changed unrelated files")
+    check(run("--cards-install", portable) == installed, "export did not round trip")
+    check(not any(json.loads(state.read_bytes())["checked"][0]), "import restored private checkmarks")
+    state.write_bytes(b"damaged")
+    damaged = snapshot(home)
+    run("--cards-install", portable, expected=1)
+    run("--cards-remove", expected=1)
+    check(snapshot(home) == damaged, "corrupt cards overwritten")
+
+
 def check_themes(exe, root):
     home = root / "theme profile"
     home.mkdir()
@@ -217,6 +269,8 @@ def check_profile_lock(exe, root):
             check(b"Cannot lock" in result.stderr, "locked profile allowed a restore attempt")
             result = run(alias, "--theme-reset", 1)
             check(b"Cannot lock" in result.stderr, "locked profile accepted theme action")
+            result = run(alias, "--cards-remove", 1)
+            check(b"Cannot lock" in result.stderr, "locked profile accepted card removal")
             check(snapshot(root) == before, "locked profile changed")
         run(other, "--recover-layout", 0)
         check((other / "board.json").read_bytes() == healthy, "independent profile locked")
@@ -239,6 +293,7 @@ def main():
         check_profile_lock(exe, Path(directory))
         check_themes(exe, Path(directory))
         check_workspace_plans(exe, Path(directory))
+        check_cards(exe, Path(directory))
     print("CLI checks passed with isolated profiles and no desktop commands")
 
 

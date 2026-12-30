@@ -2506,7 +2506,7 @@
     "id": "EXT-002",
     "milestone": "0.7-0.9",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "docs/EXTENSIONS.md",
@@ -2517,7 +2517,8 @@
     "depends": [
       "EXT-001"
     ],
-    "accept": "提供不执行任意代码的卡片和主题示例，写明资源上限、兼容性、安装与移除。"
+    "accept": "提供不执行任意代码的卡片和主题示例，写明资源上限、兼容性、安装与移除。",
+    "evidence": "Wine 通过真实 EXE 与 Windows Python 隔离配置检查，含示例包、主题导入、清单隐私、损坏文件、独占锁和拒绝覆盖。交互验收见 tests/windows/cards.md。"
   },
   {
     "id": "EXT-003",

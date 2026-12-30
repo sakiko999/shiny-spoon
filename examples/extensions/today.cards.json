@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "name": "今日桌面",
+  "cards": [
+    {
+      "id": "ready",
+      "title": "开始工作前",
+      "icon": { "file": "check.icon.json" },
+      "content": { "kind": "checklist", "items": ["整理桌面", "确定今天的首要任务", "预留一次休息"] }
+    },
+    {
+      "id": "tip",
+      "title": "快捷键",
+      "content": { "kind": "note", "text": "在桌面上按 F3 查看全部页面，按 F6 打开卡片。方向键左右切换卡片，F1 显示完整文字。" }
+    },
+    {
+      "id": "desk",
+      "title": "回到首页",
+      "content": { "kind": "page", "number": 1 }
+    },
+    {
+      "id": "editor",
+      "title": "查找本机编辑器",
+      "content": { "kind": "search", "query": "Notepad" }
+    },
+    {
+      "id": "reading",
+      "title": "阅读进度示例",
+      "content": { "kind": "progress", "label": "本周阅读", "value": 65 }
+    }
+  ]
+}
