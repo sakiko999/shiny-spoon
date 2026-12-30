@@ -2751,5 +2751,36 @@
     ],
     "accept": "兼容 Windows 8.3 临时目录与长文件名。逐级拒绝符号链接或重解析点，仍须在真实 Windows 运行器验证批次建立和导入。",
     "evidence": "GitHub Actions 52666999291 Windows 失败可复现短路径判定。Wine 批次 5 项测试含 Win32 长短路径往返均通过，Linux 4 项通过。按实际目录逐级核对链接和重解析点。"
+  },
+  {
+    "id": "RELEASE-012",
+    "milestone": "1.0",
+    "priority": 1,
+    "status": "review",
+    "risk": "L3",
+    "scope": [
+      "scripts",
+      "docs"
+    ],
+    "depends": [
+      "RELEASE-002"
+    ],
+    "accept": "核对 Windows x64 GUI PE 结构与证书表边界。正式签名文件须与原始构建内容一致，程序之外的实际证书信任由原生 Authenticode 验证。",
+    "evidence": "实际 MSVC 与 GNU release EXE 资源和 GUI 架构检查通过。二进制结构测试验证截断、错误目标、证书表重叠和内容变化均拒绝。真实签名信任仍须 Windows 核对。"
+  },
+  {
+    "id": "RELEASE-013",
+    "milestone": "1.0",
+    "priority": 1,
+    "status": "ready",
+    "risk": "L3",
+    "scope": [
+      "scripts",
+      "docs"
+    ],
+    "depends": [
+      "RELEASE-008"
+    ],
+    "accept": "核对 GitHub 源仓库、同一提交、双平台与制品，提供可带到离线机的构建来源记录。本地构建不可冒认官方 CI。"
   }
 ]

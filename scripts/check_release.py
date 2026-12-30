@@ -7,9 +7,67 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from typing import NamedTuple
 import xml.etree.ElementTree as ET
 
 VERSION, MANIFEST = 16, 24
+
+
+class ImageLayout(NamedTuple):
+    optional: int
+    certificate: int | None
+
+
+def image_layout(image):
+    """Check the final x64 GUI image and bounds without executing any of it."""
+    if len(image) < 64 or image[:2] != b"MZ":
+        raise ValueError("expected a Windows executable")
+    pe, = struct.unpack_from("<I", image, 60)
+    opt = pe + 24
+    if pe < 64 or opt > len(image) or image[pe:pe+4] != b"PE\0\0":
+        raise ValueError("invalid PE signature")
+    arch, count, size, flags = struct.unpack_from("<HH12xHH", image, pe + 4)
+    headers = opt + size + count*40
+    if (arch != 0x8664 or not 1 <= count <= 96 or not flags & 2 or flags & 0x2000
+            or size < 152 or headers > len(image) or struct.unpack_from("<H", image, opt)[0] != 0x20b
+            or struct.unpack_from("<H", image, opt+68)[0] != 2):
+        raise ValueError("expected a Windows GUI x64 PE32+ executable")
+    limit, = struct.unpack_from("<I", image, opt+60)
+    directories, = struct.unpack_from("<I", image, opt+108)
+    if not headers <= limit <= len(image) or not 5 <= directories <= (size - 112) // 8:
+        raise ValueError("invalid image header or directory table")
+    cert, cert_size = struct.unpack_from("<II", image, opt+144)
+    if cert or cert_size:
+        if cert < limit or cert % 8 or cert_size < 16 or cert + cert_size != len(image):
+            raise ValueError("invalid certificate extent")
+        length, revision, kind = struct.unpack_from("<IHH", image, cert)
+        if (length < 9 or ((length+7) & ~7) != cert_size or revision != 0x200 or kind != 2
+                or any(image[cert+length:])):
+            raise ValueError("expected a single embedded Authenticode certificate record")
+    for index in range(count):
+        length, offset = struct.unpack_from("<II", image, opt+size+index*40+16)
+        if length and (offset < limit or offset + length > (cert or len(image))):
+            raise ValueError("image section outside the program")
+    return ImageLayout(opt, cert or None)
+
+
+def require_same_program(original, final):
+    """Bind a timestamped publication to the original CI bytes.
+
+    This is a content comparison only. Windows must independently authenticate
+    the final file and check the publisher against the trusted certificate.
+    """
+    source, target = image_layout(original), image_layout(final)
+    if source.certificate or not target.certificate or source.optional != target.optional:
+        raise ValueError("expected an unsigned original and its signed counterpart")
+    if target.certificate != ((len(original)+7) & ~7) or any(final[len(original):target.certificate]):
+        raise ValueError("unexpected bytes before the certificate")
+    header = source.optional
+    # The checksum and the certificate directory are the two PE fields
+    # updated during normal signing. Every other byte must match.
+    for start, end in ((0, header+64), (header+68, header+144), (header+152, len(original))):
+        if original[start:end] != final[start:end]:
+            raise ValueError("signed executable differs from the verified CI program")
 
 
 def windows_resources(path):
@@ -128,6 +186,7 @@ def project_version():
 
 def main(path):
     version = project_version()
+    image_layout(path.read_bytes())
     resources = windows_resources(path) if os.name == "nt" else cross_resources(path)
     check_manifest(resources[MANIFEST])
     check_version(resources[VERSION], version)
