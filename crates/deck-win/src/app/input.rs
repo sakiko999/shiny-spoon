@@ -85,6 +85,16 @@ impl App {
     }
 
     pub(super) fn handle_event(&mut self, ev: WinEvent) {
+        if matches!(
+            &ev,
+            WinEvent::Press(..)
+                | WinEvent::Wheel(..)
+                | WinEvent::TaskbarPress(..)
+                | WinEvent::SessionLocked(true)
+                | WinEvent::TaskbarWheel(..)
+        ) {
+            self.clear_navigation();
+        }
         match ev {
             WinEvent::Hotkey | WinEvent::ToggleRequest | WinEvent::TrayLeftClick => {
                 self.toggle_overlay();
@@ -146,6 +156,10 @@ impl App {
             WinEvent::TaskbarDismissPopovers => self.close_taskbar_popovers(),
             WinEvent::TaskbarCaptureLost => self.on_taskbar_capture_lost(),
             WinEvent::DesktopCaptureLost => self.cancel_drag(),
+            WinEvent::Deactivated => {
+                self.clear_navigation();
+                self.cancel_drag();
+            }
             WinEvent::Timer(id) => self.on_timer(id),
             WinEvent::DpiChanged | WinEvent::DisplayChanged => self.reconcile_monitor(),
         }
@@ -238,6 +252,9 @@ impl App {
                 DrawerKey::Page(delta) => self.step_catalog(delta),
                 DrawerKey::Ignore => {}
             }
+            return;
+        }
+        if !self.is_typing() && self.navigation_key(vk) {
             return;
         }
         if self.open_folder.is_some() && matches!(vk, 0x21 | 0x22 | 0x25 | 0x27) {
@@ -349,6 +366,7 @@ impl App {
             }
             return;
         }
+        self.clear_navigation();
         self.open_folder = None;
         self.search_focused = true;
         self.search_query.push(ch);

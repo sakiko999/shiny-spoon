@@ -2205,7 +2205,7 @@
     "id": "UX-010",
     "milestone": "0.5",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-win/src/app",
@@ -2217,7 +2217,8 @@
     "depends": [
       "UX-003"
     ],
-    "accept": "网格与文件夹支持 Tab、方向键、翻页、回车和返回。焦点环与当前选中项一致，失效时不能启动其他目标。"
+    "accept": "网格与文件夹支持 Tab、方向键、翻页、回车和返回。焦点环与当前选中项一致，失效时不能启动其他目标。",
+    "evidence": "Wine 通过网格方向键、Tab 环绕、文件夹分页和失效位置回归。Win11 实际焦点与读屏待人工验收。"
   },
   {
     "id": "UX-011",

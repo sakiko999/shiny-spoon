@@ -120,6 +120,7 @@ pub enum WinEvent {
     Release(MouseBtn, i32, i32),
     Wheel(i32, bool), // (delta, horizontal)
     KeyDown(u16),
+    Deactivated,
     Char(char),
     DropFiles(Vec<PathBuf>),
     TaskbarMove(i32, i32),
@@ -708,6 +709,10 @@ unsafe extern "system" fn wnd_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> L
             let delta = ((w.0 >> 16) as i16) as i32;
             push_event(WinEvent::Wheel(delta, true));
             LRESULT(0)
+        }
+        windows::Win32::UI::WindowsAndMessaging::WM_ACTIVATEAPP if is_desktop && w.0 == 0 => {
+            push_event(WinEvent::Deactivated);
+            DefWindowProcW(h, msg, w, l)
         }
         WM_IME_STARTCOMPOSITION | WM_IME_ENDCOMPOSITION | WM_KILLFOCUS if is_desktop => {
             TEXT_INPUT.replace(TextInput {

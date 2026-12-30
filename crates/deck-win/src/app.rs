@@ -3,6 +3,7 @@
 
 mod desktop_input;
 mod input;
+mod navigation;
 mod taskbar_input;
 
 use crate::apps::{discover_installed_apps, launch_app, resolve_dropped_path};
@@ -176,6 +177,7 @@ pub struct App {
 
     // Desktop interactive state
     current_page: usize,
+    key_focus: Option<navigation::Focus>,
     edit_mode: bool,
     search_query: String,
     search_focused: bool,
@@ -349,6 +351,7 @@ impl App {
             zorder_followups_left: 0,
             shell_followups_left: 0,
             current_page: 0,
+            key_focus: None,
             edit_mode: false,
             search_query: String::new(),
             search_focused: false,
@@ -489,6 +492,7 @@ impl App {
     }
 
     fn save(&mut self) {
+        self.clear_navigation();
         self.history.record(&self.board, self.current_page);
         self.refresh_search();
         self.scene.update_tile_keys(&self.board);
@@ -694,6 +698,8 @@ impl App {
             dragging_id.as_deref(),
             motion,
         );
+        let marker = self.focus_bounds();
+        self.scene.set_focus_bounds(marker);
         self.update_frame_timer();
     }
 
@@ -754,6 +760,7 @@ impl App {
     }
 
     fn exit_overlay(&mut self) {
+        self.clear_navigation();
         if self.desktop_mode != DesktopMode::Overlay {
             return;
         }
@@ -966,6 +973,7 @@ impl App {
     }
 
     fn rebuild_for_monitor(&mut self, next_monitor: MonitorInfo) {
+        self.clear_navigation();
         // In-flight drags and menu hit boxes are in the old monitor's DIP space.
         self.cancel_drag();
         self.on_taskbar_capture_lost();
@@ -1313,6 +1321,7 @@ impl App {
     }
 
     fn open_drawer(&mut self, mode: DrawerMode) {
+        self.clear_navigation();
         self.dismiss_context();
         if self.pending_press.is_some() || self.dragging.is_some() || self.dim_drag_origin.is_some()
         {

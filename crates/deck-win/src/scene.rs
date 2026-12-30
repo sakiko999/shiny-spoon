@@ -782,6 +782,8 @@ pub struct Scene {
     menu_sig: u64,
 
     // Drag & FX layers
+    key_ring: Layer,
+    ring_sig: u64,
     drag_layer: ContainerVisual,
     held: Option<Held>,
     fx_layer: ContainerVisual,
@@ -1037,6 +1039,9 @@ impl Scene {
         fx_layer.SetSize(Vector2 { X: pw, Y: ph })?;
         root.Children()?.InsertAtTop(&fx_layer)?;
 
+        let key_ring = gfx.layer()?;
+        key_ring.visual.SetIsVisible(false)?;
+        root.Children()?.InsertAtTop(&key_ring.visual)?;
         let drag_layer = c.CreateContainerVisual()?;
         drag_layer.SetSize(Vector2 { X: pw, Y: ph })?;
         root.Children()?.InsertAtTop(&drag_layer)?;
@@ -1108,6 +1113,8 @@ impl Scene {
             menu_glass,
             menu_layer,
             menu_sig: 0,
+            key_ring,
+            ring_sig: 0,
             drag_layer,
             held: None,
             fx_layer,
@@ -1474,6 +1481,35 @@ impl Scene {
                 .and_then(|kids| kids.InsertAtTop(&v));
             self.fx_items
                 .push((v, Instant::now() + d + Duration::from_millis(40)));
+        }
+    }
+
+    pub fn set_focus_bounds(&mut self, bounds: Option<Rect>) {
+        let _ = self.key_ring.visual.SetIsVisible(bounds.is_some());
+        let Some(r) = bounds else {
+            return;
+        };
+        let k = self.scale;
+        let _ = self.key_ring.visual.SetOffset(Vector3 {
+            X: r.x * k,
+            Y: r.y * k,
+            Z: 0.,
+        });
+        let mut h = Hasher64::new();
+        h.mix_f32(r.w);
+        h.mix_f32(r.h);
+        h.mix_f32(k);
+        h.mix_color(self.pal.accent);
+        let sig = h.finish();
+        if sig != self.ring_sig || self.key_ring.stale() {
+            self.ring_sig = sig;
+            let accent = self.pal.accent;
+            let _ = self.key_ring.paint(r.w, r.h, k, |p| {
+                let rect = p.area().inset(2., 2.);
+                p.stroke(rect, 13., 4., rgb(0x000000).alpha(0.9));
+                p.stroke(rect, 13., 2., rgb(0xffffff));
+                p.fill(rect, 13., accent.alpha(0.10));
+            });
         }
     }
 
