@@ -185,7 +185,7 @@ fn preview_drop(
             }
         }
         Landing::Dock(i) => {
-            let layout = ScreenLayout::compute_with_options(
+            let layout = ScreenLayout::compute_with_spacing(
                 l.screen_w,
                 l.screen_h,
                 ScreenLayoutOptions {
@@ -199,6 +199,7 @@ fn preview_drop(
                     show_dock: true,
                     show_close_btn: l.show_close_btn,
                 },
+                l.spacing_percent,
             );
             Some(layout.dock_hit_rect(i))
         }

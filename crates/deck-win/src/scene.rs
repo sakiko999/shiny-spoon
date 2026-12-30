@@ -9,6 +9,7 @@ mod pager;
 mod pages;
 pub(crate) use pager::Pager;
 
+use crate::appearance::Appearance;
 use crate::background::BackgroundEngine;
 use crate::icons::{monogram_colors, IconStore};
 use crate::text::{snap_dip, LabelSpec, LabelTone, TextEngine, TextSurface, TwoPartLabelSpec};
@@ -723,6 +724,7 @@ pub struct Scene {
     pub show_dock: bool,
     /// Whether the top-right close button is shown (`false` in persistent Desktop mode).
     pub show_close_btn: bool,
+    appearance: Appearance,
     pub pal: Palette,
     style_surface: GlassStyle,
     style_over: GlassStyle,
@@ -812,7 +814,7 @@ impl Scene {
     pub fn new(
         overlay_hwnd: isize,
         m: MonitorInfo,
-        dark: bool,
+        appearance: Appearance,
         board: &Board,
         text_scale: f32,
         bottom_inset: f32,
@@ -840,13 +842,12 @@ impl Scene {
         let bg = BackgroundEngine::new(&gfx, m.w as u32, m.h as u32, scale)?;
         root.Children()?.InsertAtTop(&bg.root)?;
 
-        let accent = bg.accent_color.unwrap_or_else(|| rgb(0x529dff));
-        let pal = Palette::new(dark, accent, 0.72);
+        let pal = appearance.palette(false);
         let style_surface = make_surface_style(&gfx, scale)?;
         let style_over = make_overlay_style(&gfx, scale)?;
 
         let (dw, dh) = m.dip_size_with_ui(board.settings.ui_scale);
-        let layout = ScreenLayout::compute_with_options(
+        let layout = ScreenLayout::compute_with_spacing(
             dw,
             dh,
             ScreenLayoutOptions {
@@ -860,6 +861,7 @@ impl Scene {
                 show_dock,
                 show_close_btn,
             },
+            appearance.spacing,
         );
 
         let make_glass = |over: bool| -> windows::core::Result<TrackedGlass> {
@@ -1072,6 +1074,7 @@ impl Scene {
             bottom_inset,
             show_dock,
             show_close_btn,
+            appearance,
             pal,
             style_surface,
             style_over,
@@ -1140,10 +1143,12 @@ impl Scene {
             last_hovered_key: None,
             last_merge_key: None,
         };
-        scene
-            .bg
-            .apply(&board.background, board.settings.bg_quality, dark);
-        scene.refresh_palette(dark);
+        scene.bg.apply(
+            &board.background,
+            board.settings.bg_quality,
+            appearance.dark,
+        );
+        scene.refresh_palette(appearance);
         Ok(scene)
     }
 
@@ -1261,10 +1266,9 @@ impl Scene {
         }
     }
 
-    pub fn refresh_palette(&mut self, dark: bool) {
-        let accent = self.bg.accent_color.unwrap_or_else(|| rgb(0x529dff));
-        let pal = Palette::new(dark, accent, 0.72);
-        self.pal = pal;
+    pub fn refresh_palette(&mut self, appearance: Appearance) {
+        self.appearance = appearance;
+        self.pal = appearance.palette(false);
         if let Ok(st) = make_surface_style(&self.gfx, self.scale) {
             self.style_surface = st;
         }
@@ -1296,13 +1300,14 @@ impl Scene {
         &mut self,
         m: MonitorInfo,
         board: &Board,
-        dark: bool,
+        appearance: Appearance,
         text_scale: f32,
         bottom_inset: f32,
         show_dock: bool,
         show_close_btn: bool,
     ) {
         self.monitor = m;
+        self.appearance = appearance;
         self.text_scale = text_scale.clamp(1.0, 2.25);
         self.bottom_inset = bottom_inset;
         self.show_dock = show_dock;
@@ -1349,9 +1354,9 @@ impl Scene {
             self.scale,
             &board.background,
             board.settings.bg_quality,
-            dark,
+            appearance.dark,
         );
-        self.refresh_palette(dark);
+        self.refresh_palette(appearance);
         self.recompute_layout(board);
         self.pages_strip_x = -(self.current_page_visual as f32) * m.w as f32;
         let _ = put(&self.pages_strip, h!("Offset.X"), self.pages_strip_x);
@@ -1364,7 +1369,7 @@ impl Scene {
     fn layout_for_pages(&mut self, board: &Board, page_count: usize) {
         self.scale = self.monitor.effective_scale(board.settings.ui_scale);
         let (dw, dh) = self.monitor.dip_size_with_ui(board.settings.ui_scale);
-        self.layout = ScreenLayout::compute_with_options(
+        self.layout = ScreenLayout::compute_with_spacing(
             dw,
             dh,
             ScreenLayoutOptions {
@@ -1378,6 +1383,7 @@ impl Scene {
                 show_dock: self.show_dock,
                 show_close_btn: self.show_close_btn,
             },
+            self.appearance.spacing,
         );
     }
 
@@ -1440,9 +1446,14 @@ impl Scene {
         d
     }
 
-    pub fn apply_background(&mut self, cfg: &BackgroundConfig, quality: BgQuality, dark: bool) {
-        self.bg.apply(cfg, quality, dark);
-        self.refresh_palette(dark);
+    pub fn apply_background(
+        &mut self,
+        cfg: &BackgroundConfig,
+        quality: BgQuality,
+        appearance: Appearance,
+    ) {
+        self.bg.apply(cfg, quality, appearance.dark);
+        self.refresh_palette(appearance);
     }
 
     pub fn gc_fx(&mut self, now: Instant) {

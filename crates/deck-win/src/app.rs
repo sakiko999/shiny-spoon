@@ -6,6 +6,7 @@ mod input;
 mod navigation;
 mod taskbar_input;
 
+use crate::appearance::Appearance;
 use crate::apps::{discover_installed_apps, import_paths, launch_app};
 use crate::hotkey::HotkeyManager;
 use crate::icons::IconStore;
@@ -21,9 +22,8 @@ use crate::tray::{
 };
 use crate::win_tracker::{self, TrackerEvent, WindowTracker};
 use crate::win_util::{
-    backgrounds_dir, board_path, monitor_primary, open_file_dialog, reduced_motion, set_startup,
-    startup_enabled, system_accent_color, system_dark_theme, text_scale_factor,
-    transparency_enabled, MonitorInfo,
+    backgrounds_dir, board_path, monitor_primary, open_file_dialog, set_startup, startup_enabled,
+    text_scale_factor, MonitorInfo,
 };
 use crate::window::{
     create_desktop_window, create_host_window, kill_timer, move_desktop, next_event,
@@ -41,16 +41,15 @@ use deck_core::edit::{
 };
 use deck_core::layout::SearchMove;
 use deck_core::model::{
-    AppItem, BackgroundKind, Board, BuiltinPreset, CustomBgType, FolderSize, ItemLocation,
-    Settings, Slot, ThemeMode,
+    AppItem, BackgroundKind, Board, BuiltinPreset, CustomBgType, FolderSize, ItemLocation, Slot,
 };
 use deck_core::search::{search_apps, SearchResult};
 use deck_core::store::{format_hotkey, BoardFile};
 use deck_core::taskbar::{
     merge_taskbar_entries, reserved_bottom_dip, RunningWindow, TaskbarEntry, TaskbarHit,
 };
+use deck_core::theme::{Theme, ThemeFile};
 use smooth_motion::Motion;
-use smooth_shapes::color::Color;
 use std::time::{Duration, Instant};
 use windows::core::HSTRING;
 use windows::Win32::Foundation::SYSTEMTIME;
@@ -146,9 +145,8 @@ pub struct App {
     desktop_mode: DesktopMode,
 
     text_scale: f32,
-    dark: bool,
-    accent: Color,
-    transparency: bool,
+    appearance: Appearance,
+    theme: Theme,
     use_24h: bool,
 
     scene: Scene,
@@ -278,10 +276,14 @@ impl App {
         history.record(&board, current_page);
         layout.save(&board).map_err(layout_error)?;
 
-        let text_scale = text_scale_factor();
-        let dark = effective_dark(&board.settings);
-        let accent = system_accent_color();
-        let transparency = transparency_enabled();
+        let theme = ThemeFile::open(&crate::win_util::profile_dir().join("theme-state.json"))
+            .map(|file| file.active().clone())
+            .unwrap_or_else(|error| {
+                eprintln!("Cannot load theme, using system defaults ({error})");
+                Theme::default()
+            });
+        let text_scale = theme.text_scale(text_scale_factor());
+        let appearance = Appearance::current(board.settings.theme, &theme);
         let use_24h = system_uses_24h_clock();
 
         let taskbar_active = board.settings.taskbar_enabled;
@@ -297,7 +299,7 @@ impl App {
         let scene = Scene::new(
             desktop,
             monitor,
-            dark,
+            appearance,
             &board,
             text_scale,
             bottom_inset,
@@ -313,9 +315,7 @@ impl App {
                 native_bar_px,
                 board.settings.ui_scale,
                 text_scale,
-                dark,
-                accent,
-                transparency,
+                appearance,
             )?
         } else {
             (None, None, 0)
@@ -343,9 +343,8 @@ impl App {
             monitor,
             desktop_mode: DesktopMode::Desktop,
             text_scale,
-            dark,
-            accent,
-            transparency,
+            appearance,
+            theme,
             use_24h,
             scene,
             taskbar_pair,
@@ -495,7 +494,7 @@ impl App {
     }
 
     fn motion(&self) -> Motion {
-        self.board.settings.motion(reduced_motion())
+        self.board.settings.motion(self.appearance.reduced)
     }
 
     fn travel_history(&mut self, redo: bool) {
@@ -921,9 +920,7 @@ impl App {
                 native_bar_px,
                 self.board.settings.ui_scale,
                 self.text_scale,
-                self.dark,
-                self.accent,
-                self.transparency,
+                self.appearance,
             );
             let (pair, ui, strip_px) = match stack {
                 Ok(stack) => stack,
@@ -1087,7 +1084,7 @@ impl App {
         self.scene.resize(
             self.monitor,
             &self.board,
-            self.dark,
+            self.appearance,
             self.text_scale,
             bottom_inset,
             !tb_active,
@@ -1103,9 +1100,7 @@ impl App {
                 tb_mon,
                 self.board.settings.ui_scale,
                 self.text_scale,
-                self.dark,
-                self.accent,
-                self.transparency,
+                self.appearance,
             );
             let strip_px = (reserved_bottom_dip(self.text_scale) * ui.scale()).round() as i32;
             self.reserved_strip_px = strip_px;
@@ -1122,15 +1117,12 @@ impl App {
     }
 
     fn handle_settings_change(&mut self) {
-        let next_ts = text_scale_factor();
-        let next_dark = effective_dark(&self.board.settings);
-        let next_accent = system_accent_color();
-        let next_trans = transparency_enabled();
+        let next_ts = self.theme.text_scale(text_scale_factor());
+        let appearance = Appearance::current(self.board.settings.theme, &self.theme);
         let next_24h = system_uses_24h_clock();
 
         let ts_changed = (next_ts - self.text_scale).abs() > 0.005;
-        let theme_changed =
-            next_dark != self.dark || next_accent != self.accent || next_trans != self.transparency;
+        let theme_changed = appearance != self.appearance;
         let clock_changed = next_24h != self.use_24h;
 
         if !ts_changed && !theme_changed && !clock_changed {
@@ -1144,9 +1136,7 @@ impl App {
         }
 
         self.text_scale = next_ts;
-        self.dark = next_dark;
-        self.accent = next_accent;
-        self.transparency = next_trans;
+        self.appearance = appearance;
         self.use_24h = next_24h;
 
         let native_bar_px = native_taskbar_offset_px(self.trial, &self.monitor);
@@ -1160,11 +1150,10 @@ impl App {
         );
 
         if theme_changed {
-            self.scene.refresh_palette(self.dark);
             self.scene.apply_background(
                 &self.board.background,
                 self.board.settings.bg_quality,
-                self.dark,
+                self.appearance,
             );
         }
         if ts_changed {
@@ -1184,9 +1173,7 @@ impl App {
                     tb_mon,
                     self.board.settings.ui_scale,
                     self.text_scale,
-                    self.dark,
-                    self.accent,
-                    self.transparency,
+                    self.appearance,
                 );
                 let strip_px = (reserved_bottom_dip(self.text_scale) * ui.scale()).round() as i32;
                 if strip_px != self.reserved_strip_px {
@@ -1197,7 +1184,7 @@ impl App {
                     }
                 }
             } else if theme_changed {
-                ui.refresh_theme(self.dark, self.accent, self.transparency);
+                ui.refresh_theme(self.appearance);
             }
         }
 
@@ -1428,7 +1415,7 @@ impl App {
             &backgrounds_dir(),
             change,
             |cfg, quality| {
-                self.scene.apply_background(cfg, quality, self.dark);
+                self.scene.apply_background(cfg, quality, self.appearance);
                 self.scene.bg.last_error.clone().map_or(Ok(()), Err)
             },
             |next| {
@@ -1658,16 +1645,7 @@ impl App {
             HitAction::SetTheme(tm) => {
                 self.board.settings.theme = tm;
                 self.save();
-                self.dark = effective_dark(&self.board.settings);
-                self.scene.refresh_palette(self.dark);
-                self.scene.apply_background(
-                    &self.board.background,
-                    self.board.settings.bg_quality,
-                    self.dark,
-                );
-                if let Some(ref mut ui) = self.taskbar_ui {
-                    ui.refresh_theme(self.dark, self.accent, self.transparency);
-                }
+                self.handle_settings_change();
                 self.dirty = true;
                 self.taskbar_dirty = true;
             }
@@ -1961,14 +1939,6 @@ impl App {
     }
 }
 
-fn effective_dark(s: &Settings) -> bool {
-    match s.theme {
-        ThemeMode::Dark => true,
-        ThemeMode::Light => false,
-        ThemeMode::System => system_dark_theme(),
-    }
-}
-
 fn native_taskbar_offset_px(trial: bool, monitor: &MonitorInfo) -> i32 {
     if !trial {
         return 0;
@@ -2008,9 +1978,7 @@ fn create_taskbar_stack(
     native_bar_px: i32,
     ui_scale: f32,
     text_scale: f32,
-    dark: bool,
-    accent: Color,
-    transparency: bool,
+    appearance: Appearance,
 ) -> windows::core::Result<(Option<TaskbarWindowPair>, Option<TaskbarUi>, i32)> {
     let pair = TaskbarWindowPair::new(monitor, native_bar_px)?;
     let tb_mon = taskbar_monitor_info(monitor, native_bar_px);
@@ -2020,9 +1988,7 @@ fn create_taskbar_stack(
         tb_mon,
         ui_scale,
         text_scale,
-        dark,
-        accent,
-        transparency,
+        appearance,
     )?;
     let strip_px = (reserved_bottom_dip(text_scale) * ui.scale()).round() as i32;
     Ok((Some(pair), Some(ui), strip_px))

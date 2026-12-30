@@ -450,7 +450,7 @@ impl App {
                         .bg
                         .recover_failed_video(self.board.settings.bg_quality)
                     {
-                        self.scene.refresh_palette(self.dark);
+                        self.scene.refresh_palette(self.appearance);
                         self.dirty = true;
                     }
                     self.tray.retry_if_missing();

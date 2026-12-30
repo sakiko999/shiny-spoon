@@ -5,14 +5,15 @@
 //! `Held` drag-to-reorder for pinned icons.
 
 mod lists;
+use crate::appearance::Appearance;
 
 use crate::icons::{monogram_colors, IconStore};
 use crate::win_util::{hwnd, MonitorInfo};
 use deck_core::layout::Typography;
 use deck_core::taskbar::{
-    clock_font_sizes, compute_taskbar_layout, hit_test_taskbar, input_regions_dip, tooltip_rect,
-    ClockMetrics, RunIndicator, SystemButton, TaskbarEntry, TaskbarHit, TaskbarLayout, TaskbarList,
-    TaskbarMenuItem,
+    clock_font_sizes, compute_taskbar_layout_with_spacing, hit_test_taskbar, input_regions_dip,
+    tooltip_rect, ClockMetrics, RunIndicator, SystemButton, TaskbarEntry, TaskbarHit,
+    TaskbarLayout, TaskbarList, TaskbarMenuItem,
 };
 use smooth_compose::glass::scale;
 use smooth_compose::parts::{glide, Frame, Lens};
@@ -339,6 +340,7 @@ pub struct TaskbarUi {
     root: ContainerVisual,
     monitor: MonitorInfo,
     ui_scale: f32,
+    spacing: u16,
     text_scale: f32,
     /// Physical pixels per DIP limited by the available surface.
     scale: f32,
@@ -405,9 +407,7 @@ impl TaskbarUi {
         monitor: MonitorInfo,
         ui_scale: f32,
         text_scale: f32,
-        dark: bool,
-        accent: Color,
-        transparency: bool,
+        appearance: Appearance,
     ) -> windows::core::Result<Self> {
         let c = &gfx.compositor;
         let target = unsafe {
@@ -420,8 +420,9 @@ impl TaskbarUi {
         target.SetRoot(&root)?;
 
         let scale = monitor.effective_scale(ui_scale);
-        let pal_bar = make_bar_palette(dark, accent);
-        let pal_pop = make_popover_palette(dark, accent);
+        let (dark, transparency) = (appearance.dark, appearance.transparent);
+        let pal_bar = appearance.palette(false);
+        let pal_pop = appearance.palette(true);
         let style_bar =
             make_glass_style(&gfx, transparency, scale, if dark { 0.48 } else { 0.26 })?;
         let style_pop =
@@ -429,7 +430,14 @@ impl TaskbarUi {
 
         let (dw, dh) = monitor.dip_size_with_ui(ui_scale);
         let init_clock = ClockMetrics::estimated(text_scale, 6, 8);
-        let layout = compute_taskbar_layout(dw, dh, text_scale, &[], init_clock);
+        let layout = compute_taskbar_layout_with_spacing(
+            dw,
+            dh,
+            text_scale,
+            &[],
+            init_clock,
+            appearance.spacing,
+        );
 
         // Main App Island (anchor center-bottom so width changes expand symmetrically).
         let main_g = Glass::new(&gfx, (pw, ph))?;
@@ -526,6 +534,7 @@ impl TaskbarUi {
             root,
             monitor,
             ui_scale,
+            spacing: appearance.spacing,
             text_scale,
             scale,
             pal_bar,
@@ -625,9 +634,11 @@ impl TaskbarUi {
         self.menu_glass.invalidate();
     }
 
-    pub fn refresh_theme(&mut self, dark: bool, accent: Color, transparency: bool) {
-        self.pal_bar = make_bar_palette(dark, accent);
-        self.pal_pop = make_popover_palette(dark, accent);
+    pub fn refresh_theme(&mut self, appearance: Appearance) {
+        let (dark, transparency) = (appearance.dark, appearance.transparent);
+        self.spacing = appearance.spacing;
+        self.pal_bar = appearance.palette(false);
+        self.pal_pop = appearance.palette(true);
         if let Ok(s) = make_glass_style(
             &self.gfx,
             transparency,
@@ -666,9 +677,7 @@ impl TaskbarUi {
         m: MonitorInfo,
         ui_scale: f32,
         text_scale: f32,
-        dark: bool,
-        accent: Color,
-        transparency: bool,
+        appearance: Appearance,
     ) {
         self.monitor = m;
         self.ui_scale = ui_scale;
@@ -692,7 +701,7 @@ impl TaskbarUi {
         ] {
             let _ = g.glass.resize_overlay(pw, ph);
         }
-        self.refresh_theme(dark, accent, transparency);
+        self.refresh_theme(appearance);
     }
 
     /// Synchronizes both glass islands, running indicators, icons, and clock against current state.
@@ -710,7 +719,14 @@ impl TaskbarUi {
 
         let (dw, dh) = self.monitor.dip_size_with_ui(self.ui_scale);
         let clock = self.measure_clock(st);
-        self.layout = compute_taskbar_layout(dw, dh, self.text_scale, entries, clock);
+        self.layout = compute_taskbar_layout_with_spacing(
+            dw,
+            dh,
+            self.text_scale,
+            entries,
+            clock,
+            self.spacing,
+        );
 
         self.sync_main_island(entries, st, icons, motion);
         self.sync_right_island(st, motion);
@@ -1677,18 +1693,6 @@ fn make_glass_style(
         Backdrop::Solid
     };
     GlassStyle::new(gfx, backdrop, scale, shadow_strength)
-}
-
-fn make_bar_palette(dark: bool, accent: Color) -> Palette {
-    let mut p = Palette::new(dark, accent, if dark { 0.62 } else { 0.70 });
-    p.rim = Color::WHITE.alpha(if dark { 0.22 } else { 0.85 });
-    p
-}
-
-fn make_popover_palette(dark: bool, accent: Color) -> Palette {
-    let mut p = Palette::new(dark, accent, if dark { 0.80 } else { 0.88 });
-    p.rim = Color::WHITE.alpha(if dark { 0.24 } else { 0.88 });
-    p
 }
 
 fn paint_app_icon(p: &mut Painter, bmp: Option<&Bitmap>, name: &str, r: Rect) {

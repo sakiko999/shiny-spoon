@@ -2166,13 +2166,14 @@
     "id": "DESIGN-001",
     "milestone": "0.5",
     "priority": 1,
-    "status": "ready",
+    "status": "review",
     "risk": "L3",
     "scope": [
       "crates/deck-win/src"
     ],
     "depends": [],
-    "accept": "统一桌面和任务栏颜色、间距及动效参数"
+    "accept": "统一桌面和任务栏颜色、间距及动效参数",
+    "evidence": "Wine 通过深浅色强调色和前景对比度测试。桌面、任务栏和落点预览共用间距、字号及动效设置。"
   },
   {
     "id": "DESIGN-002",
